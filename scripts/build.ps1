@@ -8,7 +8,7 @@ $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..")
 
 function Invoke-Checked {
-    $command, $arguments = $args
+    $command, [string[]]$arguments = $args  # typed: splatting a lone string passes its letters
     & $command @arguments
     if ($LASTEXITCODE -ne 0) { throw "$command failed with exit code $LASTEXITCODE" }
 }

@@ -107,7 +107,7 @@ CpuFeatures cpuFeatures() {
 #if defined(__aarch64__) || defined(_M_ARM64) || defined(__ARM_NEON)
     f.neon = true;
 #elif defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86)
-    unsigned eax = 0, ebx = 0, ecx = 0, edx = 0;
+    unsigned ebx = 0, ecx = 0, edx = 0;
 #if defined(_MSC_VER)
     int info[4]{};
     __cpuid(info, 0);
@@ -127,6 +127,7 @@ CpuFeatures cpuFeatures() {
         f.avx512f = (ebx & (1u << 16)) != 0;
     }
 #else
+    unsigned eax = 0;
     unsigned maxLeaf = __get_cpuid_max(0, nullptr);
     if (maxLeaf >= 1 && __get_cpuid(1, &eax, &ebx, &ecx, &edx)) {
         f.sse2 = (edx & (1u << 26)) != 0;
