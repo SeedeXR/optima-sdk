@@ -64,13 +64,16 @@
 
 None was requested; listed so that the distance to large commercial tools is known.
 
-- [ ] Mesh-chunk, clustered and 2-D reducers
-- [ ] Remeshing with surface displacement
+- [ ] Cluster hierarchy for continuous LOD; partitioned parallel reduction (see R5). ~~Mesh-chunk and 2-D
+  reducers~~: only useful inside remeshing and billboards
+- [ ] ~~Remeshing with surface displacement.~~ Measure the signed distance of remeshed surfaces to the
+  source first; drop this if it is near zero
 - [ ] Aggregation of several meshes and materials into one
-- [ ] Occlusion meshes, billboards, impostors, visibility culling
-- [ ] As-rigid-as-possible parameterization (see R6), curvature-based charts
-- [ ] More material channels in one bake; distance mapping
-- [ ] T-junction removal, sliver retriangulation
+- [x] Removal of enclosed triangles (`repair --remove-interior`, 2026-12-17)
+- [ ] View-based hidden-triangle removal, occlusion meshes, billboards, impostors
+- [ ] As-rigid-as-possible parameterization (see R6)
+- [ ] Displacement and opacity bakes, 16-bit PNG
+- [x] T-junction removal (`repair --t-junctions`, 2026-12-17)
 - [ ] FBX, OpenEXR
 - [ ] C, .NET and Python bindings; distributed runs. ~~Plug-ins for content tools.~~ Small helpers for
   Blender, Unity and Unreal exist (`examples/`); full plug-ins do not

@@ -396,3 +396,52 @@ OPTIMA_TEST(pipeline, simplify_reaches_low_targets_and_keeps_the_topology) {
         CHECK_EQ(Topology::boundaryEdgeCount(out), size_t(0));
     }
 }
+
+namespace {
+Mesh boxMesh(Real half, bool lid) {
+    Mesh m;
+    for (int i = 0; i < 8; ++i) m.addVertex({i & 1 ? half : -half, i & 2 ? half : -half, i & 4 ? half : -half});
+    const Index q[6][4] = {{0, 2, 3, 1}, {0, 1, 5, 4}, {1, 3, 7, 5}, {3, 2, 6, 7}, {2, 0, 4, 6}, {4, 5, 7, 6}};
+    for (int f = 0; f < (lid ? 6 : 5); ++f) {
+        m.addTriangle(q[f][0], q[f][1], q[f][2]);
+        m.addTriangle(q[f][0], q[f][2], q[f][3]);
+    }
+    return m;
+}
+}  // namespace
+
+OPTIMA_TEST(pipeline, interior_removal_takes_only_what_cannot_be_reached) {
+    const Mesh inner = boxMesh(Real(0.4), true);
+    for (bool lid : {true, false}) {
+        Mesh m = boxMesh(1, lid);
+        CHECK(m.append(inner));
+        const Index removed = removeInteriorTriangles(m, 64);
+        CHECK_EQ(removed, lid ? 12u : 0u);
+        CHECK_EQ(m.triangleCount(), lid ? 12u : 22u);
+        CHECK_EQ(m.vertexCount(), lid ? 8u : 16u);
+        if (lid) CHECK_NEAR(m.surfaceArea(), 24.0, 1e-4);
+    }
+    // Two overlapping boxes: the parts inside each other belong to triangles that also show outside.
+    Mesh overlap = boxMesh(1, true);
+    Mesh moved = boxMesh(1, true);
+    for (Vec3& p : moved.positions) p += Vec3{Real(0.7), Real(0.6), Real(0.5)};
+    CHECK(overlap.append(moved));
+    CHECK_EQ(removeInteriorTriangles(overlap, 64), 0u);
+}
+
+// Flat faces may fall exactly on a voxel plane, and far from the origin the voxels approach the spacing
+// of floats. Neither may cost a visible triangle or let the flood in.
+OPTIMA_TEST(pipeline, interior_removal_never_takes_a_visible_side) {
+    Random rng(7);
+    for (int i = 0; i < 300; ++i) {
+        const Vec3 half{rng.range(Real(0.3), 2), rng.range(Real(0.3), 2), rng.range(Real(0.3), 2)};
+        const Real at = i % 3 == 0 ? Real(0) : (i % 3 == 1 ? rng.range(-50, 50) : Real(100000));
+        Mesh m = boxMesh(1, true), inner = boxMesh(Real(0.3), true);
+        CHECK(m.append(inner));
+        for (Vec3& p : m.positions) p = Vec3{p.x * half.x + at, p.y * half.y - at, p.z * half.z + at};
+        Mesh shell = m;
+        const Index removed = removeInteriorTriangles(m, (i & 1) ? 256 : 64);
+        CHECK_MSG(removed == 12, "box " + std::to_string(i) + ": removed " + std::to_string(removed));
+        for (Index c = 0; c < 36; ++c) CHECK(m.positions[m.indices[c]] == shell.positions[shell.indices[c]]);
+    }
+}

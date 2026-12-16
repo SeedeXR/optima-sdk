@@ -423,3 +423,130 @@ OPTIMA_TEST(spatial, for_each_candidate_matches_bruteforce) {
     });
     CHECK(visited > 0);
 }
+
+namespace {
+/// A triangle whose long edge (0,0)-(8,0) faces `points` given as x positions, each with its own
+/// triangles below, so that every point is a T-junction. Corner attributes are linear in position.
+Mesh tJunctionStrip(const std::vector<Real>& xs) {
+    Mesh m;
+    m.positions = {{0, 0, 0}, {8, 0, 0}, {4, 6, 0}, {4, -6, 0}};
+    for (Real x : xs) m.addVertex({x, 0, 0});
+    std::vector<Index> order(xs.size());
+    for (Index i = 0; i < order.size(); ++i) order[i] = i;
+    std::sort(order.begin(), order.end(), [&](Index a, Index b) { return xs[a] < xs[b]; });
+    m.addTriangle(0, 1, 2);
+    Index previous = 0;
+    for (Index i : order) {
+        m.addTriangle(previous, 3, 4 + i);
+        previous = 4 + i;
+    }
+    m.addTriangle(previous, 3, 1);
+    const int ui = m.requireAttribute(attr::kUv, 2), ni = m.requireAttribute(attr::kNormal, 3);
+    for (Index c = 0; c < m.triangleCount() * 3; ++c) {
+        const Vec3 p = m.positions[m.indices[c]];
+        Real* uv = m.corner[size_t(ui)].at(c / 3, c % 3);
+        uv[0] = p.x * Real(0.125);
+        uv[1] = p.y * Real(0.0625);
+        const Vec3 n = normalize(Vec3{p.x - 4, 0, 8});
+        Real* dst = m.corner[size_t(ni)].at(c / 3, c % 3);
+        dst[0] = n.x; dst[1] = n.y; dst[2] = n.z;
+    }
+    return m;
+}
+}  // namespace
+
+OPTIMA_TEST(mesh, t_junctions_are_closed_without_moving_anything) {
+    Mesh m = tJunctionStrip({3, 1, 6, 4, 5});
+    const Real area = m.surfaceArea();
+    const auto before = m.positions;
+    CHECK_EQ(Topology::boundaryEdgeCount(m), size_t(3 + 8 - 0));
+    const auto r = removeTJunctions(m);
+    CHECK_EQ(r.splitEdges, 1u);
+    CHECK_EQ(r.skippedEdges, 0u);
+    CHECK_EQ(m.triangleCount(), 12u);
+    CHECK_EQ(Topology::boundaryEdgeCount(m), size_t(4));  // only the outline is open
+    CHECK(m.positions == before);
+    CHECK_NEAR(m.surfaceArea(), area, 1e-4);
+    const int ui = m.findAttribute(attr::kUv), ni = m.findAttribute(attr::kNormal);
+    for (Index c = 0; c < m.triangleCount() * 3; ++c) {
+        const Vec3 p = m.positions[m.indices[c]];
+        CHECK_NEAR(m.corner[size_t(ui)].at(c / 3, c % 3)[0], p.x * 0.125, 1e-6);
+        CHECK_NEAR(m.corner[size_t(ui)].at(c / 3, c % 3)[1], p.y * 0.0625, 1e-6);
+        const Real* n = m.corner[size_t(ni)].at(c / 3, c % 3);
+        CHECK_NEAR(dot(Vec3{n[0], n[1], n[2]}, Vec3{n[0], n[1], n[2]}), 1.0, 1e-5);
+    }
+    const Mesh once = m;
+    CHECK_EQ(removeTJunctions(m).splitEdges, 0u);
+    CHECK(m == once);
+}
+
+OPTIMA_TEST(mesh, t_junction_result_does_not_depend_on_vertex_order) {
+    auto sortedTriangles = [](const Mesh& m) {
+        std::vector<std::vector<Real>> all;
+        for (Index t = 0; t < m.triangleCount(); ++t) {
+            std::vector<Real> row;
+            for (int k = 0; k < 3; ++k) {
+                const Vec3 p = m.positions[m.indices[t * 3 + Index(k)]];
+                row.insert(row.end(), {p.x, p.y, p.z});
+            }
+            all.push_back(row);
+        }
+        std::sort(all.begin(), all.end());
+        return all;
+    };
+    Mesh a = tJunctionStrip({1, 2, 3, 5, 7}), b = tJunctionStrip({7, 3, 1, 5, 2});
+    removeTJunctions(a);
+    removeTJunctions(b);
+    CHECK(sortedTriangles(a) == sortedTriangles(b));
+}
+
+OPTIMA_TEST(mesh, t_junctions_respect_the_distance_and_leave_closed_meshes_alone) {
+    Mesh nearEnd = tJunctionStrip({Real(0.05), 4});
+    CHECK_EQ(removeTJunctions(nearEnd, Real(0.1)).splitEdges, 1u);
+    CHECK_EQ(nearEnd.triangleCount(), 5u);  // 4 to begin with, one more for x = 4, none for x = 0.05
+
+    Mesh off = tJunctionStrip({4});
+    off.positions[4].y = Real(-0.05);
+    Mesh same = off;
+    CHECK_EQ(removeTJunctions(same, Real(0.01)).splitEdges, 0u);
+    CHECK(same == off);
+    CHECK_EQ(removeTJunctions(off, Real(0.1)).splitEdges, 1u);
+
+    Mesh sphere = makeUvSphere(12, 24);
+    const Mesh copy = sphere;
+    removeTJunctions(sphere, Real(0.01));
+    CHECK(sphere == copy);
+}
+
+OPTIMA_TEST(mesh, t_junctions_closer_together_than_the_distance_are_all_closed) {
+    Mesh m = tJunctionStrip({4, Real(4.05)});
+    CHECK_EQ(removeTJunctions(m, Real(0.1)).splitEdges, 1u);
+    CHECK_EQ(Topology::boundaryEdgeCount(m), size_t(4));
+}
+
+OPTIMA_TEST(mesh, t_junction_splits_never_overlap_existing_triangles) {
+    Mesh m;  // the large triangle is already covered by the two small ones
+    m.positions = {{0, 0, 0}, {8, 0, 0}, {4, 6, 0}, {4, 0, 0}};
+    m.addTriangle(0, 1, 2);
+    m.addTriangle(0, 3, 2);
+    m.addTriangle(3, 1, 2);
+    const Mesh before = m;
+    const auto r = removeTJunctions(m);
+    CHECK_EQ(r.splitEdges, 0u);
+    CHECK_EQ(r.skippedEdges, 1u);
+    CHECK(m == before);
+
+    Mesh fan;  // two long triangles over the same two segments: only one of them can be joined
+    fan.positions = {{0, 0, 0}, {8, 0, 0}, {4, 6, 0}, {4, 5, 3}, {4, 0, 0}, {4, -6, 0}};
+    fan.addTriangle(0, 1, 2);
+    fan.addVertex({8, 0, 0});  // unwelded end, so that the two long edges are both open
+    fan.addTriangle(0, 6, 3);
+    fan.addTriangle(0, 5, 4);
+    fan.addTriangle(4, 5, 1);
+    removeTJunctions(fan);
+    std::vector<std::pair<Index, Index>> edges;
+    for (Index h = 0; h < fan.triangleCount() * 3; ++h) {
+        edges.push_back(std::minmax(Index(fan.indices[h]), Index(fan.indices[Topology::next(h)])));
+    }
+    for (const auto& e : edges) CHECK(std::count(edges.begin(), edges.end(), e) <= 2);
+}

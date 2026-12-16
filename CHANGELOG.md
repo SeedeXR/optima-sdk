@@ -12,6 +12,8 @@ glTF and GLB, and a priority queue verified in Lean 4.
 - `cmake --install` and the CMake package `optima::optima`.
 - Manual page, installation guide, and guides with tested helpers for Blender, Unity and Unreal Engine.
 - `scripts/build.sh`, `scripts/build.ps1`, `scripts/verify.sh`; workflows for tests, proofs and releases.
+- `optima repair --t-junctions`: closes cracks where a vertex lies on another triangle's edge.
+- `optima repair --remove-interior`: removes triangles that cannot be reached from outside.
 - `optima bake --flip-green` for Unreal Engine and other DirectX-style tools.
 - A note when `simplify` or `lod` cannot reach its target.
 - Tests for the command line, damaged files, the installed package, and output hashes on every platform.

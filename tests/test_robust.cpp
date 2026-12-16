@@ -177,6 +177,8 @@ OPTIMA_TEST(robust, damaged_files_never_yield_an_unusable_mesh) {
             const uint32_t issues = validate(m, {false, Real(0)});
             CHECK((issues & ~uint32_t(ValidationIssue::DegenerateIndex)) == 0);
             weldVertices(m);
+            removeTJunctions(m, (i & 2) ? Real(0.05) : Real(0));
+            removeInteriorTriangles(m, 32);
             fixOrientation(m);
             computeNormals(m);
             Mesh reduced;

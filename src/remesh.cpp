@@ -43,6 +43,112 @@ void dilateOrErode(const std::vector<uint8_t>& src, std::vector<uint8_t>& dst, u
     }
 }
 
+constexpr Real kVoxelMargin = Real(0.01);
+
+/// The voxels touched by a surface, in a grid with `pad` free voxels on every side.
+struct VoxelShell {
+    uint32_t nx = 0, ny = 0, nz = 0;
+    Real h = Real(0);
+    Real margin = Real(0);  ///< added around every voxel when testing for overlap
+    Vec3 origin;
+    std::vector<uint8_t> surface;
+};
+
+/// Calls `visit(x, y, z)` for the voxels whose box the triangle overlaps (separating-axis test)
+/// until it returns false. `skip(id)` leaves out voxels that need no test.
+template <class Skip, class Visit>
+void forEachOverlappedVoxel(const VoxelShell& g, Vec3 a, Vec3 b, Vec3 c, Skip&& skip, Visit&& visit) {
+    AABB tb;
+    tb.expand(a);
+    tb.expand(b);
+    tb.expand(c);
+    tb.mn -= Vec3(g.margin);
+    tb.mx += Vec3(g.margin);
+    const Real invH = Real(1) / g.h;
+    const int x0 = std::clamp(int(std::floor((tb.mn.x - g.origin.x) * invH)), 1, int(g.nx) - 2);
+    const int y0 = std::clamp(int(std::floor((tb.mn.y - g.origin.y) * invH)), 1, int(g.ny) - 2);
+    const int z0 = std::clamp(int(std::floor((tb.mn.z - g.origin.z) * invH)), 1, int(g.nz) - 2);
+    const int x1 = std::clamp(int(std::floor((tb.mx.x - g.origin.x) * invH)), 1, int(g.nx) - 2);
+    const int y1 = std::clamp(int(std::floor((tb.mx.y - g.origin.y) * invH)), 1, int(g.ny) - 2);
+    const int z1 = std::clamp(int(std::floor((tb.mx.z - g.origin.z) * invH)), 1, int(g.nz) - 2);
+    for (int z = z0; z <= z1; ++z) {
+        for (int y = y0; y <= y1; ++y) {
+            for (int x = x0; x <= x1; ++x) {
+                if (skip(gridIdx(uint32_t(x), uint32_t(y), uint32_t(z), g.nx, g.ny))) continue;
+                AABB vbox;
+                vbox.mn = g.origin + Vec3{Real(x) * g.h, Real(y) * g.h, Real(z) * g.h};
+                vbox.mx = vbox.mn + Vec3(g.h);
+                vbox.mn -= Vec3(g.margin);
+                vbox.mx += Vec3(g.margin);
+                if (MeshQuery::triangleOverlapsBox(a, b, c, vbox) && !visit(uint32_t(x), uint32_t(y), uint32_t(z))) return;
+            }
+        }
+    }
+}
+
+/// `margin` is a fraction of the voxel size. Without one, a flat face that falls exactly on a voxel
+/// plane can be rounded out of the voxels on both sides and leave a hole in the shell.
+VoxelShell voxelizeSurface(const Mesh& input, Real h, int pad, Real margin) {
+    const AABB bounds = input.bounds();
+    // Cap grid memory safely (~16M voxels max) while preserving aspect ratio.
+    const Vec3 extent = bounds.size();
+    constexpr double kMaxVoxels = 16e6;
+    {
+        double nxEst = std::ceil(double(extent.x) / double(h)) + 6.0;
+        double nyEst = std::ceil(double(extent.y) / double(h)) + 6.0;
+        double nzEst = std::ceil(double(extent.z) / double(h)) + 6.0;
+        double prod = nxEst * nyEst * nzEst;
+        if (prod > kMaxVoxels) {
+            h = Real(double(h) * fp::cbrt(prod / kMaxVoxels));
+        }
+    }
+
+    const uint32_t nx = std::max<uint32_t>(4, uint32_t(std::ceil(extent.x / h)) + uint32_t(2 * pad));
+    const uint32_t ny = std::max<uint32_t>(4, uint32_t(std::ceil(extent.y / h)) + uint32_t(2 * pad));
+    const uint32_t nz = std::max<uint32_t>(4, uint32_t(std::ceil(extent.z / h)) + uint32_t(2 * pad));
+    const Vec3 origin = bounds.mn - Vec3(Real(pad) * h);
+
+    VoxelShell g{nx, ny, nz, h, margin * h, origin, std::vector<uint8_t>(size_t(nx) * ny * nz, 0)};
+    for (Index t = 0; t < input.triangleCount(); ++t) {
+        forEachOverlappedVoxel(
+            g, input.positions[input.indices[t * 3]], input.positions[input.indices[t * 3 + 1]],
+            input.positions[input.indices[t * 3 + 2]], [&](size_t id) { return g.surface[id] != 0; },
+            [&](uint32_t x, uint32_t y, uint32_t z) {
+                g.surface[gridIdx(x, y, z, nx, ny)] = 1;
+                return true;
+            });
+    }
+    return g;
+}
+
+/// Free voxels that can be reached from the corner (0, 0, 0) through faces.
+std::vector<uint8_t> floodOutside(const std::vector<uint8_t>& barrier, uint32_t nx, uint32_t ny, uint32_t nz) {
+    std::vector<uint8_t> outside(barrier.size(), 0);
+    std::queue<uint32_t> q;
+    auto pushIfEmpty = [&](uint32_t x, uint32_t y, uint32_t z) {
+        size_t id = gridIdx(x, y, z, nx, ny);
+        if (!barrier[id] && !outside[id]) {
+            outside[id] = 1;
+            q.push(static_cast<uint32_t>(id));
+        }
+    };
+    pushIfEmpty(0, 0, 0);
+    while (!q.empty()) {
+        size_t id = q.front();
+        q.pop();
+        uint32_t x = uint32_t(id % nx);
+        uint32_t y = uint32_t((id / nx) % ny);
+        uint32_t z = uint32_t(id / (size_t(nx) * ny));
+        if (x > 0) pushIfEmpty(x - 1, y, z);
+        if (x + 1 < nx) pushIfEmpty(x + 1, y, z);
+        if (y > 0) pushIfEmpty(x, y - 1, z);
+        if (y + 1 < ny) pushIfEmpty(x, y + 1, z);
+        if (z > 0) pushIfEmpty(x, y, z - 1);
+        if (z + 1 < nz) pushIfEmpty(x, y, z + 1);
+    }
+    return outside;
+}
+
 }  // namespace
 
 RemeshResult remesh(const Mesh& input, Mesh& output, const RemeshSettings& settings) {
@@ -71,71 +177,22 @@ RemeshResult remesh(const Mesh& input, Mesh& output, const RemeshSettings& setti
         }
     }
 
-    // Cap grid memory safely (~16M voxels max) while preserving aspect ratio.
-    const Vec3 extent = bounds.size();
-    constexpr double kMaxVoxels = 16e6;
-    {
-        double nxEst = std::ceil(double(extent.x) / double(h)) + 6.0;
-        double nyEst = std::ceil(double(extent.y) / double(h)) + 6.0;
-        double nzEst = std::ceil(double(extent.z) / double(h)) + 6.0;
-        double prod = nxEst * nyEst * nzEst;
-        if (prod > kMaxVoxels) {
-            h = Real(double(h) * fp::cbrt(prod / kMaxVoxels));
-        }
-    }
-
     const int pad = (settings.holeFilling == HoleFilling::High)     ? 6
                     : (settings.holeFilling == HoleFilling::Medium) ? 5
                     : (settings.holeFilling == HoleFilling::Low)    ? 4
                                                                     : 3;
 
-    const uint32_t nx = std::max<uint32_t>(4, uint32_t(std::ceil(extent.x / h)) + uint32_t(2 * pad));
-    const uint32_t ny = std::max<uint32_t>(4, uint32_t(std::ceil(extent.y / h)) + uint32_t(2 * pad));
-    const uint32_t nz = std::max<uint32_t>(4, uint32_t(std::ceil(extent.z / h)) + uint32_t(2 * pad));
-    const Vec3 origin = bounds.mn - Vec3(Real(pad) * h);
-
+    // 1. Conservative surface voxelisation.
+    const VoxelShell shell = voxelizeSurface(input, h, pad, Real(0));
+    h = shell.h;
+    const uint32_t nx = shell.nx, ny = shell.ny, nz = shell.nz;
+    const Vec3 origin = shell.origin;
+    const std::vector<uint8_t>& surface = shell.surface;
+    const size_t totalVoxels = surface.size();
     res.gridSize[0] = nx;
     res.gridSize[1] = ny;
     res.gridSize[2] = nz;
     res.voxelSize = h;
-
-    const size_t totalVoxels = size_t(nx) * ny * nz;
-    std::vector<uint8_t> surface(totalVoxels, 0);
-
-    // 1. Conservative surface voxelisation using triangle-AABB separating-axis overlap test.
-    const Index tCount = input.triangleCount();
-    const Real invH = Real(1) / h;
-    for (Index t = 0; t < tCount; ++t) {
-        const Vec3& a = input.positions[input.indices[t * 3]];
-        const Vec3& b = input.positions[input.indices[t * 3 + 1]];
-        const Vec3& c = input.positions[input.indices[t * 3 + 2]];
-        AABB tb;
-        tb.expand(a);
-        tb.expand(b);
-        tb.expand(c);
-
-        int x0 = std::clamp(int(std::floor((tb.mn.x - origin.x) * invH)), 1, int(nx) - 2);
-        int y0 = std::clamp(int(std::floor((tb.mn.y - origin.y) * invH)), 1, int(ny) - 2);
-        int z0 = std::clamp(int(std::floor((tb.mn.z - origin.z) * invH)), 1, int(nz) - 2);
-        int x1 = std::clamp(int(std::floor((tb.mx.x - origin.x) * invH)), 1, int(nx) - 2);
-        int y1 = std::clamp(int(std::floor((tb.mx.y - origin.y) * invH)), 1, int(ny) - 2);
-        int z1 = std::clamp(int(std::floor((tb.mx.z - origin.z) * invH)), 1, int(nz) - 2);
-
-        for (int z = z0; z <= z1; ++z) {
-            for (int y = y0; y <= y1; ++y) {
-                for (int x = x0; x <= x1; ++x) {
-                    size_t id = gridIdx(uint32_t(x), uint32_t(y), uint32_t(z), nx, ny);
-                    if (surface[id]) continue;
-                    AABB vbox;
-                    vbox.mn = origin + Vec3{Real(x) * h, Real(y) * h, Real(z) * h};
-                    vbox.mx = vbox.mn + Vec3(h);
-                    if (MeshQuery::triangleOverlapsBox(a, b, c, vbox)) {
-                        surface[id] = 1;
-                    }
-                }
-            }
-        }
-    }
 
     // 2. Optional morphological closing to seal cracks/holes before flood-fill.
     const int closeRadius = (settings.holeFilling == HoleFilling::High)     ? 3
@@ -152,29 +209,7 @@ RemeshResult remesh(const Mesh& input, Mesh& output, const RemeshSettings& setti
     }
 
     // 3. Exterior 6-connected flood-fill from border (0,0,0) to classify outside vs solid.
-    std::vector<uint8_t> outside(totalVoxels, 0);
-    std::queue<uint32_t> q;
-    auto pushIfEmpty = [&](uint32_t x, uint32_t y, uint32_t z) {
-        size_t id = gridIdx(x, y, z, nx, ny);
-        if (!barrier[id] && !outside[id]) {
-            outside[id] = 1;
-            q.push(static_cast<uint32_t>(id));
-        }
-    };
-    pushIfEmpty(0, 0, 0);
-    while (!q.empty()) {
-        size_t id = q.front();
-        q.pop();
-        uint32_t x = uint32_t(id % nx);
-        uint32_t y = uint32_t((id / nx) % ny);
-        uint32_t z = uint32_t(id / (size_t(nx) * ny));
-        if (x > 0) pushIfEmpty(x - 1, y, z);
-        if (x + 1 < nx) pushIfEmpty(x + 1, y, z);
-        if (y > 0) pushIfEmpty(x, y - 1, z);
-        if (y + 1 < ny) pushIfEmpty(x, y + 1, z);
-        if (z > 0) pushIfEmpty(x, y, z - 1);
-        if (z + 1 < nz) pushIfEmpty(x, y, z + 1);
-    }
+    const std::vector<uint8_t> outside = floodOutside(barrier, nx, ny, nz);
 
     std::vector<uint8_t> solid(totalVoxels, 0);
     for (size_t i = 0; i < totalVoxels; ++i) solid[i] = outside[i] ? 0 : 1;
@@ -354,6 +389,42 @@ RemeshResult remesh(const Mesh& input, Mesh& output, const RemeshSettings& setti
     res.trianglesAfterReduction = output.triangleCount();
     res.seconds = platform::nowSeconds() - t0;
     return res;
+}
+
+Index removeInteriorTriangles(Mesh& mesh, uint32_t resolution) {
+    if (mesh.empty()) return 0;
+    // Relative to the corner of the bounding box: far from the origin, floats are too coarse for voxels.
+    const AABB bounds = mesh.bounds();
+    Mesh local;
+    local.indices = mesh.indices;
+    local.positions.reserve(mesh.vertexCount());
+    for (const Vec3& p : mesh.positions) local.positions.push_back(p - bounds.mn);
+    const Real diag = std::max(bounds.diagonal(), Real(1e-6));
+    const VoxelShell shell = voxelizeSurface(local, diag / Real(std::max<uint32_t>(resolution, 8)), 2, kVoxelMargin);
+    const std::vector<uint8_t> outside = floodOutside(shell.surface, shell.nx, shell.ny, shell.nz);
+
+    // A triangle stays when one of its voxels touches the outside, corners included.
+    auto touchesOutside = [&](uint32_t x, uint32_t y, uint32_t z) {
+        for (uint32_t k = z - 1; k <= z + 1; ++k)
+            for (uint32_t j = y - 1; j <= y + 1; ++j)
+                for (uint32_t i = x - 1; i <= x + 1; ++i)
+                    if (outside[gridIdx(i, j, k, shell.nx, shell.ny)]) return true;
+        return false;
+    };
+    for (Index t = 0; t < mesh.triangleCount(); ++t) {
+        Index* v = &mesh.indices[size_t(t) * 3];
+        bool seen = false, tested = false;
+        forEachOverlappedVoxel(
+            shell, local.positions[v[0]], local.positions[v[1]], local.positions[v[2]], [](size_t) { return false; },
+            [&](uint32_t x, uint32_t y, uint32_t z) {
+                tested = true;
+                return !(seen = touchesOutside(x, y, z));
+            });
+        if (tested && !seen) v[1] = v[2] = v[0];  // marks it for removal below
+    }
+    const Index removed = mesh.removeDegenerateTriangles();
+    if (removed > 0) mesh.compact();
+    return removed;
 }
 
 }  // namespace optima

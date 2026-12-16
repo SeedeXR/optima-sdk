@@ -2,8 +2,10 @@
 // Copyright (c) 2026 optima contributors. Licensed under the MIT license (see LICENSE).
 #include "optima/fpmath.h"
 #include "optima/mesh.h"
+#include "optima/spatial.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <queue>
@@ -428,6 +430,152 @@ Index weldVertices(Mesh& mesh, const WeldSettings& settings) {
     mesh.positions = std::move(reps);
     mesh.removeDegenerateTriangles();
     return merged;
+}
+
+TJunctionReport removeTJunctions(Mesh& mesh, Real distance) {
+    TJunctionReport report;
+    const Index tCount = mesh.triangleCount();
+    const Real samePlace = Real(1e-6) * mesh.bounds().diagonal();
+    const Real d = distance > Real(0) ? distance : samePlace;
+
+    std::unordered_map<uint64_t, uint32_t> uses;  // looked up, never iterated
+    uses.reserve(size_t(tCount) * 3 / 2 + 1);
+    auto usesOf = [&](Index a, Index b) {
+        const auto it = uses.find(packUndirected(a, b));
+        return it == uses.end() ? 0u : it->second;
+    };
+    for (Index h = 0; h < tCount * 3; ++h) ++uses[packUndirected(mesh.indices[h], mesh.indices[Topology::next(h)])];
+
+    // Candidates are the vertices of open edges. Each becomes a triangle whose bounding box is the
+    // vertex grown by `d`, so that the triangle BVH answers "which vertices are near this edge".
+    std::vector<uint8_t> listed(mesh.vertexCount(), 0);
+    std::vector<Index> candidates;
+    Mesh boxes;
+    for (Index h = 0; h < tCount * 3; ++h) {
+        const Index a = mesh.indices[h], b = mesh.indices[Topology::next(h)];
+        if (usesOf(a, b) != 1) continue;
+        for (Index v : {a, b}) {
+            if (listed[v]) continue;
+            listed[v] = 1;
+            const Vec3 p = mesh.positions[v];
+            const Index first = boxes.addVertex(p - Vec3(d));
+            boxes.addVertex(p + Vec3(d));
+            boxes.addVertex(p + Vec3{d, -d, d});
+            boxes.addTriangle(first, first + 1, first + 2);
+            candidates.push_back(v);
+        }
+    }
+    if (candidates.empty()) return report;
+    MeshQuery near;
+    near.build(boxes);
+
+    // A corner of a new triangle: an existing vertex and where it lies in the original triangle.
+    struct Corner {
+        Index vertex;
+        Real weight[3];
+    };
+    struct Hit {
+        Real t;
+        Index vertex;
+    };
+    Mesh out;
+    out.positions = mesh.positions;
+    for (const CornerAttribute& a : mesh.corner) out.corner.push_back({a.name, a.dim, {}});
+    const bool hasMats = mesh.materials.size() == tCount && tCount > 0;
+
+    for (Index t = 0; t < tCount; ++t) {
+        const Index* v = &mesh.indices[size_t(t) * 3];
+        const Vec3 normal = triangleNormal(mesh.positions[v[0]], mesh.positions[v[1]], mesh.positions[v[2]]);
+        std::vector<std::array<Corner, 3>> pieces{{Corner{v[0], {1, 0, 0}}, Corner{v[1], {0, 1, 0}}, Corner{v[2], {0, 0, 1}}}};
+
+        for (int k = 0; k < 3; ++k) {
+            const Index a = v[k], b = v[(k + 1) % 3];
+            if (usesOf(a, b) != 1) continue;
+            const Vec3 pa = mesh.positions[a], ab = mesh.positions[b] - pa;
+            const Real len = length(ab);
+            if (len <= Real(2) * d) continue;
+            std::vector<Hit> hits;
+            near.forEachCandidate(pa, ab, [&](Index box) {
+                const Index p = candidates[box];
+                if (p == v[0] || p == v[1] || p == v[2]) return true;
+                const Vec3 ap = mesh.positions[p] - pa;
+                const Real s = dot(ap, ab) / len;
+                if (s > d && len - s > d && length(ap - ab * (s / len)) <= d) hits.push_back({s / len, p});
+                return true;
+            });
+            if (hits.empty()) continue;
+            std::sort(hits.begin(), hits.end(), [](const Hit& x, const Hit& y) {
+                return x.t != y.t ? x.t < y.t : x.vertex < y.vertex;
+            });
+
+            // Split the piece that still has the whole edge into a fan around its third corner.
+            for (size_t i = 0; i < pieces.size(); ++i) {
+                int e = 0;
+                while (e < 3 && !(pieces[i][size_t(e)].vertex == a && pieces[i][size_t((e + 1) % 3)].vertex == b)) ++e;
+                if (e == 3) continue;
+                const Corner apex = pieces[i][size_t((e + 2) % 3)], end = pieces[i][size_t((e + 1) % 3)];
+                std::vector<std::array<Corner, 3>> fan;
+                Corner from = pieces[i][size_t(e)];
+                bool ok = true;
+                auto add = [&](const Corner& to) {
+                    const Vec3 n = triangleNormal(mesh.positions[from.vertex], mesh.positions[to.vertex],
+                                                  mesh.positions[apex.vertex]);
+                    ok = ok && dot(n, normal) > Real(0) && usesOf(from.vertex, to.vertex) < 2 &&
+                         (to.vertex == b || usesOf(to.vertex, apex.vertex) == 0);
+                    fan.push_back({from, to, apex});
+                    from = to;
+                };
+                for (const Hit& hit : hits) {
+                    Corner c{hit.vertex, {0, 0, 0}};
+                    c.weight[k] = Real(1) - hit.t;
+                    c.weight[(k + 1) % 3] = hit.t;
+                    // Two unwelded vertices at one place: the first is enough.
+                    if (length(mesh.positions[hit.vertex] - mesh.positions[from.vertex]) > samePlace) add(c);
+                }
+                add(end);
+                if (ok) {
+                    uses[packUndirected(a, b)] = 0;
+                    for (const auto& piece : fan) {
+                        ++uses[packUndirected(piece[0].vertex, piece[1].vertex)];
+                        if (piece[1].vertex != b) uses[packUndirected(piece[1].vertex, apex.vertex)] = 2;
+                    }
+                    pieces.erase(pieces.begin() + std::ptrdiff_t(i));
+                    pieces.insert(pieces.begin() + std::ptrdiff_t(i), fan.begin(), fan.end());
+                    ++report.splitEdges;
+                } else {
+                    ++report.skippedEdges;
+                }
+                break;
+            }
+        }
+
+        for (const auto& piece : pieces) {
+            if (hasMats) out.materials.push_back(mesh.materials[t]);
+            for (const Corner& c : piece) out.indices.push_back(c.vertex);
+            for (size_t ai = 0; ai < mesh.corner.size(); ++ai) {
+                const CornerAttribute& src = mesh.corner[ai];
+                for (const Corner& c : piece) {
+                    const size_t at = out.corner[ai].data.size();
+                    for (uint32_t j = 0; j < src.dim; ++j) {
+                        Real x = Real(0);
+                        for (uint32_t k = 0; k < 3; ++k) {
+                            if (c.weight[k] == Real(1)) { x = src.at(t, k)[j]; break; }
+                            x += c.weight[k] * src.at(t, k)[j];
+                        }
+                        out.corner[ai].data.push_back(x);
+                    }
+                    const bool original = c.vertex == v[0] || c.vertex == v[1] || c.vertex == v[2];
+                    if (!original && src.name == attr::kNormal && src.dim == 3) {
+                        Real* n = &out.corner[ai].data[at];
+                        const Vec3 unit = normalize(Vec3{n[0], n[1], n[2]});
+                        n[0] = unit.x; n[1] = unit.y; n[2] = unit.z;
+                    }
+                }
+            }
+        }
+    }
+    if (report.splitEdges > 0) mesh = std::move(out);
+    return report;
 }
 
 Index splitVertexSeams(Mesh& mesh) {

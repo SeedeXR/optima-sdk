@@ -29,12 +29,12 @@ in the files named on the command line.
 
 | Module | Public header | Responsibility | Depends on |
 |---|---|---|---|
-| `mesh.cpp` | `mesh.h` | Mesh container, topology, weld, seams, normals, orientation, validation | math, fpmath |
+| `mesh.cpp` | `mesh.h` | Mesh container, topology, weld, T-junctions, seams, normals, orientation, validation | math, fpmath |
 | `math.cpp` | `math.h` | Vectors, AABB, quadrics, closest point, ray-triangle | - |
 | `fpmath.cpp` | `fpmath.h` | `acos sin cos exp log pow cbrt` with fixed bit patterns | - |
 | `spatial.cpp` | `spatial.h` | BVH build and queries, sampled Hausdorff distance | math, platform |
 | `simplify.cpp` | `simplify.h` | Quadric edge collapse | mesh, spatial, report |
-| `remesh.cpp` | `simplify.h` | Voxel remeshing, then reduction | spatial, simplify |
+| `remesh.cpp` | `simplify.h` | Voxel remeshing, then reduction; interior removal on the same grid | spatial, simplify |
 | `atlas.cpp` | `bake.h` | Charts, stretch, packing | mesh |
 | `bake.cpp` | `bake.h` | Texel mapping, normal, AO and colour bakes, LOD chains | spatial, image, simplify |
 | `image.cpp` | `image.h` | PNG, TGA, BMP, deflate and inflate | - |

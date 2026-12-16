@@ -30,6 +30,7 @@ decisions with reasons, findings, open, next.
 | 02:06:43 | Packaging script fixed for PowerShell; CI green on all platforms, proofs green on Ubuntu |
 | 02:10:59 | Mirrored glTF nodes loaded inside out: reported by the research session, reproduced, fixed with a test |
 | 02:31:32 | Simplifier fix for recycled edge ids, with new recorded hashes, matrix and benchmarks |
+| 02:48:36 | `repair --t-junctions` and `--remove-interior`, off by default, byte-neutral for everything else |
 
 **Decisions**
 
@@ -43,6 +44,11 @@ decisions with reasons, findings, open, next.
 | The Lean-linked build installs the executable only | Its library refers to archives inside the Lean toolchain | Shipping a library that breaks elsewhere |
 | `docs/results/scripts/` stays where it is | The stored logs quote these paths | Moving it into `scripts/` |
 | The clip has no generator script in the repository | Owner's request: a simple clip, not a demo project | |
+
+**Origin of the two repairs.** Written from a behaviour-level specification supplied by the research
+session, which studied an existing commercial tool, and from our own design: candidates sorted along the
+edge, every attribute interpolated, folded splits refused. No code was taken or seen. The owner approved
+this on 2026-12-17. Next in that list: displacement and opacity bakes, aggregation, ARAP charts.
 
 **Findings**
 

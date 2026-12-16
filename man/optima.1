@@ -14,6 +14,8 @@
 .Ar mesh
 .Fl o Ar out
 .Op Fl -weld-distance Ar d
+.Op Fl -t-junctions Ar d
+.Op Fl -remove-interior Ar n
 .Nm
 .Cm simplify
 .Ar mesh
@@ -92,6 +94,23 @@ normals with a 60 degree hard angle.
 Merge vertices closer than
 .Ar d .
 The default, 0, uses one millionth of the bounding-box diagonal.
+.It Fl -t-junctions Ar d
+Close cracks where a vertex lies on the open edge of another triangle, up to
+.Ar d
+away from it, by splitting that triangle.
+No vertex moves.
+0 uses one millionth of the diagonal.
+Splits that would fold the surface are skipped and counted.
+.It Fl -remove-interior Ar n
+Remove triangles that cannot be reached from outside, such as parts enclosed by
+a housing.
+The space around the mesh is filled with
+.Ar n
+voxels along the diagonal.
+Openings wider than about two voxels count as open, so a larger
+.Ar n
+removes less.
+Try 256.
 .El
 .It Cm simplify Ar mesh Fl o Ar out
 Reduce the triangle count by quadric-error edge collapses.
@@ -274,6 +293,12 @@ true,
 0,
 .Cm onlyWithinMaterial
 false,
+.Cm removeTJunctions
+false,
+.Cm tJunctionDistance
+0,
+.Cm interiorResolution
+0 (off),
 .Cm fixOrientation
 true,
 .Cm computeNormals

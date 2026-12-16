@@ -75,6 +75,14 @@ PipelineRunResult runPipeline(const Json& spec, const std::string& baseDir) {
                     ws.onlyWithinMaterial = st.getBool("onlyWithinMaterial", false);
                     sr.set("weldedVertices", Json::number_(double(weldVertices(current, ws))));
                 }
+                if (st.getBool("removeTJunctions", false)) {
+                    const auto tj = removeTJunctions(current, Real(st.getNumber("tJunctionDistance", 0.0)));
+                    sr.set("splitEdges", Json::number_(double(tj.splitEdges)));
+                    sr.set("skippedEdges", Json::number_(double(tj.skippedEdges)));
+                }
+                if (const double n = st.getNumber("interiorResolution", 0); n > 0) {
+                    sr.set("interiorTriangles", Json::number_(double(removeInteriorTriangles(current, uint32_t(n)))));
+                }
                 if (st.getBool("fixOrientation", true)) {
                     auto orep = fixOrientation(current);
                     sr.set("components", Json::number_(double(orep.components)));

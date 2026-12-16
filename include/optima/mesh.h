@@ -129,6 +129,17 @@ struct WeldSettings {
 /// Merges vertices closer than `settings.distance`. Returns the number of merged vertices.
 Index weldVertices(Mesh& mesh, const WeldSettings& settings = {});
 
+struct TJunctionReport {
+    Index splitEdges = 0;    ///< open edges that received at least one vertex
+    Index skippedEdges = 0;  ///< open edges left alone because the split would fold or overlap the surface
+};
+
+/// Closes cracks where a vertex lies on the open edge of another triangle without being part of it:
+/// the triangle is split there, reusing the vertex. No vertex moves and every attribute keeps its
+/// value at every point. `distance` is how far the vertex may lie from the edge; 0 means 1e-6 of the
+/// bounding-box diagonal. Weld first: vertices within `distance` of an edge's end are not considered.
+TJunctionReport removeTJunctions(Mesh& mesh, Real distance = Real(0));
+
 /// Splits vertices so that corners sharing a vertex have identical attributes (the "packed"
 /// representation used by exporters that have no per-corner attributes). Returns the new vertex count.
 Index splitVertexSeams(Mesh& mesh);

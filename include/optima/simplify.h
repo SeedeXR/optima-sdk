@@ -123,4 +123,10 @@ struct RemeshResult {
 /// sealing of narrow openings, feature-sensitive dual isosurface extraction, then reduction.
 RemeshResult remesh(const Mesh& input, Mesh& output, const RemeshSettings& settings);
 
+/// Removes triangles that cannot be reached from outside: the surface is voxelised with `resolution`
+/// voxels along the bounding-box diagonal and the free space is flooded from the border. Openings
+/// wider than about two voxels let the flood in, so `resolution` decides what counts as closed.
+/// Triangles are removed whole, never cut, and degenerate ones go too. Returns how many were removed.
+Index removeInteriorTriangles(Mesh& mesh, uint32_t resolution = 256);
+
 }  // namespace optima

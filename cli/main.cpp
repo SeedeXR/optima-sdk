@@ -23,6 +23,8 @@ void printHelp() {
         << "  validate <in>                       Validate mesh integrity\n"
         << "  repair   <in> -o <out>              Weld, fix winding, recompute normals\n"
         << "             --weld-distance <f>      Weld distance (default 0 = 1e-6 of the diagonal)\n"
+        << "             --t-junctions <f>        Split edges at vertices up to <f> away (0 = 1e-6 of the diagonal)\n"
+        << "             --remove-interior <n>    Remove what cannot be reached from outside, n voxels per diagonal\n"
         << "  simplify <in> -o <out> [opts]       QEM edge-collapse reduction\n"
         << "             --ratio <f>              Target triangle ratio (default 0.5)\n"
         << "             --triangles <n>          Target triangle count\n"
@@ -66,7 +68,7 @@ struct Command {
 const Command kCommands[] = {
     {"info", 1, ""},
     {"validate", 1, ""},
-    {"repair", 1, "-o:m --output:m --weld-distance:z"},
+    {"repair", 1, "-o:m --output:m --weld-distance:z --t-junctions:z --remove-interior:n"},
     {"simplify", 1, "-o:m --output:m --ratio:r --triangles:n --max-deviation:f --on-screen-size:n --quadric-dev:- "
                     "--original-verts:- --symmetry:- --no-boundary:-"},
     {"remesh", 1, "-o:m --output:m --on-screen-size:n --voxel-size:z --hole-filling:h --max-triangles:N"},
@@ -244,23 +246,32 @@ int run(int argc, char** argv) {
     }
 
     if (cmd == "repair") {
-        Real weldDist = Real(0);
+        Real weldDist = Real(0), tDist = Real(-1);
+        uint32_t interior = 0;
         for (int i = 3; i < argc; ++i) {
             std::string a = argv[i];
             if (a == "-o" || a == "--output") outPath = getArg(i);
             else if (a == "--weld-distance") weldDist = Real(std::atof(getArg(i).c_str()));
+            else if (a == "--t-junctions") tDist = Real(std::atof(getArg(i).c_str()));
+            else if (a == "--remove-interior") interior = uint32_t(std::atoi(getArg(i).c_str()));
         }
         if (outPath.empty()) { std::cerr << "missing -o <out>\n"; return 1; }
         Mesh m; MeshLoadInfo info; std::string err;
         if (!loadMeshFile(inPath, {}, m, info, err)) { std::cerr << err << "\n"; return 1; }
         WeldSettings ws; ws.distance = weldDist;
         Index welded = weldVertices(m, ws);
+        TJunctionReport tj;
+        if (tDist >= Real(0)) tj = removeTJunctions(m, tDist);
+        const Index hidden = interior > 0 ? removeInteriorTriangles(m, interior) : 0;
         auto orep = fixOrientation(m);
         computeNormals(m);
         MeshSaveOptions mso; mso.materials = info.materials;
         if (!saveMeshFile(outPath, m, mso, err)) { std::cerr << err << "\n"; return 1; }
         std::cout << "repaired: welded=" << welded << " flipped=" << orep.flippedTriangles
-                  << " tris=" << m.triangleCount() << "\n";
+                  << " tris=" << m.triangleCount();
+        if (tDist >= Real(0)) std::cout << " splitEdges=" << tj.splitEdges << " skippedEdges=" << tj.skippedEdges;
+        if (interior > 0) std::cout << " interior=" << hidden;
+        std::cout << "\n";
         return 0;
     }
 
