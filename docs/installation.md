@@ -5,9 +5,9 @@ system's C and C++ libraries.
 
 | Platform | State |
 |---|---|
-| macOS, Apple silicon | Tested on macOS 27.2 |
-| Linux x86_64 and arm64 | Tested on Debian 12 and Ubuntu 24.04 |
-| Windows, x64 | Tests pass for a MinGW build under Wine. The Visual Studio build below has not been run yet |
+| macOS, Apple silicon | Tested on every change (macOS 15), and on macOS 27.2 |
+| Linux x86_64 and arm64 | Tested on every change (Ubuntu 24.04), and on Debian 12 |
+| Windows, x64 | Tested on every change (Windows Server 2022, Visual Studio 2022) |
 
 Contents: [macOS](#macos) · [Linux](#linux) · [Windows](#windows) · [C++ library](#use-the-c-library)
 · [Verified heap](#build-with-the-verified-heap) · [Build options](#build-options)

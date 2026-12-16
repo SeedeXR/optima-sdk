@@ -25,6 +25,8 @@ that depends on the changed code was run again.
 | Proof build and axiom audit | 30 theorems, standard axioms only |
 | Reproducibility: 4 toolchains on arm64, and for the first time GCC and Clang on x86_64 (emulated) | 28 of 28 outputs identical on all six ([matrix 5](results/reproducibility/matrix_5_release.txt)) |
 | Fuzzing: 36,000 damaged OBJ, PLY, STL, GLB, glTF, PNG, TGA, BMP and JSON files under ASan and UBSan | No crash, no undefined behaviour, no exception |
+| Continuous integration (first runs on 2026-12-17): Linux x86_64 and arm64 with GCC 13, macOS 15 with Apple clang 17, Windows with MSVC 19.44 | All tests passed on all four, recorded output hashes included |
+| Proof build and axiom audit on Ubuntu 24.04 | 30 theorems, standard axioms only |
 | Blender 5.3, Unity 6000.4 and Unreal 5.9 imports, and the helpers in `examples/` | All passed |
 
 The sha256 values in section 3.1 and in `results/identity.txt` belong to the tree of 2026-12-16. The
@@ -239,14 +241,8 @@ that separate compiler, standard library and allocator effects are in
 
 ## 6. Not verified
 
-- **Windows**: a MinGW-w64 build passes all 37 unit tests and the `cli` test, recorded output hashes
-  included, under Wine 8 (2026-12-17). Not run: real Windows, and any build with Visual Studio, whose
-  floating-point model is therefore unchecked.
-- **Continuous integration**: GitHub has not started any job yet (account billing). Its Linux steps were
-  run by hand in Ubuntu 24.04 containers: everything on arm64, the quick set on x86_64. All passed.
-- **x86_64 hardware**: the x86_64 results above come from emulation on an arm64 host.
-- **Proofs on Linux**: the full Mathlib-dependent proof build and audit were run on macOS only.
-  On Linux only the dependency-free core was compiled (with the same pinned toolchain).
+- **Windows outside CI**: the Visual Studio 2022 build passes all tests on the CI runner (Windows Server
+  2022), and a MinGW-w64 build passes them under Wine 8. No desktop Windows was used.
 - **Sanitizers**: ASan + UBSan ran on macOS and Linux, TSan on macOS and (2026-12-17) Linux, and never with the
   Lean core linked in (the prebuilt Lean runtime is not instrumented).
 - **Other toolchains**: everything is pinned to Lean 4.36.0, and no compiler other than

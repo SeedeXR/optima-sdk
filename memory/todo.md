@@ -16,25 +16,25 @@
   bytes are unchanged. Merging small charts instead of failing would be new work
   (`docs/results/atlas_weld_ab.txt`).
 - [x] **D3 Version control and publication.** ~~`git init` in the research directory.~~ Repository
-  `SeedeXR/optima-sdk`, private. Making it public is a separate decision; see P1.
+  `SeedeXR/optima-sdk`, made public by the owner on 2026-12-17.
 - [x] **D4 Form of the Windows binary.** ~~MinGW static, MinGW with DLLs, or MSVC.~~ MSVC with the static
   runtime (`scripts/build.ps1`): it needs no extra DLLs, and MSVC is what CI tests.
 - [ ] **D5 Huge pages and memory-mapped input.** `platform::adviseHugePages()` and `platform::FileView`
   exist and nothing calls them. Measure inputs of several million triangles first, or delete them.
 - [ ] **D6 `/site-usage`.** Needs a sign-in only the owner can do. Unrelated to this repository.
-- [ ] **P1 Owner review before making the repository public**: provenance, copyright holder (`LICENSE` and
-  the file headers name different ones), product names.
+- [ ] **P1 One copyright holder.** `LICENSE` names Seede XR & Contributors, the source files name "optima
+  contributors".
 
 ## 2. Verification gaps
 
-- [ ] **V1 Windows.** A MinGW build passes every test under Wine, output hashes included (2026-12-17).
-  Open: real Windows and the Visual Studio build (`scripts/build.ps1`, the `windows` job in CI).
+- [x] **V1 Windows.** Visual Studio 2022 in CI and MinGW under Wine pass every test with the same output
+  bytes (2026-12-17). MSVC's floating-point model needs no special option.
 - [x] **V2 x86_64.** GCC and Clang, emulated: all tests pass, 28 of 28 outputs identical. It exposed an
   evaluation-order bug in the remesher, now fixed.
-- [ ] **V3 Continuous integration.** Blocked: GitHub starts no job because of the account's billing or
-  spending limit. Fix it under Settings > Billing, then `gh run rerun`. The Linux steps pass by hand in
-  Ubuntu 24.04 containers.
-- [ ] **V4 Proofs on Linux.** `proofs.yml` runs the build and the axiom audit on Ubuntu; waits for V3.
+- [x] **V3 Continuous integration.** All jobs pass on Linux x86_64 and arm64, macOS and Windows
+  (2026-12-17, commit e753601). `release.yml` has not run: that needs a tag.
+- [x] **V4 Proofs on Linux.** Build and axiom audit pass on Ubuntu 24.04 (`proofs.yml`). Windows has no
+  verified core (L1).
 - [ ] **V5 Sanitizers.** Not run: MemorySanitizer (needs an instrumented C++ library), and any sanitizer
   with the Lean core linked (its runtime is not instrumented). ~~TSan on macOS only~~: passes on
   Linux arm64 too.

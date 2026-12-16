@@ -163,9 +163,8 @@ unaffected.
 
 ## 7. Not covered
 
-- **Windows**: a MinGW-w64 build passes all 37 unit tests and the `cli` test, recorded output hashes
-  included, under Wine 8 (2026-12-17). Not run: real Windows, and any build with Visual Studio, whose
-  floating-point model is therefore unchecked.
+- **The 28-output matrix on Windows.** MSVC 19.44 and MinGW-w64 reproduce the hashes recorded in the `cli`
+  test (simplify, remesh, atlas, normal and AO bakes, LODs, pipeline), but the full matrix was not run.
 - **Compilers other than the four above**, and builds with `OPTIMA_FP_CONTRACT=ON`, which are
   not reproducible by design.
 - **Arguments of abs(x) >= 2^20 to `fp::sin`/`fp::cos`** fall back to the C library; the engine

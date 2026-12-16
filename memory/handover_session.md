@@ -26,6 +26,8 @@ decisions with reasons, findings, open, next.
 | 01:27:32 | Benchmarks recorded on the final tree |
 | 01:29:01 | First push. GitHub started no CI job: billing or spending limit of the account |
 | 01:43:25 | CI steps run by hand: Ubuntu 24.04 arm64 and x86_64 pass; Windows build passes under Wine |
+| 01:50:10 | Owner made the repository public; CI started. First Visual Studio build: all tests and hashes pass |
+| 02:06:43 | Packaging script fixed for PowerShell; CI green on all platforms, proofs green on Ubuntu |
 
 **Decisions**
 
@@ -47,7 +49,6 @@ decisions with reasons, findings, open, next.
   early.
 - Unreal's `-run=pythonscript` has no editor subsystems; use `-ExecutePythonScript`.
 
-**Open.** See `todo.md`: D1, D5, P1, V1, V3 to V6, V8 to V10.
+**Open.** See `todo.md`: D1, D5, P1, V5, V6, V8 to V10.
 
-**Next.** Owner fixes GitHub billing; rerun CI and look at the `windows` job first (Visual Studio has
-never compiled this code); then decide P1 and tag `v0.1.0`.
+**Next.** Decide P1, then tag `v0.1.0`; that is the first run of `release.yml`.
