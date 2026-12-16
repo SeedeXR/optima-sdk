@@ -17,6 +17,7 @@ that depends on the changed code was run again.
 | OBJ and PLY texture coordinates are converted between V-up (file) and V-down (engine, glTF) | Textures baked for OBJ were upside down, and converting OBJ to glTF mirrored textures | OBJ and PLY files with UVs, and everything made from them |
 | Normal maps have green pointing up by default | They were written for the opposite convention. Measured in Blender against the original mesh, the old map was worse than no map (error 0.046 against 0.043 for GLB, 0.080 against 0.045 for OBJ); the new one is better (0.028 and 0.031) | All normal maps |
 | The remesher numbers vertices in a fixed order | It relied on the evaluation order of function arguments, which GCC reverses on x86_64: 84 triangles there, 94 elsewhere | Remeshing with GCC on x86_64 |
+| The simplifier checks that a recycled edge id still belongs to the vertex that lists it | It merged vertices that were not neighbours: a closed sphere of 49,728 triangles came back with Euler number -2 at 5%, and a mesh of 1,007,616 stopped at 44,579 instead of 10,076. Now 2, and the target is met. On three assets the largest distance to the original falls by 23 to 45% at 5%; the mean changes by -9 to +10% depending on the ratio | Every simplification, and remesh, LODs and bakes made from one |
 | Decoders check counts, offsets, indices and positions | Mutation fuzzing under ASan and UBSan crashed the PLY reader and made the PNG reader allocate 64 GB | None for valid files |
 
 | Repeated | Result |
@@ -76,7 +77,7 @@ differential fuzzing, and brute-force oracles:
 
 ## 2. Build, test, and sanitizer matrix
 
-The test suite had **30 tests in 8 suites** when the matrix below was recorded. It now has 38 in 9
+The test suite had **30 tests in 8 suites** when the matrix below was recorded. It now has 39 in 9
 suites, plus the end-to-end test of the executable ([`tests/README.md`](../tests/README.md)):
 
 | Suite | Tests |

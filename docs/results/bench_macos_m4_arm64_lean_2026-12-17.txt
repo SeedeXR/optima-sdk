@@ -16,20 +16,20 @@
     "avx512f": false
   },
   "memory": {
-    "currentBytes": 1982464,
-    "peakBytes": 1982464
+    "currentBytes": 1998848,
+    "peakBytes": 1998848
   }
 }
-First-use runtime init (lean-verified): 5.09 ms
-Queue   50000 ids (125000 ops): lean-verified  min  0.0142s ( 8.78 M ops/s) med  0.0145s | native         min  0.0039s (31.95 M ops/s) med  0.0039s | min ratio 3.64x
-Queue  200000 ids (500000 ops): lean-verified  min  0.0670s ( 7.46 M ops/s) med  0.0679s | native         min  0.0198s (25.25 M ops/s) med  0.0206s | min ratio 3.38x
-BVH (50880 tris): build 0.0025s | 50k closestPoint min 0.1717s (291 kQ/s) med 0.1727s (checksum 135469.8)
-Simplify 10224 -> 2556 tris (3834 collapses): lean-verified  min  0.0174s ( 220.8k coll/s) med  0.0175s | native         min  0.0115s ( 333.3k coll/s) med  0.0116s | min ratio 1.51x | output 2556 vs 2556 tris
-Simplify 50880 -> 12720 tris (19080 collapses): lean-verified  min  0.0976s ( 195.5k coll/s) med  0.0992s | native         min  0.0626s ( 304.7k coll/s) med  0.0637s | min ratio 1.56x | output 12720 vs 12720 tris
-Remesh (grid 38x38x38): extracted 7856 -> final 894 tris, min 0.0243s med 0.0245s
-Atlas (16 charts, fill 0.51, max stretch 0.26): min 0.0002s | Map 256^2 (33523 texels): min 0.0015s | Normals: min 0.0021s | AO 32 rays: min 0.0337s
-ThreadPool ( 1 threads, 40k BVH queries): min 0.1180s (1.00x) med 0.1192s
-ThreadPool ( 2 threads, 40k BVH queries): min 0.0621s (1.90x) med 0.0623s
-ThreadPool ( 4 threads, 40k BVH queries): min 0.0305s (3.87x) med 0.0305s
-ThreadPool (10 threads, 40k BVH queries): min 0.0173s (6.81x) med 0.0175s
-Peak RSS: 56.8 MiB
+First-use runtime init (lean-verified): 2.48 ms
+Queue   50000 ids (125000 ops): lean-verified  min  0.0153s ( 8.16 M ops/s) med  0.0160s | native         min  0.0041s (30.72 M ops/s) med  0.0046s | min ratio 3.77x
+Queue  200000 ids (500000 ops): lean-verified  min  0.0690s ( 7.25 M ops/s) med  0.0718s | native         min  0.0200s (24.95 M ops/s) med  0.0212s | min ratio 3.44x
+BVH (50880 tris): build 0.0032s | 50k closestPoint min 0.1771s (282 kQ/s) med 0.1822s (checksum 135469.8)
+Simplify 10224 -> 2556 tris (3834 collapses): lean-verified  min  0.0160s ( 239.9k coll/s) med  0.0163s | native         min  0.0107s ( 359.1k coll/s) med  0.0109s | min ratio 1.50x | output 2556 vs 2556 tris
+Simplify 50880 -> 12720 tris (19080 collapses): lean-verified  min  0.0932s ( 204.7k coll/s) med  0.0971s | native         min  0.0605s ( 315.4k coll/s) med  0.0625s | min ratio 1.54x | output 12720 vs 12720 tris
+Remesh (grid 38x38x38): extracted 7856 -> final 714 tris, min 0.0234s med 0.0238s
+Atlas (11 charts, fill 0.53, max stretch 0.26): min 0.0002s | Map 256^2 (34614 texels): min 0.0015s | Normals: min 0.0020s | AO 32 rays: min 0.0347s
+ThreadPool ( 1 threads, 40k BVH queries): min 0.1187s (1.00x) med 0.1204s
+ThreadPool ( 2 threads, 40k BVH queries): min 0.0626s (1.90x) med 0.0632s
+ThreadPool ( 4 threads, 40k BVH queries): min 0.0327s (3.63x) med 0.0344s
+ThreadPool (10 threads, 40k BVH queries): min 0.0175s (6.77x) med 0.0177s
+Peak RSS: 57.0 MiB

@@ -44,22 +44,22 @@ reading and writing the files; best of five runs.
 
 | Command | Time | Peak memory |
 |---|---:|---:|
-| `simplify` to 25% (261,631 triangles) | 4.67 s | 853 MiB |
-| `simplify` to 10% (104,653 triangles) | 6.25 s | 859 MiB |
-| `lod`, three levels: 50%, 25%, 10% | 12.41 s | 897 MiB |
-| `remesh` at 200 pixels | 1.25 s | 426 MiB |
-| `atlas` of the 10% mesh | 0.07 s | 88 MiB |
-| `bake --normal`, 2048 x 2048 | 1.19 s | 500 MiB |
-| `bake --ao`, 1024 x 1024, 32 rays per texel | 1.89 s | 404 MiB |
+| `simplify` to 25% (261,631 triangles) | 4.52 s | 876 MiB |
+| `simplify` to 10% (104,653 triangles) | 5.67 s | 861 MiB |
+| `lod`, three levels: 50%, 25%, 10% | 11.53 s | 891 MiB |
+| `remesh` at 200 pixels | 1.26 s | 424 MiB |
+| `atlas` of the 10% mesh | 0.07 s | 87 MiB |
+| `bake --normal`, 2048 x 2048 | 1.15 s | 500 MiB |
+| `bake --ao`, 1024 x 1024, 32 rays per texel | 1.81 s | 402 MiB |
 
 Inside the engine, without files:
 
 | Workload | Result |
 |---|---:|
-| Simplify 50,880 to 12,720 triangles | 63 ms, 305,000 collapses per second |
-| The same with the verified heap | 98 ms (1.56 times) |
+| Simplify 50,880 to 12,720 triangles | 59 ms, 323,000 collapses per second |
+| The same with the verified heap | 93 ms (1.54 times the native heap in the same run) |
 | BVH over 50,880 triangles | 2.5 ms to build, 292,000 closest-point queries per second on one thread |
-| BVH queries on 1, 2, 4, 10 threads | 1.0, 1.9, 3.9, 6.7 times as fast |
+| BVH queries on 1, 2, 4, 10 threads | 1.0, 1.9, 3.7, 6.7 times as fast |
 | Executable size | 0.5 MB native, 2.9 MB with the verified heap |
 
 Simplification uses one thread; BVH construction and baking use all of them. Linux numbers on the same

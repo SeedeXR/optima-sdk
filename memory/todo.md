@@ -86,7 +86,7 @@ None was requested; listed so that the distance to large commercial tools is kno
 | R5 | Parallel independent-set edge collapses | Estimate: 3-5x on meshes of several million triangles |
 | R6 | As-rigid-as-possible UV relaxation | Estimate: 3-5x fewer charts |
 | R7 | Floating-point interval proofs in Lean 4 | Research item |
-| R8 | Reach very low ratios on detailed meshes | Measured 2026-12-17: 1,007,616 triangles with a target of 1% stop at 44,579. Rejected collapses: 26,117 fold a face, 20,410 break the link condition, 11,360 mirror a triangle. Queuing rejected edges again only reaches 43,702, so the next idea is to try other vertex placements when the optimal one folds |
+| ~~R8~~ | ~~Reach very low ratios on detailed meshes~~ | Done 2026-12-17. The cause was a defect, not a limit: recycled edge ids (`CHANGELOG.md`) |
 
 ## 6. Small items
 

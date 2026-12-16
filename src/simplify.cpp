@@ -614,10 +614,16 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
         }
         vTris[u] = std::move(cleanTris);
 
+        // Ids of retired edges are reused, and the list of the other end point still names them, so an
+        // entry counts only while its edge really touches the vertex.
+        auto ownsEdge = [&](Index x, Index eid) {
+            return edges[eid].alive && (edges[eid].u == x || edges[eid].v == x);
+        };
+
         // Retire all edges incident to v, collecting surviving neighbor vertices to connect to u.
         std::vector<Index> reconnect;
         for (Index eid : vEdges[v]) {
-            if (!edges[eid].alive) continue;
+            if (!ownsEdge(v, eid)) continue;
             Index other = (edges[eid].u == v) ? edges[eid].v : edges[eid].u;
             edgeMap.erase(edgeKey(edges[eid].u, edges[eid].v));
             edges[eid].alive = false;
@@ -634,7 +640,7 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
         std::vector<Index> cleanEdges;
         cleanEdges.reserve(vEdges[u].size());
         for (Index eid : vEdges[u]) {
-            if (!edges[eid].alive) continue;
+            if (!ownsEdge(u, eid)) continue;
             cleanEdges.push_back(eid);
             if (evaluateEdge(edges[eid])) {
                 pq.push(eid, priorityKeyOf(edges[eid].cost));

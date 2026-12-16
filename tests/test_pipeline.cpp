@@ -358,3 +358,41 @@ OPTIMA_TEST(pipeline, normal_map_green_points_up_in_the_image) {
         CHECK_NEAR(px[2], 0.9, 0.01);
     }
 }
+
+// Edge ids are recycled. A vertex that still listed the old id of a removed edge used to act on the
+// unrelated edge that had taken it over: vertices that are not neighbours were merged, and the queue
+// lost valid edges until it ran dry far above the target. Both show on a detailed closed surface.
+OPTIMA_TEST(pipeline, simplify_reaches_low_targets_and_keeps_the_topology) {
+    const Index rings = 112, segments = 224;
+    Mesh m;
+    m.addVertex({0, 0, 1});
+    for (Index r = 1; r < rings; ++r) {
+        for (Index s = 0; s < segments; ++s) {
+            const double th = 3.14159265358979 * r / rings, ph = 2 * 3.14159265358979 * s / segments;
+            const double d = 1 + 0.03 * fp::sin(23 * th) * fp::cos(19 * ph) + 0.01 * fp::sin(61 * th + 47 * ph);
+            m.addVertex({Real(d * fp::sin(th) * fp::cos(ph)), Real(d * fp::sin(th) * fp::sin(ph)), Real(d * fp::cos(th))});
+        }
+    }
+    const Index last = m.addVertex({0, 0, -1});
+    auto at = [&](Index r, Index s) { return 1 + (r - 1) * segments + s % segments; };
+    for (Index s = 0; s < segments; ++s) {
+        m.addTriangle(0, at(1, s), at(1, s + 1));
+        for (Index r = 1; r + 1 < rings; ++r) {
+            m.addTriangle(at(r, s), at(r + 1, s), at(r + 1, s + 1));
+            m.addTriangle(at(r, s), at(r + 1, s + 1), at(r, s + 1));
+        }
+        m.addTriangle(last, at(rings - 1, s + 1), at(rings - 1, s));
+    }
+    CHECK_EQ(Topology::eulerCharacteristic(m), 2);
+    for (Real ratio : {Real(0.25), Real(0.05), Real(0.01)}) {
+        SimplifySettings ss;
+        ss.triangleRatio = ratio;
+        Mesh out;
+        const auto r = simplify(m, out, ss);
+        std::printf("   [info] %u tris, ratio %.2f: %u tris, Euler %lld\n", r.trianglesBefore, double(ratio),
+                    r.trianglesAfter, Topology::eulerCharacteristic(out));
+        CHECK(r.trianglesAfter <= ss.triangleTarget(m));
+        CHECK_EQ(Topology::eulerCharacteristic(out), 2);
+        CHECK_EQ(Topology::boundaryEdgeCount(out), size_t(0));
+    }
+}

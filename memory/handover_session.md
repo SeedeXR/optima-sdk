@@ -29,6 +29,7 @@ decisions with reasons, findings, open, next.
 | 01:50:10 | Owner made the repository public; CI started. First Visual Studio build: all tests and hashes pass |
 | 02:06:43 | Packaging script fixed for PowerShell; CI green on all platforms, proofs green on Ubuntu |
 | 02:10:59 | Mirrored glTF nodes loaded inside out: reported by the research session, reproduced, fixed with a test |
+| 02:31:32 | Simplifier fix for recycled edge ids, with new recorded hashes, matrix and benchmarks |
 
 **Decisions**
 
@@ -45,9 +46,9 @@ decisions with reasons, findings, open, next.
 
 **Findings**
 
-- `simplify` cannot reach very low ratios on detailed meshes (`R8`). Queuing rejected edges again was
-  tried and hardly helped (44,579 to 43,702 triangles), so it was removed. The CLI now says when it stops
-  early.
+- `simplify` stopped far above low targets (R8). The first explanation here, that the remaining collapses
+  were all invalid, was wrong. The research session found the cause, recycled edge ids; it was confirmed
+  with an independent test and fixed.
 - Unreal's `-run=pythonscript` has no editor subsystems; use `-ExecutePythonScript`.
 
 **Open.** See `todo.md`: D1, D5, P1, V5, V6, V8 to V10.
