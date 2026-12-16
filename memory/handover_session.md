@@ -28,6 +28,7 @@ decisions with reasons, findings, open, next.
 | 01:43:25 | CI steps run by hand: Ubuntu 24.04 arm64 and x86_64 pass; Windows build passes under Wine |
 | 01:50:10 | Owner made the repository public; CI started. First Visual Studio build: all tests and hashes pass |
 | 02:06:43 | Packaging script fixed for PowerShell; CI green on all platforms, proofs green on Ubuntu |
+| 02:10:59 | Mirrored glTF nodes loaded inside out: reported by the research session, reproduced, fixed with a test |
 
 **Decisions**
 

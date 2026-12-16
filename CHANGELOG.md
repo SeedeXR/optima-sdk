@@ -29,6 +29,7 @@ glTF and GLB, and a priority queue verified in Lean 4.
   upside down and OBJ to glTF conversion no longer mirrors textures.
 - **bytes** Normal maps have green pointing up by default, as documented. They were inverted.
 - **bytes** Remeshing with GCC on x86_64 gave a different mesh than every other build.
+- **bytes** Mirrored glTF nodes (negative scale) were loaded inside out, normals included.
 - Damaged PLY, glTF, PNG and TGA files could crash the reader or make it allocate many gigabytes.
 - Large PNG files decoded in quadratic time with libc++.
 - A full disk while writing a file is reported.

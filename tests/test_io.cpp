@@ -126,3 +126,40 @@ OPTIMA_TEST(io, obj_ply_stl_gltf_glb_roundtrip) {
         CHECK_EQ(loaded.triangleCount(), cube.triangleCount());
     }
 }
+
+// Two instances of one cube, the second mirrored by its node. glTF defines the winding of a node with
+// a negative determinant as reversed, so both must come out facing outward, normals included.
+OPTIMA_TEST(io, mirrored_gltf_nodes_keep_facing_outward) {
+    Mesh cube = makeCubeMesh();
+    MeshSaveOptions so;
+    so.format = MeshFormat::Gltf;
+    std::vector<uint8_t> buf;
+    std::string err;
+    CHECK(saveMesh(cube, so, buf, err));
+    Json root;
+    CHECK(parseJson(reinterpret_cast<const char*>(buf.data()), buf.size(), root, err));
+    Json nodes;
+    const std::string two = R"([{"mesh":0},{"mesh":0,"translation":[5,0,0],"scale":[-1,2,1]}])";
+    CHECK(parseJson(two.data(), two.size(), nodes, err));
+    root.set("nodes", nodes);
+    const std::string text = root.dump();
+
+    Mesh m;
+    MeshLoadInfo info;
+    MeshLoadOptions lo;
+    lo.pathHint = "two.gltf";
+    lo.weldPositions = true;
+    CHECK_MSG(loadMesh(reinterpret_cast<const uint8_t*>(text.data()), text.size(), lo, m, info, err), err);
+    CHECK_EQ(m.triangleCount(), 24u);
+    CHECK_NEAR(Topology::enclosedVolume(m), 8.0 + 16.0, 1e-4);
+    const int ni = m.findAttribute(attr::kNormal);
+    CHECK(ni >= 0);
+    for (Index t = 0; t < m.triangleCount(); ++t) {
+        const Vec3 face = normalize(triangleNormal(m.positions[m.indices[t * 3]], m.positions[m.indices[t * 3 + 1]],
+                                                   m.positions[m.indices[t * 3 + 2]]));
+        for (uint32_t k = 0; k < 3; ++k) {
+            const Real* n = m.corner[ni].at(t, k);
+            CHECK(dot(face, Vec3{n[0], n[1], n[2]}) > Real(0.99));
+        }
+    }
+}

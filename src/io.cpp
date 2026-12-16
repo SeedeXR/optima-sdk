@@ -1103,17 +1103,25 @@ struct Mat4 {
                 Real(m[2] * p.x + m[6] * p.y + m[10] * p.z + m[14])};
     }
 
+    /// True when the 3x3 part has a negative determinant and so turns the surface inside out.
+    bool mirrors() const {
+        return m[0] * (m[5] * m[10] - m[9] * m[6]) - m[4] * (m[1] * m[10] - m[9] * m[2]) +
+                   m[8] * (m[1] * m[6] - m[5] * m[2]) < 0;
+    }
+
     Vec3 transformNormal(Vec3 n) const {
-        // Upper-left 3x3 inverse-transpose via cofactor matrix.
+        // Upper-left 3x3 inverse-transpose via the cofactor matrix, which is det times that: a mirroring
+        // transform needs the sign taken out again.
         double a00 = m[0], a01 = m[4], a02 = m[8];
         double a10 = m[1], a11 = m[5], a12 = m[9];
         double a20 = m[2], a21 = m[6], a22 = m[10];
         double c00 = a11 * a22 - a12 * a21, c01 = -(a10 * a22 - a12 * a20), c02 = a10 * a21 - a11 * a20;
         double c10 = -(a01 * a22 - a02 * a21), c11 = a00 * a22 - a02 * a20, c12 = -(a00 * a21 - a01 * a20);
         double c20 = a01 * a12 - a02 * a11, c21 = -(a00 * a12 - a02 * a10), c22 = a00 * a11 - a01 * a10;
-        return normalize(Vec3{Real(c00 * n.x + c01 * n.y + c02 * n.z),
-                              Real(c10 * n.x + c11 * n.y + c12 * n.z),
-                              Real(c20 * n.x + c21 * n.y + c22 * n.z)});
+        const Vec3 r = normalize(Vec3{Real(c00 * n.x + c01 * n.y + c02 * n.z),
+                                      Real(c10 * n.x + c11 * n.y + c12 * n.z),
+                                      Real(c20 * n.x + c21 * n.y + c22 * n.z)});
+        return mirrors() ? -r : r;
     }
 };
 
@@ -1333,10 +1341,13 @@ bool loadGltfCommon(const Json& root, const std::vector<uint8_t>* glbBin, const 
             const bool knownMat = matId >= 0 && size_t(matId) < info.materials.size();
             Index useMat = (opts.splitPrimitivesByMaterial && knownMat) ? Index(matId) : 0;
 
+            // The format defines front faces of a mirrored node as clockwise.
+            const bool mirrored = world.mirrors();
             sub.indices.reserve(size_t(triCount) * 3);
             for (Index t = 0; t < triCount; ++t) {
                 Index i0 = idxList[t * 3], i1 = idxList[t * 3 + 1], i2 = idxList[t * 3 + 2];
                 if (i0 >= vCount || i1 >= vCount || i2 >= vCount) continue;
+                if (mirrored) std::swap(i1, i2);
                 sub.indices.push_back(i0);
                 sub.indices.push_back(i1);
                 sub.indices.push_back(i2);
