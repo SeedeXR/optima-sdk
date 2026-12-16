@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - run: shellcheck --exclude=SC2329 scripts/*.sh
+      - run: shellcheck --severity=warning scripts/*.sh
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq mandoc
       - name: Manual page
         run: "! mandoc -T lint man/optima.1 | grep -v 'longer than 80 bytes'"

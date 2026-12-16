@@ -27,14 +27,17 @@
 
 ## 2. Verification gaps
 
-- [ ] **V1 Windows.** Built and tested by CI with Visual Studio 2022; first result pending.
+- [ ] **V1 Windows.** A MinGW build passes every test under Wine, output hashes included (2026-12-17).
+  Open: real Windows and the Visual Studio build (`scripts/build.ps1`, the `windows` job in CI).
 - [x] **V2 x86_64.** GCC and Clang, emulated: all tests pass, 28 of 28 outputs identical. It exposed an
   evaluation-order bug in the remesher, now fixed.
-- [ ] **V3 Continuous integration.** Workflows written and linted; first run pending.
-- [ ] **V4 Proofs on Linux.** `proofs.yml` runs the build and the axiom audit on Ubuntu; first run pending.
+- [ ] **V3 Continuous integration.** Blocked: GitHub starts no job because of the account's billing or
+  spending limit. Fix it under Settings > Billing, then `gh run rerun`. The Linux steps pass by hand in
+  Ubuntu 24.04 containers.
+- [ ] **V4 Proofs on Linux.** `proofs.yml` runs the build and the axiom audit on Ubuntu; waits for V3.
 - [ ] **V5 Sanitizers.** Not run: MemorySanitizer (needs an instrumented C++ library), and any sanitizer
-  with the Lean core linked (its runtime is not instrumented). ~~TSan on macOS only~~: CI runs it on
-  Linux too.
+  with the Lean core linked (its runtime is not instrumented). ~~TSan on macOS only~~: passes on
+  Linux arm64 too.
 - [ ] **V6 Other toolchains.** Built with Apple clang 21, GCC 12 and Clang 14 locally. Outputs with
   `OPTIMA_FP_CONTRACT=ON` differ by design.
 - [x] **V7 Library consumers.** `tests/consumer` builds against the installed package and writes the

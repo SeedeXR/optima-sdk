@@ -5,7 +5,7 @@ decisions with reasons, findings, open, next.
 
 ---
 
-## Session 2026-12-17, 00:31:00 to 01:28:50 (first push)
+## Session 2026-12-17, 00:31:00 to 01:43:25 (second push)
 
 **Goal.** Turn the finished engine into a clean, installable, documented repository; review; push.
 
@@ -24,6 +24,8 @@ decisions with reasons, findings, open, next.
 | 01:10:20 | Clip of optimised assets, guides, README, knowledge graph |
 | 01:20:33 | Code review: 9 findings, all fixed and re-tested. Complexity review: 5 cuts applied |
 | 01:27:32 | Benchmarks recorded on the final tree |
+| 01:29:01 | First push. GitHub started no CI job: billing or spending limit of the account |
+| 01:43:25 | CI steps run by hand: Ubuntu 24.04 arm64 and x86_64 pass; Windows build passes under Wine |
 
 **Decisions**
 
@@ -47,4 +49,5 @@ decisions with reasons, findings, open, next.
 
 **Open.** See `todo.md`: D1, D5, P1, V1, V3 to V6, V8 to V10.
 
-**Next.** Follow the first CI run; then decide P1 and tag `v0.1.0`.
+**Next.** Owner fixes GitHub billing; rerun CI and look at the `windows` job first (Visual Studio has
+never compiled this code); then decide P1 and tag `v0.1.0`.

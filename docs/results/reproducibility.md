@@ -163,7 +163,9 @@ unaffected.
 
 ## 7. Not covered
 
-- **Windows**: CI builds and tests with Visual Studio 2022; no result is recorded yet.
+- **Windows**: a MinGW-w64 build passes all 37 unit tests and the `cli` test, recorded output hashes
+  included, under Wine 8 (2026-12-17). Not run: real Windows, and any build with Visual Studio, whose
+  floating-point model is therefore unchecked.
 - **Compilers other than the four above**, and builds with `OPTIMA_FP_CONTRACT=ON`, which are
   not reproducible by design.
 - **Arguments of abs(x) >= 2^20 to `fp::sin`/`fp::cos`** fall back to the C library; the engine

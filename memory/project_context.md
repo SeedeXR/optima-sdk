@@ -13,7 +13,7 @@ formally verified.
 | Reduce, remesh, unwrap, bake, build LODs | CLI and library cover all five | Done |
 | Verified kernel | 30 audited theorems, standard axioms only | Done, checked on macOS |
 | Reproducible output | 28 of 28 files identical across 4 toolchains | Done for arm64 macOS and Linux |
-| Cross-platform | Tests pass on macOS, Linux and Windows | See `V1`, `V2` in `todo.md` |
+| Cross-platform | Tests pass on macOS, Linux and Windows | macOS and Linux yes; Windows under Wine only (`V1`) |
 | Usable in production tools | Import checked in Blender, Maya, Unity, Unreal | Done on macOS arm64 |
 | Installable SDK | `find_package(optima)` works from an install tree | Done (`tests/consumer`) |
 

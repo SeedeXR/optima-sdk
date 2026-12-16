@@ -74,7 +74,7 @@ differential fuzzing, and brute-force oracles:
 
 ## 2. Build, test, and sanitizer matrix
 
-The test suite had **30 tests in 8 suites** when the matrix below was recorded. It now has 36 in 9
+The test suite had **30 tests in 8 suites** when the matrix below was recorded. It now has 37 in 9
 suites, plus the end-to-end test of the executable ([`tests/README.md`](../tests/README.md)):
 
 | Suite | Tests |
@@ -239,11 +239,15 @@ that separate compiler, standard library and allocator effects are in
 
 ## 6. Not verified
 
-- **Windows**: CI builds and tests with Visual Studio 2022; no result is recorded yet.
+- **Windows**: a MinGW-w64 build passes all 37 unit tests and the `cli` test, recorded output hashes
+  included, under Wine 8 (2026-12-17). Not run: real Windows, and any build with Visual Studio, whose
+  floating-point model is therefore unchecked.
+- **Continuous integration**: GitHub has not started any job yet (account billing). Its Linux steps were
+  run by hand in Ubuntu 24.04 containers: everything on arm64, the quick set on x86_64. All passed.
 - **x86_64 hardware**: the x86_64 results above come from emulation on an arm64 host.
 - **Proofs on Linux**: the full Mathlib-dependent proof build and audit were run on macOS only.
   On Linux only the dependency-free core was compiled (with the same pinned toolchain).
-- **Sanitizers**: ASan + UBSan ran on macOS and Linux, TSan on macOS only, and never with the
+- **Sanitizers**: ASan + UBSan ran on macOS and Linux, TSan on macOS and (2026-12-17) Linux, and never with the
   Lean core linked in (the prebuilt Lean runtime is not instrumented).
 - **Other toolchains**: everything is pinned to Lean 4.36.0, and no compiler other than
   AppleClang 21, GCC 12.2, Clang 14, and MinGW-w64 GCC 12.2 was tried.
