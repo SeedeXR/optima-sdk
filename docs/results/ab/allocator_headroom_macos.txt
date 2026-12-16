@@ -1,0 +1,29 @@
+# Allocator headroom, macOS — final tree, 2026-12-16. Produced by docs/results/scripts/allocator_headroom.sh
+# (console output; raw samples in allocator_headroom_raw_macos.txt). Host: Apple M4, macOS 27.2.1,
+# Apple clang 21.0.0, on battery. Input: sphere.obj, 1,046,528 triangles. The minimum of each row is
+# the robust number on this host: it was in interactive use, which lifts the medians.
+## host: macOS 27.2.1, 27.2.0 arm64, Apple clang version 21.0.0 (clang-2100.5.3.3)
+## rounds: 6, every variant once per round and ratio, simplification only (the CLI's own timing)
+## input: sphere.obj
+## arena in use: arena: 1997 chunks carved, 154 large blocks mapped, 32001179 requests for 2028731834 bytes
+## arena without releases, one run at ratio 0.25: arena: 6398 chunks carved, 154 large blocks mapped, 32001179 requests for 2028731834 bytes, nothing released
+## output check (ratio 0.25):
+##   system: identical to the system allocator (sha256 de0f14cd911c2066...)
+##   arena: identical to the system allocator (sha256 de0f14cd911c2066...)
+##   arena-nofree: identical to the system allocator (sha256 de0f14cd911c2066...)
+## output sizes seen: tris=104653 tris=261631  triangles
+
+## simplification time in seconds, minimum / median over 6 rounds (lower is better):
+variant       ratio        min / median       vs system allocator
+system        ratio=0.25   3.488 / 4.269      +0.0%
+system        ratio=0.10   5.209 / 7.156      +0.0%
+arena         ratio=0.25   3.173 / 3.608      -9.0%
+arena         ratio=0.10   4.925 / 5.540      -5.5%
+arena-nofree  ratio=0.25   3.409 / 4.436      -2.3%
+arena-nofree  ratio=0.10   4.813 / 6.910      -7.6%
+
+## peak resident set size (MiB) and minor page faults of the process, one run at ratio 0.10:
+##   system: rss=858 MiB, minor page faults=n/a
+##   arena: rss=671 MiB, minor page faults=n/a
+##   arena-nofree: rss=1220 MiB, minor page faults=n/a
+raw samples: $TMPDIR/optima_scratch/ah_macos_final3/allocator_headroom_raw.txt

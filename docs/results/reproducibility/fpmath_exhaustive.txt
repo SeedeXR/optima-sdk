@@ -1,0 +1,39 @@
+# optima::fp (src/fpmath.cpp) against the C library's double-precision functions, on every build
+# Program: fpmath_verify.cpp (modes acos | sincos | cbrt | misc), compiled -O2 -std=c++20 -ffp-contract=off
+# together with the final src/fpmath.cpp. acos and sincos visit all 2^32 float bit patterns; log visits every
+# positive float, exp and pow the stated float ranges, cbrt 120,001 doubles assembled from bit patterns.
+# 'differ' counts float results unequal to float(<C library>(double(x))). A relative deviation of 5.96e-08
+# is half a float ulp, i.e. the final rounding; 8.507e-07 is half a subnormal ulp at exp(-90); the 1.0 of
+# pow(x, 2.4f) is the quantisation of results that round to subnormal floats near x -> 0. The hash is
+# FNV-1a over all result bit patterns: equal hashes mean the builds returned identical bits.
+#
+# builds: macos         = macOS 27.2.1, Apple clang 21.0.0 (clang-2100.5.3.3), Apple libm as the reference
+#         gcc           = Debian 12 container (kernel 7.0.14-linuxkit), g++ 12.2.0, glibc 2.36 as the reference
+#         clang         = same container, clang 14.0.6 with libstdc++
+#         clang-libcxx  = same container, clang 14.0.6 with -stdlib=libc++
+# (On the three Debian builds acos and sincos were run from the sources before a correction to log()
+#  for subnormal double input, which these two functions do not use.)
+
+== macos
+acos: n=2130706434 maxAbsErr=1.192e-07 maxRelErr=5.959e-08 floatResultsDifferingFromLibm=0 hash=e5d42536cafe20ed
+sincos: n=2464696320 sin maxAbsErr=2.980e-08 differ=0 hash=cfb96864585551ab | cos maxAbsErr=2.980e-08 differ=0 hash=702790cd729b474f
+cbrt: n=120001 maxRel=6.417e-14 (i=56834) hash=5f51a3256883da47
+misc: exp maxRel=8.507e-07 hash=8cc004be9429a5b6 | log maxRel=5.960e-08 hash=37d6fbcce1a3645b | pow2.4 maxRel=1.000e+00 pow1/2.4 maxRel=5.960e-08 hash=fdf2e89ae3060efa
+
+== gcc
+acos: n=2130706434 maxAbsErr=1.192e-07 maxRelErr=5.959e-08 floatResultsDifferingFromLibm=0 hash=e5d42536cafe20ed
+sincos: n=2464696320 sin maxAbsErr=2.980e-08 differ=0 hash=cfb96864585551ab | cos maxAbsErr=2.980e-08 differ=0 hash=702790cd729b474f
+cbrt: n=120001 maxRel=6.433e-14 (i=56834) hash=5f51a3256883da47
+misc: exp maxRel=8.507e-07 hash=8cc004be9429a5b6 | log maxRel=5.960e-08 hash=37d6fbcce1a3645b | pow2.4 maxRel=1.000e+00 pow1/2.4 maxRel=5.960e-08 hash=fdf2e89ae3060efa
+
+== clang
+acos: n=2130706434 maxAbsErr=1.192e-07 maxRelErr=5.959e-08 floatResultsDifferingFromLibm=0 hash=e5d42536cafe20ed
+sincos: n=2464696320 sin maxAbsErr=2.980e-08 differ=0 hash=cfb96864585551ab | cos maxAbsErr=2.980e-08 differ=0 hash=702790cd729b474f
+cbrt: n=120001 maxRel=6.433e-14 (i=56834) hash=5f51a3256883da47
+misc: exp maxRel=8.507e-07 hash=8cc004be9429a5b6 | log maxRel=5.960e-08 hash=37d6fbcce1a3645b | pow2.4 maxRel=1.000e+00 pow1/2.4 maxRel=5.960e-08 hash=fdf2e89ae3060efa
+
+== clang-libcxx
+acos: n=2130706434 maxAbsErr=1.192e-07 maxRelErr=5.959e-08 floatResultsDifferingFromLibm=0 hash=e5d42536cafe20ed
+sincos: n=2464696320 sin maxAbsErr=2.980e-08 differ=0 hash=cfb96864585551ab | cos maxAbsErr=2.980e-08 differ=0 hash=702790cd729b474f
+cbrt: n=120001 maxRel=6.433e-14 (i=56834) hash=5f51a3256883da47
+misc: exp maxRel=8.507e-07 hash=8cc004be9429a5b6 | log maxRel=5.960e-08 hash=37d6fbcce1a3645b | pow2.4 maxRel=1.000e+00 pow1/2.4 maxRel=5.960e-08 hash=fdf2e89ae3060efa

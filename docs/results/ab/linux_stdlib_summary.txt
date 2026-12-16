@@ -1,0 +1,8 @@
+experiment=stdlib apt_rc=0 kernel=Linux 7.0.14-linuxkit aarch64
+stdcxx: configure_rc=0 build_rc=0 warnings=0 tests_rc=0 :: Debian clang version 14.0.6
+libcxx: configure_rc=0 build_rc=0 warnings=0 tests_rc=0 :: Debian clang version 14.0.6
+stdcxx links: libstdc++.so.6 
+libcxx links: libc++.so.1 libc++abi.so.1 
+benchmarks written to /out
+tests stdlib_libcxx: PASSED 30 passed, 0 failed (0.241979 s)
+tests stdlib_stdcxx: PASSED 30 passed, 0 failed (0.241973 s)

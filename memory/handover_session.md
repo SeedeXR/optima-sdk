@@ -1,0 +1,50 @@
+# Hand-over log
+
+Newest entry first. Times are local (EAT, UTC+3), format `YYYY-MM-DD hh:mm:ss`. Each entry: goal, done,
+decisions with reasons, findings, open, next.
+
+---
+
+## Session 2026-12-17, 00:31:00 to 01:28:50 (first push)
+
+**Goal.** Turn the finished engine into a clean, installable, documented repository; review; push.
+
+**Done**
+
+| Started or recorded at | What |
+|---|---|
+| 00:31:55 | Baseline: 30 of 30 tests under ASan + UBSan and with the Lean core |
+| 00:34:53 | `memory/` files written from the code and the list of open items |
+| 00:39:33 | Decoders hardened after fuzzing; suite `robust` |
+| 00:43:05 | Install rules, CMake package, consumer test, manual page, `scripts/`, workflows, ignore files |
+| 00:43:33 | Wrong V direction and inverted normal maps found by measuring in Blender, fixed |
+| 00:45:30 | Command line refuses mistakes; `cli` test with recorded output hashes |
+| 00:54:14 | First x86_64 run: the remesher depended on argument evaluation order, fixed |
+| 00:58:10 | Helpers for Blender, Unity and Unreal, each run in the real application |
+| 01:10:20 | Clip of optimised assets, guides, README, knowledge graph |
+| 01:20:33 | Code review: 9 findings, all fixed and re-tested. Complexity review: 5 cuts applied |
+| 01:27:32 | Benchmarks recorded on the final tree |
+
+**Decisions**
+
+| Decision | Reason | Rejected |
+|---|---|---|
+| V points down inside a `Mesh`; OBJ and PLY convert | glTF is the main format and the baker already assumed it | Flipping images per format: conversions would stay wrong |
+| Green up by default, `--flip-green` for Unreal | glTF, Blender and Unity expect it; it was the documented default | Keeping the bytes and documenting the defect |
+| Validate once, in `loadMesh` | Every format and caller passes there | Checks in each algorithm |
+| Strict command line | A typing mistake wrote a wrong file with exit code 0 | Warnings |
+| Recorded hashes in the `cli` test | Every platform checks reproducibility on every run | A separate comparison job |
+| The Lean-linked build installs the executable only | Its library refers to archives inside the Lean toolchain | Shipping a library that breaks elsewhere |
+| `docs/results/scripts/` stays where it is | The stored logs quote these paths | Moving it into `scripts/` |
+| The clip has no generator script in the repository | Owner's request: a simple clip, not a demo project | |
+
+**Findings**
+
+- `simplify` cannot reach very low ratios on detailed meshes (`R8`). Queuing rejected edges again was
+  tried and hardly helped (44,579 to 43,702 triangles), so it was removed. The CLI now says when it stops
+  early.
+- Unreal's `-run=pythonscript` has no editor subsystems; use `-ExecutePythonScript`.
+
+**Open.** See `todo.md`: D1, D5, P1, V1, V3 to V6, V8 to V10.
+
+**Next.** Follow the first CI run; then decide P1 and tag `v0.1.0`.

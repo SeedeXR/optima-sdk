@@ -1,0 +1,12 @@
+# macOS verification — final tree, session of 2026-12-16 (local time 2026-12-15 22:17, UTC-10)
+# Output of: docs/results/scripts/macos_verify.sh <optima>   (from-scratch rebuild of the four
+# configurations, then ctest; 'cli' is the size of the optima executable in MiB).
+# The four per-configuration logs (configure, build, ctest) were written to $TMPDIR/optima_macos_out.
+# Exact executable sizes in bytes: build-lean 2870248, build 517288, build-asan 2714264, build-tsan 794424.
+host: 27.2.1 arm64 Apple clang version 21.0.0 (clang-2100.5.3.3)
+lean: configure=0 build=0 warnings=0 ctest=0 cli=2.74 MiB ctest_time=0.65 sec :: PASSED 30 passed, 0 failed (0.238402 s)
+native: configure=0 build=0 warnings=0 ctest=0 cli=0.49 MiB ctest_time=0.32 sec :: PASSED 30 passed, 0 failed (0.213461 s)
+asan: configure=0 build=0 warnings=0 ctest=0 cli=2.59 MiB ctest_time=1.38 sec :: PASSED 30 passed, 0 failed (0.660278 s)
+tsan: configure=0 build=0 warnings=0 ctest=0 cli=0.76 MiB ctest_time=2.88 sec :: PASSED 30 passed, 0 failed (2.06579 s)
+logs: $TMPDIR/optima_macos_out
+macos_verify_rc=0

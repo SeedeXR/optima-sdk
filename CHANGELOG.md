@@ -1,0 +1,34 @@
+# Changelog
+
+Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
+
+## 0.1.0 (unreleased)
+
+First release: simplification, remeshing, atlases, bakes, LOD chains, JSON pipelines, OBJ, PLY, STL,
+glTF and GLB, and a priority queue verified in Lean 4.
+
+### Added
+
+- `cmake --install` and the CMake package `optima::optima`.
+- Manual page, installation guide, and guides with tested helpers for Blender, Unity and Unreal Engine.
+- `scripts/build.sh`, `scripts/build.ps1`, `scripts/verify.sh`; workflows for tests, proofs and releases.
+- `optima bake --flip-green` for Unreal Engine and other DirectX-style tools.
+- A note when `simplify` or `lod` cannot reach its target.
+- Tests for the command line, damaged files, the installed package, and output hashes on every platform.
+
+### Changed
+
+- The command line refuses unknown options, malformed numbers, ratios outside (0, 1], unknown file
+  extensions and stray arguments. They used to be ignored, so `--raito 0.1` wrote a wrong file.
+- `atlas` (CLI and pipelines) fails when the charts do not fit (`AtlasResult::fits`); `bake` says when the low mesh has no UVs.
+- `weldPositions` (pipeline: `weldOnLoad`) works for every mesh format, not only glTF, GLB and STL.
+
+### Fixed
+
+- **bytes** Texture coordinates of OBJ and PLY files: V is converted, so baked textures are no longer
+  upside down and OBJ to glTF conversion no longer mirrors textures.
+- **bytes** Normal maps have green pointing up by default, as documented. They were inverted.
+- **bytes** Remeshing with GCC on x86_64 gave a different mesh than every other build.
+- Damaged PLY, glTF, PNG and TGA files could crash the reader or make it allocate many gigabytes.
+- Large PNG files decoded in quadratic time with libc++.
+- A full disk while writing a file is reported.

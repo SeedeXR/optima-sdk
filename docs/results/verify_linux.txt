@@ -1,0 +1,40 @@
+# Linux and Windows verification — final tree, 2026-12-16
+# Output of: docs/results/scripts/linux_verify.sh <optima>   (debian:bookworm-slim container on
+# the same Apple M4 host; builds and tests Linux native Release, Linux ASan+UBSan, cross-compiles
+# Windows x86_64 with MinGW-w64, then builds the Linux Lean-linked configuration and benchmarks both).
+apt_rc=0
+elan_install_rc=0
+kernel=Linux 7.0.14-linuxkit aarch64 g++=12.2.0 cmake=3.25.1
+=== [1] Linux native Release ===
+configure_rc=0
+build_rc=0 warnings=0
+ctest_rc=0
+PASSED 30 passed, 0 failed (0.234107 s)
+cli_bytes=590920
+optima 0.1.0 (native)
+bench_rc=0
+=== [2] Linux ASan+UBSan ===
+configure_rc=0
+build_rc=0 warnings=0
+ctest_rc=0
+100% tests passed, 0 tests failed out of 1
+Total Test time (real) =   1.45 sec
+=== [3] Windows x86_64 MinGW cross-compile (native) ===
+mingw=12-posix
+default: configure_rc=0 build_rc=0 warnings=0 exe_bytes=1074982
+ DLL Name: KERNEL32.dll; DLL Name: libgcc_s_seh-1.dll; DLL Name: libstdc++-6.dll; DLL Name: libwinpthread-1.dll; DLL Name: msvcrt.dll;
+static: configure_rc=0 build_rc=0 warnings=0 exe_bytes=3402283
+ DLL Name: KERNEL32.dll; DLL Name: msvcrt.dll;
+/tmp/bw_static/optima.exe: PE32+ executable (console) x86-64, for MS Windows, 19 sections
+=== [4] Linux Lean 4 verified core (real optima/core package) ===
+lake_rc=0
+Lean (version 4.36.0, aarch64-unknown-linux-gnu, commit 611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9, Release)
+configure_rc=0
+build_rc=0 warnings=0
+ctest_rc=0
+PASSED 30 passed, 0 failed (0.249566 s)
+cli_bytes=6221512
+exported_symbols=19
+optima 0.1.0 (lean-verified)
+bench_rc=0
+=== DONE ===

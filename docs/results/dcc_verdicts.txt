@@ -1,0 +1,41 @@
+# DCC and game-engine import verdicts — final tree (deterministic outputs), 2026-12-16
+# Verdict lines printed by the scripts in optima/examples/dcc/ on the assets that
+# build-lean/optima produced from the 15,744-triangle test mesh (macOS 27.2.1, Apple clang
+# 21.0.0, Lean 4.36.0). Paths under the scratch directory are abbreviated to <work>.
+
+[Blender 5.3.0] blender --background --python examples/blender_roundtrip.py -- <optima> <work>   (process exit code 0)
+<work>/suzanne_lod0.glb: 7871 tris (0.0544213 s)
+<work>/suzanne_lod1.glb: 3935 tris (0.060137 s)
+<work>/suzanne_lod2.glb: 1574 tris (0.0673818 s)
+atlas: charts=104 fill=0.381686 maxStretch=0.282269 mapped=3935/3935 (0.00442529 s)
+baked: mappedTexels=100047/262144
+OK suzanne_lod0.glb: verts=7019 polys=7871 uvs=1
+OK suzanne_lod1.glb: verts=5480 polys=3935 uvs=1
+OK suzanne_lod2.glb: verts=3614 polys=1574 uvs=1
+OK suzanne_remesh.glb: verts=1454 polys=1234 uvs=0
+OK suzanne_lod1_atlas.glb: verts=3123 polys=3935 uvs=1
+OK suzanne_normal.png: 512x512x4
+OK suzanne_ao.png: 512x512x4
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+[optima 0.1.0] simplify <work>/suzanne_high.obj -o <work>/suzanne_25.obj --ratio 0.25
+simplified: 15744 -> 3935 tris (collapses=5941, maxDev=0, 0.0486301 s, queue=lean-verified)
+
+[Maya 2027] mayapy examples/dcc/verify_maya.py <work>   (process exit code 0)
+OPTIMA_MAYA version: 2027
+OPTIMA_MAYA OK suzanne_high.obj: verts=7958 faces=15744 tris=15744 bbox=(-1.33..1.33, -0.97..0.94, -0.78..0.82)
+OPTIMA_MAYA OK suzanne_25.obj: verts=2017 faces=3935 tris=3935 bbox=(-1.33..1.33, -0.97..0.94, -0.78..0.82)
+
+[Unity 6000.4.8f1] Unity -batchmode -nographics -projectPath <project> -executeMethod OptimaVerify.Run   (process exit code 0)
+Unity Editor version:    6000.4.8f1 (f8b72d3d7343)
+OPTIMA_UNITY_OK: unity=6000.4.8f1 mesh_verts=6007 mesh_tris=3935 uvs=6007 bounds_center=(0.00, -0.02, 0.02) bounds_extents=(1.33, 0.96, 0.80) normal=512x512 ao=512x512
+
+[Unreal Engine 5.9] UnrealEditor-Cmd <project>/OptimaVerify.uproject -run=pythonscript -script=examples/dcc/verify_unreal.py -nullrhi ...
+# (log timestamps are UTC; the verdict is the script's own marker line)
+[2026.12.16-07.17.36:882][  0]LogPython: OPTIMA_UE OK mesh suzanne_25.obj: fallbackTris=3737 fallbackVerts=11211 nanite=True min=(-1.33,-0.94,-0.78) max=(1.33,0.97,0.82)
+[2026.12.16-07.17.36:921][  0]LogPython: OPTIMA_UE OK mesh suzanne_lod1.glb: fallbackTris=2521 fallbackVerts=4138 nanite=True min=(-132.72,-77.83,-97.22) max=(132.72,82.31,93.92)
+[2026.12.16-07.17.36:932][  0]LogPython: OPTIMA_UE OK mesh suzanne_remesh.glb: fallbackTris=1080 fallbackVerts=1376 nanite=True min=(-132.16,-77.93,-97.71) max=(132.15,86.17,93.80)
+[2026.12.16-07.17.37:130][  0]LogPython: OPTIMA_UE OK mesh suzanne_lod1_atlas.glb: fallbackTris=1579 fallbackVerts=1560 nanite=True min=(-132.72,-77.83,-97.22) max=(132.72,82.31,93.92)
+[2026.12.16-07.17.37:140][  0]LogPython: OPTIMA_UE OK texture suzanne_normal.png: 512x512
+[2026.12.16-07.17.37:144][  0]LogPython: OPTIMA_UE OK texture suzanne_ao.png: 512x512
+[2026.12.16-07.17.37:144][  0]LogPython: OPTIMA_UE PASSED 6 assets

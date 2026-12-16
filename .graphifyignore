@@ -1,0 +1,10 @@
+# Generated or downloaded
+build*/
+dist/
+.lake/
+graphify-out/
+
+# Raw measurement logs and media: evidence, not structure
+docs/results/*.txt
+docs/results/*/*.txt
+docs/media/

@@ -1,0 +1,65 @@
+# Cost of reproducible floating point on the final tree (macOS 27.2.1, Apple clang 21.0.0, Apple M4, 2026-12-16).
+# Two builds of the same sources differing only in OPTIMA_FP_CONTRACT (ON = compiler may fuse
+# multiply-adds; OFF = default, -ffp-contract=off), alternated 6 times each on an otherwise idle
+# host; optima_bench takes the minimum of 7 repetitions per run. Lines: <variant> <optima_bench line>.
+
+ON  BVH (50880 tris): build 0.0028s | 50k closestPoint min 0.1720s (291 kQ/s) med 0.1734s (checksum 135469.8)
+ON  Simplify 10224 -> 2556 tris (3834 collapses): native         min  0.0112s ( 341.6k coll/s) med  0.0117s | native         min  0.0110s ( 348.7k coll/s) med  0.0117s | min ratio 1.02x | output 2556 vs 2556 tris
+ON  Simplify 50880 -> 12720 tris (19080 collapses): native         min  0.0610s ( 312.8k coll/s) med  0.0652s | native         min  0.0610s ( 312.9k coll/s) med  0.0630s | min ratio 1.00x | output 12720 vs 12720 tris
+ON  Remesh (grid 38x38x38): extracted 7856 -> final 874 tris, min 0.0168s med 0.0169s
+ON  Atlas (16 charts, fill 0.50, max stretch 0.26): min 0.0002s | Map 256^2 (33082 texels): min 0.0014s | Normals: min 0.0020s | AO 32 rays: min 0.0354s
+OFF BVH (50880 tris): build 0.0027s | 50k closestPoint min 0.1702s (294 kQ/s) med 0.1817s (checksum 135469.8)
+OFF Simplify 10224 -> 2556 tris (3834 collapses): native         min  0.0116s ( 330.1k coll/s) med  0.0119s | native         min  0.0115s ( 332.7k coll/s) med  0.0122s | min ratio 1.01x | output 2556 vs 2556 tris
+OFF Simplify 50880 -> 12720 tris (19080 collapses): native         min  0.0658s ( 289.9k coll/s) med  0.0692s | native         min  0.0684s ( 278.9k coll/s) med  0.0757s | min ratio 0.96x | output 12720 vs 12720 tris
+OFF Remesh (grid 38x38x38): extracted 7856 -> final 894 tris, min 0.0170s med 0.0170s
+OFF Atlas (16 charts, fill 0.51, max stretch 0.26): min 0.0002s | Map 256^2 (33523 texels): min 0.0015s | Normals: min 0.0020s | AO 32 rays: min 0.0380s
+ON  BVH (50880 tris): build 0.0030s | 50k closestPoint min 0.1801s (278 kQ/s) med 0.1851s (checksum 135469.8)
+ON  Simplify 10224 -> 2556 tris (3834 collapses): native         min  0.0111s ( 346.2k coll/s) med  0.0115s | native         min  0.0112s ( 342.4k coll/s) med  0.0124s | min ratio 0.99x | output 2556 vs 2556 tris
+ON  Simplify 50880 -> 12720 tris (19080 collapses): native         min  0.0639s ( 298.7k coll/s) med  0.0704s | native         min  0.0670s ( 284.9k coll/s) med  0.0684s | min ratio 0.95x | output 12720 vs 12720 tris
+ON  Remesh (grid 38x38x38): extracted 7856 -> final 874 tris, min 0.0164s med 0.0167s
+ON  Atlas (16 charts, fill 0.50, max stretch 0.26): min 0.0002s | Map 256^2 (33082 texels): min 0.0014s | Normals: min 0.0020s | AO 32 rays: min 0.0354s
+OFF BVH (50880 tris): build 0.0033s | 50k closestPoint min 0.1713s (292 kQ/s) med 0.1718s (checksum 135469.8)
+OFF Simplify 10224 -> 2556 tris (3834 collapses): native         min  0.0115s ( 332.3k coll/s) med  0.0124s | native         min  0.0115s ( 332.3k coll/s) med  0.0118s | min ratio 1.00x | output 2556 vs 2556 tris
+OFF Simplify 50880 -> 12720 tris (19080 collapses): native         min  0.0787s ( 242.6k coll/s) med  0.0820s | native         min  0.0752s ( 253.8k coll/s) med  0.0840s | min ratio 1.05x | output 12720 vs 12720 tris
+OFF Remesh (grid 38x38x38): extracted 7856 -> final 894 tris, min 0.0167s med 0.0168s
+OFF Atlas (16 charts, fill 0.51, max stretch 0.26): min 0.0002s | Map 256^2 (33523 texels): min 0.0015s | Normals: min 0.0021s | AO 32 rays: min 0.0377s
+ON  BVH (50880 tris): build 0.0029s | 50k closestPoint min 0.1712s (292 kQ/s) med 0.1750s (checksum 135469.8)
+ON  Simplify 10224 -> 2556 tris (3834 collapses): native         min  0.0108s ( 354.0k coll/s) med  0.0109s | native         min  0.0108s ( 355.5k coll/s) med  0.0109s | min ratio 1.00x | output 2556 vs 2556 tris
+ON  Simplify 50880 -> 12720 tris (19080 collapses): native         min  0.0630s ( 302.8k coll/s) med  0.0716s | native         min  0.0658s ( 289.8k coll/s) med  0.0717s | min ratio 0.96x | output 12720 vs 12720 tris
+ON  Remesh (grid 38x38x38): extracted 7856 -> final 874 tris, min 0.0168s med 0.0178s
+ON  Atlas (16 charts, fill 0.50, max stretch 0.26): min 0.0002s | Map 256^2 (33082 texels): min 0.0014s | Normals: min 0.0021s | AO 32 rays: min 0.0367s
+OFF BVH (50880 tris): build 0.0027s | 50k closestPoint min 0.1704s (293 kQ/s) med 0.1728s (checksum 135469.8)
+OFF Simplify 10224 -> 2556 tris (3834 collapses): native         min  0.0116s ( 331.3k coll/s) med  0.0117s | native         min  0.0115s ( 333.8k coll/s) med  0.0116s | min ratio 1.01x | output 2556 vs 2556 tris
+OFF Simplify 50880 -> 12720 tris (19080 collapses): native         min  0.0646s ( 295.2k coll/s) med  0.0697s | native         min  0.0625s ( 305.2k coll/s) med  0.0654s | min ratio 1.03x | output 12720 vs 12720 tris
+OFF Remesh (grid 38x38x38): extracted 7856 -> final 894 tris, min 0.0170s med 0.0171s
+OFF Atlas (16 charts, fill 0.51, max stretch 0.26): min 0.0002s | Map 256^2 (33523 texels): min 0.0015s | Normals: min 0.0020s | AO 32 rays: min 0.0392s
+ON  BVH (50880 tris): build 0.0028s | 50k closestPoint min 0.1712s (292 kQ/s) med 0.1727s (checksum 135469.8)
+ON  Simplify 10224 -> 2556 tris (3834 collapses): native         min  0.0108s ( 354.0k coll/s) med  0.0109s | native         min  0.0108s ( 355.3k coll/s) med  0.0109s | min ratio 1.00x | output 2556 vs 2556 tris
+ON  Simplify 50880 -> 12720 tris (19080 collapses): native         min  0.0627s ( 304.5k coll/s) med  0.0629s | native         min  0.0625s ( 305.1k coll/s) med  0.0633s | min ratio 1.00x | output 12720 vs 12720 tris
+ON  Remesh (grid 38x38x38): extracted 7856 -> final 874 tris, min 0.0181s med 0.0187s
+ON  Atlas (16 charts, fill 0.50, max stretch 0.26): min 0.0002s | Map 256^2 (33082 texels): min 0.0014s | Normals: min 0.0021s | AO 32 rays: min 0.0362s
+OFF BVH (50880 tris): build 0.0027s | 50k closestPoint min 0.1738s (288 kQ/s) med 0.1862s (checksum 135469.8)
+OFF Simplify 10224 -> 2556 tris (3834 collapses): native         min  0.0115s ( 333.9k coll/s) med  0.0117s | native         min  0.0115s ( 334.2k coll/s) med  0.0116s | min ratio 1.00x | output 2556 vs 2556 tris
+OFF Simplify 50880 -> 12720 tris (19080 collapses): native         min  0.0635s ( 300.7k coll/s) med  0.0671s | native         min  0.0630s ( 303.0k coll/s) med  0.0651s | min ratio 1.01x | output 12720 vs 12720 tris
+OFF Remesh (grid 38x38x38): extracted 7856 -> final 894 tris, min 0.0166s med 0.0168s
+OFF Atlas (16 charts, fill 0.51, max stretch 0.26): min 0.0002s | Map 256^2 (33523 texels): min 0.0015s | Normals: min 0.0021s | AO 32 rays: min 0.0368s
+ON  BVH (50880 tris): build 0.0029s | 50k closestPoint min 0.1723s (290 kQ/s) med 0.1741s (checksum 135469.8)
+ON  Simplify 10224 -> 2556 tris (3834 collapses): native         min  0.0110s ( 347.9k coll/s) med  0.0112s | native         min  0.0110s ( 349.4k coll/s) med  0.0114s | min ratio 1.00x | output 2556 vs 2556 tris
+ON  Simplify 50880 -> 12720 tris (19080 collapses): native         min  0.0609s ( 313.1k coll/s) med  0.0617s | native         min  0.0608s ( 313.6k coll/s) med  0.0622s | min ratio 1.00x | output 12720 vs 12720 tris
+ON  Remesh (grid 38x38x38): extracted 7856 -> final 874 tris, min 0.0164s med 0.0166s
+ON  Atlas (16 charts, fill 0.50, max stretch 0.26): min 0.0002s | Map 256^2 (33082 texels): min 0.0014s | Normals: min 0.0021s | AO 32 rays: min 0.0348s
+OFF BVH (50880 tris): build 0.0026s | 50k closestPoint min 0.1700s (294 kQ/s) med 0.1716s (checksum 135469.8)
+OFF Simplify 10224 -> 2556 tris (3834 collapses): native         min  0.0114s ( 336.4k coll/s) med  0.0115s | native         min  0.0114s ( 336.2k coll/s) med  0.0115s | min ratio 1.00x | output 2556 vs 2556 tris
+OFF Simplify 50880 -> 12720 tris (19080 collapses): native         min  0.0627s ( 304.1k coll/s) med  0.0631s | native         min  0.0627s ( 304.3k coll/s) med  0.0631s | min ratio 1.00x | output 12720 vs 12720 tris
+OFF Remesh (grid 38x38x38): extracted 7856 -> final 894 tris, min 0.0166s med 0.0167s
+OFF Atlas (16 charts, fill 0.51, max stretch 0.26): min 0.0002s | Map 256^2 (33523 texels): min 0.0016s | Normals: min 0.0020s | AO 32 rays: min 0.0367s
+ON  BVH (50880 tris): build 0.0029s | 50k closestPoint min 0.1764s (283 kQ/s) med 0.1861s (checksum 135469.8)
+ON  Simplify 10224 -> 2556 tris (3834 collapses): native         min  0.0121s ( 317.8k coll/s) med  0.0124s | native         min  0.0118s ( 326.1k coll/s) med  0.0122s | min ratio 1.03x | output 2556 vs 2556 tris
+ON  Simplify 50880 -> 12720 tris (19080 collapses): native         min  0.0623s ( 306.2k coll/s) med  0.0678s | native         min  0.0619s ( 308.4k coll/s) med  0.0787s | min ratio 1.01x | output 12720 vs 12720 tris
+ON  Remesh (grid 38x38x38): extracted 7856 -> final 874 tris, min 0.0164s med 0.0165s
+ON  Atlas (16 charts, fill 0.50, max stretch 0.26): min 0.0002s | Map 256^2 (33082 texels): min 0.0014s | Normals: min 0.0020s | AO 32 rays: min 0.0346s
+OFF BVH (50880 tris): build 0.0033s | 50k closestPoint min 0.1701s (294 kQ/s) med 0.1719s (checksum 135469.8)
+OFF Simplify 10224 -> 2556 tris (3834 collapses): native         min  0.0113s ( 340.2k coll/s) med  0.0114s | native         min  0.0112s ( 341.6k coll/s) med  0.0112s | min ratio 1.00x | output 2556 vs 2556 tris
+OFF Simplify 50880 -> 12720 tris (19080 collapses): native         min  0.0638s ( 299.0k coll/s) med  0.0648s | native         min  0.0629s ( 303.4k coll/s) med  0.0645s | min ratio 1.01x | output 12720 vs 12720 tris
+OFF Remesh (grid 38x38x38): extracted 7856 -> final 894 tris, min 0.0166s med 0.0167s
+OFF Atlas (16 charts, fill 0.51, max stretch 0.26): min 0.0002s | Map 256^2 (33523 texels): min 0.0016s | Normals: min 0.0021s | AO 32 rays: min 0.0378s

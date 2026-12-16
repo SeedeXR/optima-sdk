@@ -1,0 +1,26 @@
+name: Proofs
+
+# Slow (several GB of Mathlib), so only when the verified core or the proofs change.
+on:
+  push:
+    branches: [main]
+    paths: ["core/**", "proofs/**", ".github/workflows/proofs.yml"]
+  pull_request:
+    paths: ["core/**", "proofs/**", ".github/workflows/proofs.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: proofs
+          build-args: Optima audit
+      - name: Axiom audit
+        working-directory: proofs
+        run: lake exe audit

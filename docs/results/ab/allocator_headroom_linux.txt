@@ -1,0 +1,38 @@
+# Allocator headroom, Linux — final tree, 2026-12-16. Produced by docs/results/scripts/allocator_headroom.sh inside
+# a debian:bookworm-slim container (glibc 2.36, GCC 12.2.0; same Apple M4 host under Docker Desktop, kernel
+# 7.0.14-linuxkit, 4 KB pages). Raw samples in allocator_headroom_raw_linux.txt.
+apt_rc=0
+## host: ldd (Debian GLIBC 2.36-9+deb12u15) 2.36, 7.0.14-linuxkit aarch64, c++ (Debian 12.2.0-14+deb12u1) 12.2.0
+## rounds: 6, every variant once per round and ratio, simplification only (the CLI's own timing)
+## input: sphere.obj
+## extra Linux variants: tcmalloc=/usr/lib/aarch64-linux-gnu/libtcmalloc_minimal.so.4, jemalloc=/usr/lib/aarch64-linux-gnu/libjemalloc.so.2
+## arena in use: arena: 1998 chunks carved, 153 large blocks mapped, 31588376 requests for 1909534491 bytes
+## arena without releases, one run at ratio 0.25: arena: 6506 chunks carved, 153 large blocks mapped, 31588376 requests for 1909534491 bytes, nothing released
+## output check (ratio 0.25):
+##   system: identical to the system allocator (sha256 de0f14cd911c2066...)
+##   arena: identical to the system allocator (sha256 de0f14cd911c2066...)
+##   arena-nofree: identical to the system allocator (sha256 de0f14cd911c2066...)
+##   tcmalloc: identical to the system allocator (sha256 de0f14cd911c2066...)
+##   jemalloc: identical to the system allocator (sha256 de0f14cd911c2066...)
+## output sizes seen: tris=104653 tris=261631  triangles
+
+## simplification time in seconds, minimum / median over 6 rounds (lower is better):
+variant       ratio        min / median       vs system allocator
+system        ratio=0.25   4.203 / 4.532      +0.0%
+system        ratio=0.10   5.636 / 5.976      +0.0%
+arena         ratio=0.25   3.266 / 3.546      -22.3%
+arena         ratio=0.10   4.591 / 4.914      -18.5%
+arena-nofree  ratio=0.25   3.372 / 3.692      -19.8%
+arena-nofree  ratio=0.10   4.553 / 4.738      -19.2%
+tcmalloc      ratio=0.25   3.102 / 3.279      -26.2%
+tcmalloc      ratio=0.10   4.392 / 4.510      -22.1%
+jemalloc      ratio=0.25   2.955 / 3.172      -29.7%
+jemalloc      ratio=0.10   4.162 / 4.387      -26.1%
+
+## peak resident set size (MiB) and minor page faults of the process, one run at ratio 0.10:
+##   system: rss=727 MiB, minor page faults=85035
+##   arena: rss=702 MiB, minor page faults=89602
+##   arena-nofree: rss=1827 MiB, minor page faults=253072
+##   tcmalloc: rss=735 MiB, minor page faults=39335
+##   jemalloc: rss=727 MiB, minor page faults=6594
+raw samples: /tmp/allocator_out/allocator_headroom_raw.txt

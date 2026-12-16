@@ -1,0 +1,6 @@
+experiment=compiler apt_rc=0 kernel=Linux 7.0.14-linuxkit aarch64
+gcc: configure_rc=0 build_rc=0 warnings=0 tests_rc=0 :: g++ (Debian 12.2.0-14+deb12u1) 12.2.0
+clang: configure_rc=0 build_rc=0 warnings=0 tests_rc=0 :: Debian clang version 14.0.6
+benchmarks written to /out
+tests compiler_clang: PASSED 30 passed, 0 failed (0.246599 s)
+tests compiler_gcc: PASSED 30 passed, 0 failed (0.227158 s)

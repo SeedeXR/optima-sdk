@@ -1,0 +1,43 @@
+# Reproducibility matrix 4 of 4 — FINAL TREE (2026-12-16): order-dependence fixes plus contraction off plus libm-free math plus the atlas projection fix (28 of 28 identical)
+# source: final tree (the tree this file ships with)
+## extra C++ flags: <none>
+## toolchain macos: Apple clang version 21.0.0 (clang-2100.5.3.3), warnings=0
+## toolchain gcc: g++ (Debian 12.2.0-14+deb12u1) 12.2.0, warnings=0
+## toolchain clang: Debian clang version 14.0.6, warnings=0
+## toolchain clang-libcxx: Debian clang version 14.0.6, warnings=0
+# inputs and columns as in matrix 1
+
+outputs compared under 4 toolchain(s): macos gcc clang clang-libcxx
+
+input    stage              result
+bumpy    simplify_obj       identical
+bumpy    simplify_glb       identical
+bumpy    simplify_sym       identical
+bumpy    simplify_dev       identical
+bumpy    atlas_input        identical
+bumpy    atlas_preserve     identical
+bumpy    atlas_of_lod       identical
+bumpy    lod0               identical
+bumpy    lod1               identical
+bumpy    lod2               identical
+bumpy    remesh             identical
+bumpy    bake_normal        identical
+bumpy    bake_ao            identical
+bumpy    repair             identical
+sphere   simplify_obj       identical
+sphere   simplify_glb       identical
+sphere   simplify_sym       identical
+sphere   simplify_dev       identical
+sphere   atlas_input        identical
+sphere   atlas_preserve     identical
+sphere   atlas_of_lod       identical
+sphere   lod0               identical
+sphere   lod1               identical
+sphere   lod2               identical
+sphere   remesh             identical
+sphere   bake_normal        identical
+sphere   bake_ao            identical
+sphere   repair             identical
+
+28 identical, 0 different, 0 with a missing output (28 outputs)
+outputs differing per toolchain pair:  macos/gcc=0  macos/clang=0  macos/clang-libcxx=0  gcc/clang=0  gcc/clang-libcxx=0  clang/clang-libcxx=0

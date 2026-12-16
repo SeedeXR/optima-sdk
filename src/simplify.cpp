@@ -1,0 +1,784 @@
+// optima - open-source geometry optimisation (reduction, remeshing, baking, LODs).
+// Copyright (c) 2026 optima contributors. Licensed under the MIT license (see LICENSE).
+#include "optima/simplify.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstring>
+#include <limits>
+#include <unordered_map>
+#include <unordered_set>
+
+#include "optima/platform.h"
+#include "optima/report.h"
+#include "optima/spatial.h"
+
+namespace optima {
+
+uint64_t priorityKeyOf(double value) {
+    if (std::isnan(value)) return std::numeric_limits<uint64_t>::max();
+    if (value == 0.0) value = 0.0;  // canonicalise -0.0 to +0.0
+    uint64_t bits = 0;
+    std::memcpy(&bits, &value, sizeof(uint64_t));
+    if (bits & (1ULL << 63)) {
+        return ~bits;
+    }
+    return bits ^ (1ULL << 63);
+}
+
+Real SimplifySettings::deviationLimit(const Mesh& mesh) const {
+    Real limA = (useMaxDeviation && maxDeviation > Real(0)) ? maxDeviation : Real(0);
+    Real limB = Real(0);
+    if (useOnScreenSize && onScreenSize > 0) {
+        Real diag = mesh.bounds().diagonal();
+        if (diag > Real(0)) limB = diag / Real(onScreenSize);
+    }
+    if (limA > Real(0) && limB > Real(0)) {
+        return stopCondition == StopCondition::Any ? std::min(limA, limB) : std::max(limA, limB);
+    }
+    return std::max(limA, limB);
+}
+
+uint32_t SimplifySettings::triangleTarget(const Mesh& mesh) const {
+    const uint32_t total = mesh.triangleCount();
+    uint32_t tA = 0;
+    bool hasA = false;
+    if (useTriangleRatio) {
+        Real r = std::clamp(triangleRatio, Real(0), Real(1));
+        tA = static_cast<uint32_t>(std::lround(double(total) * double(r)));
+        hasA = true;
+    }
+    uint32_t tB = 0;
+    bool hasB = false;
+    if (useTriangleCount) {
+        tB = triangleCount;
+        hasB = true;
+    }
+    if (hasA && hasB) {
+        return stopCondition == StopCondition::Any ? std::max(tA, tB) : std::min(tA, tB);
+    }
+    return hasA ? tA : (hasB ? tB : 0);
+}
+
+namespace {
+
+inline uint64_t edgeKey(Index a, Index b) {
+    if (a > b) std::swap(a, b);
+    return (uint64_t(a) << 32) | uint64_t(b);
+}
+
+struct TriRec {
+    Index v[3];
+    Index mat = 0;
+    Vec3 normal;
+    bool alive = true;
+};
+
+struct EdgeRec {
+    Index u = kInvalidIndex;
+    Index v = kInvalidIndex;
+    Vec3 targetPos;
+    double cost = 0.0;
+    bool alive = false;
+    bool keepSecond = false;  // when true, collapse u -> v instead of v -> u
+};
+
+struct TriKey {
+    Index a, b, c;
+    bool operator==(const TriKey& o) const { return a == o.a && b == o.b && c == o.c; }
+};
+
+struct TriKeyHash {
+    size_t operator()(const TriKey& k) const noexcept {
+        uint64_t h = uint64_t(k.a) * 73856093ULL ^ uint64_t(k.b) * 19349663ULL ^ uint64_t(k.c) * 83492791ULL;
+        return static_cast<size_t>(h ^ (h >> 33));
+    }
+};
+
+inline TriKey makeTriKey(Index a, Index b, Index c) {
+    if (a > b) std::swap(a, b);
+    if (b > c) std::swap(b, c);
+    if (a > b) std::swap(a, b);
+    return {a, b, c};
+}
+
+}  // namespace
+
+SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings& settings,
+                        const VertexInfluence* influence) {
+    const double t0 = platform::nowSeconds();
+    SimplifyResult res{};
+    res.verticesBefore = input.vertexCount();
+    res.trianglesBefore = input.triangleCount();
+
+    output.clear();
+    if (input.empty()) {
+        res.seconds = platform::nowSeconds() - t0;
+        return res;
+    }
+
+    const Index vCount = input.vertexCount();
+    const Index tCount = input.triangleCount();
+    const Real diag = std::max(input.bounds().diagonal(), Real(1e-12));
+    const Real devLimit = settings.deviationLimit(input);
+    const uint32_t triTarget = settings.triangleTarget(input);
+
+    // Optional BVH on original surface for exact deviation measurement.
+    MeshQuery origQuery;
+    if (devLimit > Real(0) && settings.deviationMode == DeviationMode::Exact) {
+        origQuery.build(input);
+    }
+
+    // Per-vertex state.
+    std::vector<Vec3> pos = input.positions;
+    std::vector<Quadric> quad(vCount);
+    std::vector<double> areaWeightSum(vCount, 0.0);
+    std::vector<uint8_t> vAlive(vCount, 1);
+    std::vector<uint8_t> vLocked(vCount, 0);
+    std::vector<uint8_t> vBoundary(vCount, 0);
+    std::vector<double> vWeight(vCount, 1.0);
+    std::vector<Index> vOrigin(vCount);
+    std::vector<std::vector<Index>> vTris(vCount);
+    for (Index i = 0; i < vCount; ++i) vOrigin[i] = i;
+
+    if (influence) {
+        if (settings.respectVertexLocks && influence->locks.size() == vCount) {
+            vLocked = influence->locks;
+        }
+        if (influence->weights.size() == vCount) {
+            for (Index i = 0; i < vCount; ++i) {
+                vWeight[i] = std::max(1e-3, double(influence->weights[i]));
+            }
+        }
+    }
+
+    // Per-triangle state and mutable copy of corner attributes.
+    std::vector<TriRec> tris(tCount);
+    std::vector<CornerAttribute> cornerAttrs = input.corner;
+    const bool hasMats = input.materials.size() == tCount;
+    const int normAttrIdx = input.findAttribute(attr::kNormal);
+    const int uvAttrIdx = input.findAttribute(attr::kUv);
+    const int colAttrIdx = input.findAttribute(attr::kColor);
+
+    std::unordered_map<uint64_t, std::vector<Index>> edgeToTris;
+    edgeToTris.reserve(size_t(tCount) * 3 / 2 + 1);
+    // Edge keys in first-insertion order (triangle order, then corner order). The two loops
+    // below walk this vector instead of the hash map: they assign edge numbers, queue
+    // insertion order and quadric accumulation order, all of which must depend on the mesh
+    // alone and not on the hash-table implementation of the C++ library.
+    std::vector<uint64_t> edgeOrder;
+    edgeOrder.reserve(size_t(tCount) * 3 / 2 + 1);
+    std::unordered_set<TriKey, TriKeyHash> liveTriSet;
+    liveTriSet.reserve(size_t(tCount) * 2 + 1);
+
+    uint32_t liveTris = 0;
+    for (Index t = 0; t < tCount; ++t) {
+        Index a = input.indices[t * 3];
+        Index b = input.indices[t * 3 + 1];
+        Index c = input.indices[t * 3 + 2];
+        tris[t].v[0] = a;
+        tris[t].v[1] = b;
+        tris[t].v[2] = c;
+        tris[t].mat = hasMats ? input.materials[t] : 0;
+        if (a >= vCount || b >= vCount || c >= vCount || a == b || b == c || c == a) {
+            tris[t].alive = false;
+            continue;
+        }
+        Vec3 rawN = triangleNormal(pos[a], pos[b], pos[c]);
+        Real len = length(rawN);
+        Real area = Real(0.5) * len;
+        Vec3 n = len > Real(1e-30) ? rawN / len : Vec3{0, 0, 1};
+        tris[t].normal = n;
+        tris[t].alive = true;
+        ++liveTris;
+
+        double d = double(dot(n, pos[a]));
+        double w = double(std::max(settings.geometryImportance, Real(1e-4))) *
+                   std::max(double(area), 1e-12 * double(diag) * double(diag));
+        Quadric q = Quadric::plane(n, d, w);
+        for (int k = 0; k < 3; ++k) {
+            Index vi = tris[t].v[k];
+            quad[vi] += q;
+            areaWeightSum[vi] += w;
+            vTris[vi].push_back(t);
+            auto [it, inserted] = edgeToTris.try_emplace(edgeKey(tris[t].v[k], tris[t].v[(k + 1) % 3]));
+            if (inserted) edgeOrder.push_back(it->first);
+            it->second.push_back(t);
+        }
+        liveTriSet.insert(makeTriKey(a, b, c));
+    }
+
+    // Add boundary and material-seam preservation planes.
+    std::vector<uint8_t> vMatSeam(vCount, 0);
+    for (uint64_t ek : edgeOrder) {
+        const auto& inc = edgeToTris.find(ek)->second;
+        Index a = static_cast<Index>(ek >> 32);
+        Index b = static_cast<Index>(ek & 0xFFFFFFFFu);
+        Vec3 eVec = pos[b] - pos[a];
+        double eLen = double(length(eVec));
+        if (inc.size() == 1) {
+            vBoundary[a] = 1;
+            vBoundary[b] = 1;
+            if (settings.preserveBoundary && eLen > 1e-15) {
+                Vec3 wallN = normalize(cross(eVec, tris[inc[0]].normal));
+                if (dot(wallN, wallN) > Real(0.5)) {
+                    double d = double(dot(wallN, pos[a]));
+                    double w = 100.0 * double(std::max(settings.geometryImportance, Real(1e-4))) * eLen * eLen;
+                    Quadric bq = Quadric::plane(wallN, d, w);
+                    quad[a] += bq;
+                    quad[b] += bq;
+                }
+            }
+        } else if (inc.size() == 2 && hasMats && tris[inc[0]].mat != tris[inc[1]].mat) {
+            vMatSeam[a] = 1;
+            vMatSeam[b] = 1;
+            if (eLen > 1e-15) {
+                Vec3 wallN = normalize(cross(eVec, tris[inc[0]].normal));
+                if (dot(wallN, wallN) > Real(0.5)) {
+                    double d = double(dot(wallN, pos[a]));
+                    double w = 10.0 * double(std::max(settings.geometryImportance, Real(1e-4))) * eLen * eLen;
+                    Quadric sq = Quadric::plane(wallN, d, w);
+                    quad[a] += sq;
+                    quad[b] += sq;
+                }
+            }
+        }
+    }
+
+    // Optional symmetry detection (vertex mirror map).
+    std::vector<Index> mirrorVert(vCount, kInvalidIndex);
+    int symAxis = -1;
+    Real symOffset = Real(0);
+    if (settings.symmetry.keep) {
+        AABB bb = input.bounds();
+        Vec3 ctr = bb.center();
+        Real tol = std::max(settings.symmetry.tolerance, Real(1e-6)) * diag;
+        Real tol2 = tol * tol;
+
+        auto buildMirrorFor = [&](int axis, Real offset, std::vector<Index>& outMap) -> size_t {
+            outMap.assign(vCount, kInvalidIndex);
+            double invCell = 1.0 / double(std::max(tol, Real(1e-9)));
+            struct CKey {
+                int64_t x, y, z;
+                bool operator==(const CKey& o) const { return x == o.x && y == o.y && z == o.z; }
+            };
+            struct CHash {
+                size_t operator()(const CKey& k) const noexcept {
+                    return static_cast<size_t>(uint64_t(k.x) * 73856093ULL ^ uint64_t(k.y) * 19349663ULL ^
+                                               uint64_t(k.z) * 83492791ULL);
+                }
+            };
+            std::unordered_map<CKey, std::vector<Index>, CHash> grid;
+            grid.reserve(vCount);
+            for (Index i = 0; i < vCount; ++i) {
+                CKey ck{int64_t(std::floor(pos[i].x * invCell)), int64_t(std::floor(pos[i].y * invCell)),
+                        int64_t(std::floor(pos[i].z * invCell))};
+                grid[ck].push_back(i);
+            }
+            size_t matched = 0;
+            for (Index i = 0; i < vCount; ++i) {
+                Vec3 mp = pos[i];
+                mp[axis] = Real(2) * offset - mp[axis];
+                int64_t cx = int64_t(std::floor(mp.x * invCell));
+                int64_t cy = int64_t(std::floor(mp.y * invCell));
+                int64_t cz = int64_t(std::floor(mp.z * invCell));
+                Index best = kInvalidIndex;
+                Real bestD2 = tol2;
+                for (int dz = -1; dz <= 1; ++dz)
+                    for (int dy = -1; dy <= 1; ++dy)
+                        for (int dx = -1; dx <= 1; ++dx) {
+                            auto it = grid.find(CKey{cx + dx, cy + dy, cz + dz});
+                            if (it == grid.end()) continue;
+                            for (Index j : it->second) {
+                                Vec3 d = pos[j] - mp;
+                                Real d2 = dot(d, d);
+                                if (d2 <= bestD2) {
+                                    bestD2 = d2;
+                                    best = j;
+                                }
+                            }
+                        }
+                if (best != kInvalidIndex) {
+                    outMap[i] = best;
+                    ++matched;
+                }
+            }
+            return matched;
+        };
+
+        if (settings.symmetry.autoDetect || settings.symmetry.axis < 0 || settings.symmetry.axis > 2) {
+            size_t bestMatched = 0;
+            for (int ax = 0; ax < 3; ++ax) {
+                std::vector<Index> cand;
+                size_t m = buildMirrorFor(ax, ctr[ax], cand);
+                if (m > bestMatched) {
+                    bestMatched = m;
+                    symAxis = ax;
+                    symOffset = ctr[ax];
+                    mirrorVert = std::move(cand);
+                }
+            }
+            if (bestMatched < vCount / 2) {
+                symAxis = -1;
+                mirrorVert.assign(vCount, kInvalidIndex);
+            }
+        } else {
+            symAxis = settings.symmetry.axis;
+            symOffset = settings.symmetry.offset;
+            buildMirrorFor(symAxis, symOffset, mirrorVert);
+        }
+    }
+
+    // Edge registry + Lean-verified PriorityQueue with reusable edge IDs.
+    std::vector<EdgeRec> edges;
+    edges.reserve(edgeToTris.size() + 16);
+    std::unordered_map<uint64_t, Index> edgeMap;
+    edgeMap.reserve(edgeToTris.size() * 2 + 16);
+    std::vector<std::vector<Index>> vEdges(vCount);
+    std::vector<Index> freeEdgeIds;
+
+    PriorityQueue pq(static_cast<uint32_t>(edgeToTris.size() + 64));
+
+    auto attrPenalty = [&](Index u, Index v, double edgeLen2) -> double {
+        double pen = 0.0;
+        auto sampleDiff = [&](int aIdx, Real imp) {
+            if (aIdx < 0 || imp <= Real(0)) return;
+            const auto& attr = cornerAttrs[aIdx];
+            const uint32_t d = attr.dim;
+            double avgU[4]{}, avgV[4]{};
+            int cntU = 0, cntV = 0;
+            for (Index t : vTris[u]) {
+                if (!tris[t].alive) continue;
+                for (uint32_t k = 0; k < 3; ++k) {
+                    if (tris[t].v[k] == u) {
+                        const Real* p = attr.at(t, k);
+                        for (uint32_t j = 0; j < d; ++j) avgU[j] += p[j];
+                        ++cntU;
+                    }
+                }
+            }
+            for (Index t : vTris[v]) {
+                if (!tris[t].alive) continue;
+                for (uint32_t k = 0; k < 3; ++k) {
+                    if (tris[t].v[k] == v) {
+                        const Real* p = attr.at(t, k);
+                        for (uint32_t j = 0; j < d; ++j) avgV[j] += p[j];
+                        ++cntV;
+                    }
+                }
+            }
+            if (cntU > 0 && cntV > 0) {
+                double diff2 = 0.0;
+                for (uint32_t j = 0; j < d; ++j) {
+                    double df = avgU[j] / cntU - avgV[j] / cntV;
+                    diff2 += df * df;
+                }
+                pen += double(imp) * diff2 * edgeLen2 * 0.25;
+            }
+        };
+        sampleDiff(normAttrIdx, settings.normalImportance);
+        sampleDiff(uvAttrIdx, settings.textureImportance);
+        sampleDiff(colAttrIdx, settings.colorImportance);
+        return pen;
+    };
+
+    auto evaluateEdge = [&](EdgeRec& er) -> bool {
+        Index u = er.u, v = er.v;
+        if (!vAlive[u] || !vAlive[v] || u == v) return false;
+        if (vLocked[u] && vLocked[v]) {
+            er.cost = std::numeric_limits<double>::infinity();
+            return false;
+        }
+        Quadric Q = quad[u] + quad[v];
+        Vec3 pu = pos[u], pv = pos[v];
+        Vec3 mid = (pu + pv) * Real(0.5);
+        double edgeLen = double(length(pv - pu));
+        double edgeLen2 = edgeLen * edgeLen;
+
+        er.keepSecond = false;
+        if (vLocked[u]) {
+            er.targetPos = pu;
+            er.cost = std::max(0.0, Q.error(pu));
+        } else if (vLocked[v]) {
+            er.targetPos = pv;
+            er.keepSecond = true;
+            er.cost = std::max(0.0, Q.error(pv));
+        } else if (settings.placement == Placement::OriginalVertices) {
+            double eu = std::max(0.0, Q.error(pu));
+            double ev = std::max(0.0, Q.error(pv));
+            if (ev < eu) {
+                er.targetPos = pv;
+                er.keepSecond = true;
+                er.cost = ev;
+            } else {
+                er.targetPos = pu;
+                er.cost = eu;
+            }
+        } else {
+            Vec3 bestP = mid;
+            double bestE = std::max(0.0, Q.error(mid));
+            double eu = std::max(0.0, Q.error(pu));
+            double ev = std::max(0.0, Q.error(pv));
+            if (eu < bestE) { bestE = eu; bestP = pu; }
+            if (ev < bestE) { bestE = ev; bestP = pv; }
+
+            Vec3 opt;
+            if (Q.minimum(opt)) {
+                double eOpt = std::max(0.0, Q.error(opt));
+                double distMid = double(length(opt - mid));
+                if (eOpt <= bestE + 1e-12 && distMid <= std::max(2.0 * edgeLen, 1e-4 * double(diag))) {
+                    bestE = eOpt;
+                    bestP = opt;
+                }
+            }
+            er.targetPos = bestP;
+            er.cost = bestE;
+        }
+
+        er.cost += attrPenalty(u, v, edgeLen2);
+        // Scale by vertex importance weights (higher weight -> higher cost -> kept longer).
+        er.cost *= std::max(vWeight[u], vWeight[v]);
+        return true;
+    };
+
+    auto registerEdge = [&](Index a, Index b) -> Index {
+        if (a > b) std::swap(a, b);
+        uint64_t k = edgeKey(a, b);
+        auto it = edgeMap.find(k);
+        if (it != edgeMap.end()) return it->second;
+
+        Index eid;
+        if (!freeEdgeIds.empty()) {
+            eid = freeEdgeIds.back();
+            freeEdgeIds.pop_back();
+        } else {
+            eid = static_cast<Index>(edges.size());
+            if (eid >= pq.capacity()) return kInvalidIndex;
+            edges.emplace_back();
+        }
+        EdgeRec& er = edges[eid];
+        er.u = a;
+        er.v = b;
+        er.alive = true;
+        edgeMap[k] = eid;
+        vEdges[a].push_back(eid);
+        vEdges[b].push_back(eid);
+        if (evaluateEdge(er)) {
+            pq.push(eid, priorityKeyOf(er.cost));
+        }
+        return eid;
+    };
+
+    for (uint64_t ek : edgeOrder) {
+        Index a = static_cast<Index>(ek >> 32);
+        Index b = static_cast<Index>(ek & 0xFFFFFFFFu);
+        registerEdge(a, b);
+    }
+
+    // Topological + geometric validity test for collapsing `v` onto `u` at `newPos`.
+    // Directly enforces Optima.Collapse.Proofs:
+    //   1. Triangles containing both u and v degenerate (collapseSet_card_eq_three_iff) and are removed.
+    //   2. No surviving triangle around v has its mirror image (with v->u) already in liveTriSet
+    //      (collapseSet_injOn_of_no_mirror).
+    //   3. Link condition: common neighbors of u and v must form a shared triangle (u,v,w),
+    //      preventing non-manifold pinches.
+    //   4. No surviving triangle around u or v flips its normal or collapses to zero area.
+    auto checkCollapseValid = [&](Index u, Index v, Vec3 newPos) -> bool {
+        // Prevent boundary-to-boundary pinch unless u and v share a boundary edge.
+        if (settings.preserveBoundary && vBoundary[u] && vBoundary[v]) {
+            int sharedTris = 0;
+            for (Index t : vTris[u]) {
+                if (!tris[t].alive) continue;
+                if (tris[t].v[0] == v || tris[t].v[1] == v || tris[t].v[2] == v) ++sharedTris;
+            }
+            if (sharedTris != 1) return false;
+        }
+
+        // Gather 1-ring neighbor vertices of u and v, and vertices of shared triangles (u,v,w).
+        std::unordered_set<Index> nbrU, sharedOpp;
+        for (Index t : vTris[u]) {
+            if (!tris[t].alive) continue;
+            bool hasV = (tris[t].v[0] == v || tris[t].v[1] == v || tris[t].v[2] == v);
+            for (int k = 0; k < 3; ++k) {
+                Index w = tris[t].v[k];
+                if (w != u && w != v) {
+                    nbrU.insert(w);
+                    if (hasV) sharedOpp.insert(w);
+                }
+            }
+        }
+        for (Index t : vTris[v]) {
+            if (!tris[t].alive) continue;
+            bool hasU = (tris[t].v[0] == u || tris[t].v[1] == u || tris[t].v[2] == u);
+            if (hasU) continue;
+            // Exact mirror-triangle check from Optima.Collapse.Proofs (collapseSet_injOn_of_no_mirror):
+            // replace v by u in t and check whether that triangle already exists.
+            Index nv[3] = {tris[t].v[0], tris[t].v[1], tris[t].v[2]};
+            for (int k = 0; k < 3; ++k) {
+                if (nv[k] == v) nv[k] = u;
+            }
+            if (liveTriSet.find(makeTriKey(nv[0], nv[1], nv[2])) != liveTriSet.end()) return false;
+
+            // Link condition: any neighbor w of v that is also a neighbor of u must be opposite (u,v).
+            for (int k = 0; k < 3; ++k) {
+                Index w = tris[t].v[k];
+                if (w != v && nbrU.count(w) && !sharedOpp.count(w)) return false;
+            }
+        }
+
+        // Normal flip & zero-area check for every surviving triangle incident to u or v.
+        auto checkRing = [&](Index center) -> bool {
+            for (Index t : vTris[center]) {
+                if (!tris[t].alive) continue;
+                Index a = tris[t].v[0], b = tris[t].v[1], c = tris[t].v[2];
+                bool hasU = (a == u || b == u || c == u);
+                bool hasV = (a == v || b == v || c == v);
+                if (hasU && hasV) continue;  // will be removed
+                Vec3 pa = (a == u || a == v) ? newPos : pos[a];
+                Vec3 pb = (b == u || b == v) ? newPos : pos[b];
+                Vec3 pc = (c == u || c == v) ? newPos : pos[c];
+                Vec3 rawN = triangleNormal(pa, pb, pc);
+                Real len = length(rawN);
+                if (len <= Real(1e-18) * diag * diag) return false;
+                Vec3 newN = rawN / len;
+                if (dot(newN, tris[t].normal) < Real(0.15)) return false;
+            }
+            return true;
+        };
+        return checkRing(u) && checkRing(v);
+    };
+
+    auto measureDeviation = [&](Index u, Index v, Vec3 newPos) -> Real {
+        if (devLimit <= Real(0)) return Real(0);
+        if (settings.deviationMode == DeviationMode::Exact) {
+            Real d = origQuery.distanceToPoint(newPos, devLimit * Real(1.1));
+            // Also check centroids of modified triangles so large curved spans are caught.
+            auto checkCentroids = [&](Index center) {
+                for (Index t : vTris[center]) {
+                    if (!tris[t].alive) continue;
+                    Index a = tris[t].v[0], b = tris[t].v[1], c = tris[t].v[2];
+                    if ((a == u || b == u || c == u) && (a == v || b == v || c == v)) continue;
+                    Vec3 pa = (a == u || a == v) ? newPos : pos[a];
+                    Vec3 pb = (b == u || b == v) ? newPos : pos[b];
+                    Vec3 pc = (c == u || c == v) ? newPos : pos[c];
+                    Vec3 cen = (pa + pb + pc) * Real(1.0 / 3.0);
+                    d = std::max(d, origQuery.distanceToPoint(cen, devLimit * Real(1.1)));
+                }
+            };
+            checkCentroids(u);
+            checkCentroids(v);
+            return d;
+        }
+        Quadric Q = quad[u] + quad[v];
+        double wSum = std::max(areaWeightSum[u] + areaWeightSum[v], 1e-12);
+        return Real(std::sqrt(std::max(0.0, Q.error(newPos)) / wSum));
+    };
+
+    auto applyCollapse = [&](Index u, Index v, Vec3 newPos) {
+        pos[u] = newPos;
+        quad[u] += quad[v];
+        areaWeightSum[u] += areaWeightSum[v];
+        vBoundary[u] = vBoundary[u] | vBoundary[v];
+        vMatSeam[u] = vMatSeam[u] | vMatSeam[v];
+        vWeight[u] = std::max(vWeight[u], vWeight[v]);
+        vAlive[v] = 0;
+
+        // Update triangles around v: remove triangles containing both u and v, remap v -> u in the rest.
+        for (Index t : vTris[v]) {
+            if (!tris[t].alive) continue;
+            Index a = tris[t].v[0], b = tris[t].v[1], c = tris[t].v[2];
+            liveTriSet.erase(makeTriKey(a, b, c));
+            bool hasU = (a == u || b == u || c == u);
+            if (hasU) {
+                tris[t].alive = false;
+                --liveTris;
+            } else {
+                for (int k = 0; k < 3; ++k) {
+                    if (tris[t].v[k] == v) tris[t].v[k] = u;
+                }
+                liveTriSet.insert(makeTriKey(tris[t].v[0], tris[t].v[1], tris[t].v[2]));
+                vTris[u].push_back(t);
+            }
+        }
+        vTris[v].clear();
+
+        // Compact vTris[u] and refresh normals of all surviving triangles around u.
+        std::vector<Index> cleanTris;
+        cleanTris.reserve(vTris[u].size());
+        for (Index t : vTris[u]) {
+            if (!tris[t].alive) continue;
+            cleanTris.push_back(t);
+            Vec3 n = normalize(triangleNormal(pos[tris[t].v[0]], pos[tris[t].v[1]], pos[tris[t].v[2]]));
+            if (dot(n, n) > Real(0.5)) tris[t].normal = n;
+        }
+        vTris[u] = std::move(cleanTris);
+
+        // Retire all edges incident to v, collecting surviving neighbor vertices to connect to u.
+        std::vector<Index> reconnect;
+        for (Index eid : vEdges[v]) {
+            if (!edges[eid].alive) continue;
+            Index other = (edges[eid].u == v) ? edges[eid].v : edges[eid].u;
+            edgeMap.erase(edgeKey(edges[eid].u, edges[eid].v));
+            edges[eid].alive = false;
+            pq.remove(eid);
+            freeEdgeIds.push_back(eid);
+            if (other != u && vAlive[other]) reconnect.push_back(other);
+        }
+        vEdges[v].clear();
+
+        // Reconnect surviving neighbors of v to u.
+        for (Index w : reconnect) registerEdge(u, w);
+
+        // Clean vEdges[u] and re-cost every live edge incident to u.
+        std::vector<Index> cleanEdges;
+        cleanEdges.reserve(vEdges[u].size());
+        for (Index eid : vEdges[u]) {
+            if (!edges[eid].alive) continue;
+            cleanEdges.push_back(eid);
+            if (evaluateEdge(edges[eid])) {
+                pq.push(eid, priorityKeyOf(edges[eid].cost));
+            } else {
+                pq.remove(eid);
+            }
+        }
+        vEdges[u] = std::move(cleanEdges);
+    };
+
+    // Main greedy collapse loop driven by the Lean-verified PriorityQueue.
+    const bool hasCountStop = settings.useTriangleRatio || settings.useTriangleCount;
+    const bool hasDevStop = devLimit > Real(0);
+
+    auto shouldStop = [&]() -> bool {
+        if (liveTris <= 2) return true;
+        bool countMet = hasCountStop && liveTris <= triTarget;
+        if (settings.stopCondition == StopCondition::Any) {
+            return countMet;
+        }
+        // StopCondition::All: if only count stop is enabled, stop when countMet;
+        // if deviation stop is also enabled, continue until countMet OR every remaining edge exceeds devLimit.
+        return countMet && !hasDevStop;
+    };
+
+    uint32_t poppedId = 0;
+    uint64_t poppedKey = 0;
+    while (!shouldStop() && pq.pop(poppedId, poppedKey)) {
+        (void)poppedKey;
+        if (poppedId >= edges.size() || !edges[poppedId].alive) continue;
+        const EdgeRec er = edges[poppedId];
+        Index u = er.keepSecond ? er.v : er.u;
+        Index v = er.keepSecond ? er.u : er.v;
+        if (!vAlive[u] || !vAlive[v] || u == v) continue;
+        if (vLocked[u] && vLocked[v]) {
+            ++res.rejectedByLock;
+            continue;
+        }
+
+        Vec3 targetP = er.targetPos;
+        if (!checkCollapseValid(u, v, targetP)) {
+            ++res.rejectedByValidity;
+            continue;
+        }
+
+        Real dev = measureDeviation(u, v, targetP);
+        if (hasDevStop && dev > devLimit) {
+            ++res.rejectedByDeviation;
+            continue;
+        }
+
+        // Optional symmetric companion collapse.
+        Index mu = kInvalidIndex, mv = kInvalidIndex;
+        Vec3 mTargetP = targetP;
+        bool doSym = false;
+        if (symAxis >= 0 && mirrorVert[u] != kInvalidIndex && mirrorVert[v] != kInvalidIndex) {
+            mu = mirrorVert[u];
+            mv = mirrorVert[v];
+            if (mu == u && mv == v) {
+                // Edge lies on symmetry plane: clamp target onto symmetry plane.
+                targetP[symAxis] = symOffset;
+            } else if (mu != mv && vAlive[mu] && vAlive[mv] &&
+                       !(mu == v && mv == u) && !vLocked[mv]) {
+                mTargetP[symAxis] = Real(2) * symOffset - targetP[symAxis];
+                if (edgeMap.count(edgeKey(mu, mv)) && checkCollapseValid(mu, mv, mTargetP)) {
+                    Real mDev = measureDeviation(mu, mv, mTargetP);
+                    if (!hasDevStop || mDev <= devLimit) {
+                        doSym = true;
+                        dev = std::max(dev, mDev);
+                    }
+                }
+            }
+        }
+
+        applyCollapse(u, v, targetP);
+        ++res.collapses;
+        if (dev > res.maxDeviation) res.maxDeviation = dev;
+
+        if (doSym && vAlive[mu] && vAlive[mv] && mu != mv && checkCollapseValid(mu, mv, mTargetP)) {
+            applyCollapse(mu, mv, mTargetP);
+            ++res.collapses;
+        }
+    }
+
+    if (hasDevStop && res.rejectedByDeviation > 0 && (!hasCountStop || liveTris > triTarget)) {
+        res.deviationStopped = true;
+    }
+
+    // Build compacted output mesh and ancestry `origin` array.
+    std::vector<Index> remap(vCount, kInvalidIndex);
+    output.positions.reserve(vCount);
+    res.origin.reserve(vCount);
+    output.indices.reserve(size_t(liveTris) * 3);
+    if (hasMats) output.materials.reserve(liveTris);
+
+    std::vector<Index> keptTriIds;
+    keptTriIds.reserve(liveTris);
+    for (Index t = 0; t < tCount; ++t) {
+        if (!tris[t].alive) continue;
+        Index a = tris[t].v[0], b = tris[t].v[1], c = tris[t].v[2];
+        if (a == b || b == c || c == a) continue;
+        keptTriIds.push_back(t);
+        for (int k = 0; k < 3; ++k) {
+            Index vi = tris[t].v[k];
+            if (remap[vi] == kInvalidIndex) {
+                remap[vi] = static_cast<Index>(output.positions.size());
+                output.positions.push_back(pos[vi]);
+                res.origin.push_back(vOrigin[vi]);
+            }
+            output.indices.push_back(remap[vi]);
+        }
+        if (hasMats) output.materials.push_back(tris[t].mat);
+    }
+
+    // Copy corner attributes for surviving triangles.
+    const Index outTris = static_cast<Index>(keptTriIds.size());
+    for (const auto& attr : cornerAttrs) {
+        CornerAttribute dst;
+        dst.name = attr.name;
+        dst.dim = attr.dim;
+        dst.resizeFor(outTris);
+        const size_t stride = size_t(3) * attr.dim;
+        for (Index ot = 0; ot < outTris; ++ot) {
+            Index srcT = keptTriIds[ot];
+            if (attr.data.size() >= size_t(srcT + 1) * stride) {
+                std::memcpy(dst.data.data() + size_t(ot) * stride,
+                            attr.data.data() + size_t(srcT) * stride, stride * sizeof(Real));
+            }
+        }
+        output.corner.push_back(std::move(dst));
+    }
+
+    if (settings.recomputeNormals) {
+        NormalSettings ns;
+        ns.hardAngleDegrees = settings.hardAngleDegrees;
+        ns.weighting = NormalWeighting::Angle;
+        computeNormals(output, ns);
+    }
+
+    res.verticesAfter = output.vertexCount();
+    res.trianglesAfter = output.triangleCount();
+    res.queueImplementation = pq.implementation();
+    res.seconds = platform::nowSeconds() - t0;
+    return res;
+}
+
+}  // namespace optima

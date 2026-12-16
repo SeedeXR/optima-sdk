@@ -1,0 +1,43 @@
+# Reproducibility matrix 3 of 4 — order-dependence fixes plus -ffp-contract=off (8 of 28 identical; macOS differs in the other 20)
+# source: same sources as matrix 2, plus one extra compiler flag for every toolchain
+## extra C++ flags: -ffp-contract=off
+## toolchain macos: Apple clang version 21.0.0 (clang-2100.4.1.1), warnings=0
+## toolchain gcc: g++ (Debian 12.2.0-14+deb12u1) 12.2.0, warnings=0
+## toolchain clang: Debian clang version 14.0.6, warnings=0
+## toolchain clang-libcxx: Debian clang version 14.0.6, warnings=0
+# inputs and columns as in matrix 1
+
+outputs compared under 4 toolchain(s): macos gcc clang clang-libcxx
+
+input    stage              result
+bumpy    simplify_obj       DIFFERENT: macos  |  gcc=clang=clang-libcxx
+bumpy    simplify_glb       DIFFERENT: macos  |  gcc=clang=clang-libcxx
+bumpy    simplify_sym       DIFFERENT: macos  |  gcc=clang=clang-libcxx
+bumpy    simplify_dev       DIFFERENT: macos  |  gcc=clang=clang-libcxx
+bumpy    atlas_input        identical
+bumpy    atlas_preserve     identical
+bumpy    atlas_of_lod       DIFFERENT: macos  |  gcc=clang=clang-libcxx
+bumpy    lod0               DIFFERENT: macos  |  gcc=clang=clang-libcxx
+bumpy    lod1               DIFFERENT: macos  |  gcc=clang=clang-libcxx
+bumpy    lod2               DIFFERENT: macos  |  gcc=clang=clang-libcxx
+bumpy    remesh             DIFFERENT: macos  |  gcc=clang=clang-libcxx
+bumpy    bake_normal        identical
+bumpy    bake_ao            identical
+bumpy    repair             DIFFERENT: macos  |  gcc=clang=clang-libcxx
+sphere   simplify_obj       DIFFERENT: macos  |  gcc=clang=clang-libcxx
+sphere   simplify_glb       DIFFERENT: macos  |  gcc=clang=clang-libcxx
+sphere   simplify_sym       DIFFERENT: macos  |  gcc=clang=clang-libcxx
+sphere   simplify_dev       DIFFERENT: macos  |  gcc=clang=clang-libcxx
+sphere   atlas_input        identical
+sphere   atlas_preserve     identical
+sphere   atlas_of_lod       DIFFERENT: macos  |  gcc=clang=clang-libcxx
+sphere   lod0               DIFFERENT: macos  |  gcc=clang=clang-libcxx
+sphere   lod1               DIFFERENT: macos  |  gcc=clang=clang-libcxx
+sphere   lod2               DIFFERENT: macos  |  gcc=clang=clang-libcxx
+sphere   remesh             DIFFERENT: macos  |  gcc=clang=clang-libcxx
+sphere   bake_normal        identical
+sphere   bake_ao            identical
+sphere   repair             DIFFERENT: macos  |  gcc=clang=clang-libcxx
+
+8 identical, 20 different, 0 with a missing output (28 outputs)
+outputs differing per toolchain pair:  macos/gcc=20  macos/clang=20  macos/clang-libcxx=20  gcc/clang=0  gcc/clang-libcxx=0  clang/clang-libcxx=0

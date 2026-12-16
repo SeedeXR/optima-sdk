@@ -1,0 +1,56 @@
+# Byte identity of the simplified outputs — final tree, 2026-12-16
+# Input: the 15,744-triangle test mesh that examples/blender_roundtrip.py exports (suzanne_high.obj,
+# 1,549,834 bytes). Command: optima simplify <mesh> -o <out> --ratio 0.25, with the options below.
+# Compared with cmp after the sha256 of every file was printed by shasum -a 256.
+
+build-lean/optima --queue default   (Lean-verified heap, Lean-linked build)
+build-lean/optima --queue native    (native heap, same executable)
+build/optima                        (native-only build, no Lean code in the executable)
+
+f974fca28f147bfc0f71f707325ab40667bfc4822cdd3ab18a11f873bd1b52bc  lean_default.obj   896495 bytes
+f974fca28f147bfc0f71f707325ab40667bfc4822cdd3ab18a11f873bd1b52bc  lean_native.obj    896495 bytes
+f974fca28f147bfc0f71f707325ab40667bfc4822cdd3ab18a11f873bd1b52bc  native.obj         896495 bytes
+8fced24bedbee7841c608da2a86ff588680a02fa64a900e72cc0765899c4b947  lean_default.glb   223568 bytes
+8fced24bedbee7841c608da2a86ff588680a02fa64a900e72cc0765899c4b947  native.glb         223568 bytes
+
+cmp lean_default.obj lean_native.obj : identical
+cmp lean_default.obj native.obj      : identical
+cmp lean_default.glb native.glb      : identical
+
+# The same simplify call with the Linux native and Lean-linked builds (GCC 12.2.0, Debian 12
+# container) and with the other toolchains of the reproducibility matrix gives the same bytes:
+# see results/reproducibility/matrix_4_final.txt (28 of 28 outputs identical).
+
+# The 28 outputs of the reproducibility matrix (docs/results/scripts/repro_stages.sh: 14 stages on each of
+# the generated sphere.obj and bumpy.obj), produced by build-lean/optima and by build/optima on the final
+# tree and compared line by line after sorting: no output missing, nothing on stderr, every sha256 equal.
+# The native-only build's lines follow (<input> <stage> <sha256>).
+
+bumpy atlas_input b91aa2f5f0148b4d7d992e6d321d4cc234b0127a3909a598be8bb8ef6aa0eff7
+bumpy atlas_of_lod 83593856dbce96b6d6927852e18db9515fd056a5b1350d4b5adf2475f0bd5827
+bumpy atlas_preserve b592763b6dcbd609a6925c80005c233658baf2d850512769a9e234bc370976ed
+bumpy bake_ao 57b3484d1dcbb9ba2435cef94bbceced76c5f9d45071b82192e89918e63c49aa
+bumpy bake_normal 9db1f7035263646a0f70f7f7271ef6be15ce442ad85641ac664fef426060db79
+bumpy lod0 d52e1691e606f75799f4da0a000a0698097ec1079a37557b1a16a61f9233495f
+bumpy lod1 338bb0057179ad48f31df49480b67c16a797e33fd265b0fc8869611f29f05058
+bumpy lod2 9317bdbae71d9cafc4e358cbad2ffe2fb179857851784b5c32e14f827de3513c
+bumpy remesh 8bba162869baaab88e3c4944edfeabb6487a33a290fb06c3b5593c43ade1c84d
+bumpy repair 095ac1a59cde66144c372a226e49adbae7eeaee3effb3bea009bd1a96f6c7ce0
+bumpy simplify_dev 109b5d3fde09505feb9ebe97c03f3a7d03e7becb4806b017388de2bb2192c64a
+bumpy simplify_glb 338bb0057179ad48f31df49480b67c16a797e33fd265b0fc8869611f29f05058
+bumpy simplify_obj e1f4bb70d5fb56dc95aa49a6e0c3e172771d8c9b24c4ad250b2e2e21a545e411
+bumpy simplify_sym 1dd21c3f6143a29ada3ca310eb5eb60a0bcfa31a696a4beb914e70a80b999507
+sphere atlas_input 3f07967e408039e33c8faf76834179404afee4e8ab70641b8a025eeb1d8da724
+sphere atlas_of_lod 40a391595885b0db55d2198bfe9a5d16cf6ccaa2c0bce15fa8584d657dd38898
+sphere atlas_preserve bc9266b3a4d8b657d4ff0e780bcceee0c08ba993a32c60b0b45f4f058d93a5d8
+sphere bake_ao bb0c98497a27a58ec74a55e812b826810828577c18f4ea2e3b467ecf693e3957
+sphere bake_normal 95fa6a8b4cf1a5a26d6c7eacfd4e0b7609f1a59693b7ebe40040f23f7806c5ea
+sphere lod0 ea073c349bbd973909f43ca29c6ddb275a7ddc34a53caced085a15685cfdd99e
+sphere lod1 62c562487d0379ac75ff3da48f055cc74c8b67ca3ee6821093fa362704c2485c
+sphere lod2 1cf59b7c617382714c52a6fd9952221806a64f66bb16229a2923418794e50441
+sphere remesh efea33777fd7428c3c9f4c8821d9a35d787bdacd733a7bf27031555a8fb41214
+sphere repair 8fd7eb9b022efb9c0105f868ceb358992c41aecf9e81d859240e70613231b937
+sphere simplify_dev 127828833d74a59ee839e85c5e9f6858383b964dabe7953a199af5b635e2d3e6
+sphere simplify_glb 62c562487d0379ac75ff3da48f055cc74c8b67ca3ee6821093fa362704c2485c
+sphere simplify_obj 8fb9fa35e46d23836e15b5ee1677887e16f7bead9204d8acae9b534a6e017326
+sphere simplify_sym 9682ba245f9d64d2cff87826cf082a3f5df73f430499e3ca9865ffb3c493e2ed

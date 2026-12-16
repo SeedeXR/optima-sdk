@@ -1,0 +1,8 @@
+experiment=allocator apt_rc=0 kernel=Linux 7.0.14-linuxkit aarch64
+jemalloc=/usr/lib/aarch64-linux-gnu/libjemalloc.so.2
+tcmalloc=/usr/lib/aarch64-linux-gnu/libtcmalloc_minimal.so.4
+libjemalloc.so.2 mappings in a preloaded process: 4 (0 without preload)
+libtcmalloc_minimal.so.4 mappings in a preloaded process: 4 (0 without preload)
+gcc: configure_rc=0 build_rc=0 warnings=0 tests_rc=0 :: g++ (Debian 12.2.0-14+deb12u1) 12.2.0
+benchmarks written to /out
+tests allocator_gcc: PASSED 30 passed, 0 failed (0.22946 s)

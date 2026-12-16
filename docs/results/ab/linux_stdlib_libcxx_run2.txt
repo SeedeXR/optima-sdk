@@ -1,0 +1,35 @@
+=== optima benchmark (7 repetitions per measurement; min / median) ===
+{
+  "os": "Linux",
+  "arch": "arm64",
+  "hardwareThreads": 10,
+  "pageSize": 4096,
+  "queueImplementation": "native",
+  "proofId": "",
+  "defaultQueueBackend": "native",
+  "simd": {
+    "neon": true,
+    "sse2": false,
+    "ssse3": false,
+    "sse41": false,
+    "avx2": false,
+    "avx512f": false
+  },
+  "memory": {
+    "currentBytes": 2707456,
+    "peakBytes": 2707456
+  }
+}
+First-use runtime init (native): 0.00 ms
+Queue   50000 ids (125000 ops): native         min  0.0052s (23.90 M ops/s) med  0.0054s | native         min  0.0053s (23.81 M ops/s) med  0.0053s | min ratio 1.00x
+Queue  200000 ids (500000 ops): native         min  0.0240s (20.88 M ops/s) med  0.0240s | native         min  0.0239s (20.90 M ops/s) med  0.0242s | min ratio 1.00x
+BVH (50880 tris): build 0.0036s | 50k closestPoint min 0.1802s (278 kQ/s) med 0.1869s (checksum 135469.8)
+Simplify 10224 -> 2556 tris (3834 collapses): native         min  0.0137s ( 279.8k coll/s) med  0.0145s | native         min  0.0131s ( 291.6k coll/s) med  0.0141s | min ratio 1.04x | output 2556 vs 2556 tris
+Simplify 50880 -> 12720 tris (19080 collapses): native         min  0.0787s ( 242.4k coll/s) med  0.0801s | native         min  0.0779s ( 244.9k coll/s) med  0.0805s | min ratio 1.01x | output 12720 vs 12720 tris
+Remesh (grid 38x38x38): extracted 7856 -> final 894 tris, min 0.0192s med 0.0228s
+Atlas (16 charts, fill 0.51, max stretch 0.26): min 0.0003s | Map 256^2 (33523 texels): min 0.0024s | Normals: min 0.0028s | AO 32 rays: min 0.0480s
+ThreadPool ( 1 threads, 40k BVH queries): min 0.1264s (1.00x) med 0.1464s
+ThreadPool ( 2 threads, 40k BVH queries): min 0.0713s (1.77x) med 0.0773s
+ThreadPool ( 4 threads, 40k BVH queries): min 0.0343s (3.68x) med 0.0370s
+ThreadPool (10 threads, 40k BVH queries): min 0.0218s (5.81x) med 0.0224s
+Peak RSS: 46.4 MiB

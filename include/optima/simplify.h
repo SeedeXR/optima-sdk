@@ -1,0 +1,126 @@
+// optima - open-source geometry optimisation (reduction, remeshing, baking, LODs).
+// Copyright (c) 2026 optima contributors. Licensed under the MIT license (see LICENSE).
+#pragma once
+
+#include <vector>
+
+#include "optima/mesh.h"
+
+namespace optima {
+
+// ---------------------------------------------------------------- reduction
+
+/// How the targets combine: stop when any target is reached, or only when all are.
+enum class StopCondition { Any, All };
+
+/// How the deviation stop target is evaluated.
+enum class DeviationMode {
+    Exact,           ///< measure true point-to-surface distance with a BVH (slower, accurate)
+    QuadricEstimate, ///< use the accumulated quadric error (fast, conservative)
+};
+
+/// Where collapsed vertices may be placed.
+enum class Placement {
+    Optimal,          ///< anywhere minimising the error (creates new vertex data)
+    OriginalVertices, ///< keep one endpoint (no new positions: smallest memory footprint)
+};
+
+struct SymmetrySettings {
+    bool keep = false;        ///< keep the mesh symmetric by collapsing mirrored edges in pairs
+    int axis = -1;            ///< 0 = X, 1 = Y, 2 = Z; -1 detects the axis automatically
+    Real offset = Real(0);    ///< plane position along the axis; ignored when `autoDetect`
+    bool autoDetect = true;   ///< find the best axis-aligned plane through the bounding-box centre
+    Real tolerance = Real(1e-4);  ///< matching tolerance relative to the bounding-box diagonal
+};
+
+struct SimplifySettings {
+    // targets
+    bool useTriangleRatio = true;
+    Real triangleRatio = Real(0.5);
+    bool useTriangleCount = false;
+    uint32_t triangleCount = 0;
+    bool useMaxDeviation = false;
+    Real maxDeviation = Real(0);
+    bool useOnScreenSize = false;
+    uint32_t onScreenSize = 200;  ///< deviation budget = bounding-box diagonal / onScreenSize
+    StopCondition stopCondition = StopCondition::Any;
+
+    // error weights
+    Real geometryImportance = Real(1);
+    Real normalImportance = Real(1);
+    Real textureImportance = Real(1);
+    Real colorImportance = Real(0.5);
+    bool preserveBoundary = true;
+
+    // behaviour
+    DeviationMode deviationMode = DeviationMode::Exact;
+    Placement placement = Placement::Optimal;
+    bool recomputeNormals = true;
+    Real hardAngleDegrees = Real(60);
+    bool respectVertexLocks = true;
+    SymmetrySettings symmetry;
+
+    /// Deviation at which processing must stop (0 = no deviation stop).
+    Real deviationLimit(const Mesh& mesh) const;
+    /// Triangle count at which processing must stop (0 = no count stop).
+    uint32_t triangleTarget(const Mesh& mesh) const;
+};
+
+/// Per-vertex influence on the simplifier; both arrays are indexed by input vertex and optional.
+struct VertexInfluence {
+    std::vector<uint8_t> locks;   ///< 1: the vertex must survive
+    std::vector<Real> weights;    ///< importance: 1 = normal, > 1 = keep, < 1 = cheap to remove
+};
+
+struct SimplifyResult {
+    Index trianglesBefore = 0, trianglesAfter = 0, verticesBefore = 0, verticesAfter = 0;
+    size_t collapses = 0, rejectedByValidity = 0, rejectedByDeviation = 0, rejectedByLock = 0;
+    Real maxDeviation = Real(0);      ///< largest measured deviation among applied collapses
+    bool deviationStopped = false;    ///< stopped because every remaining collapse exceeds the limit
+    double seconds = 0;
+    const char* queueImplementation = "";  ///< heap that ordered the collapses ("lean-verified" or "native")
+    std::vector<Index> origin;        ///< per output vertex: the input vertex it descends from
+};
+
+/// Reduces the triangle count of `input` with quadric-error-metric edge collapses.
+/// `respectVertexLocks` is honoured through `influence.locks` when provided.
+SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings& settings,
+                        const VertexInfluence* influence = nullptr);
+
+/// Order-preserving map from a double to an unsigned 64-bit key (IEEE-754 total order for
+/// non-NaN values: a < b  ⟺  key(a) < key(b)). NaN sorts above +infinity.
+uint64_t priorityKeyOf(double value);
+
+// ---------------------------------------------------------------- remeshing
+
+enum class RemeshTarget { OnScreenSize, MaxDeviation };
+enum class HoleFilling { None, Low, Medium, High };
+/// Which side of the input surface is rebuilt.
+enum class RemeshSide { Outside, Inside };
+
+struct RemeshSettings {
+    RemeshTarget target = RemeshTarget::OnScreenSize;
+    uint32_t onScreenSize = 200;        ///< resolution expressed as on-screen pixel size
+    Real maxDeviation = Real(0);        ///< resolution expressed in scene units (with maxDerivedOnScreenSize)
+    uint32_t maxDerivedOnScreenSize = 4000;
+    Real voxelSize = Real(0);           ///< explicit voxel edge length; 0 derives it from the target
+    HoleFilling holeFilling = HoleFilling::Medium;
+    Real geometricalAccuracy = Real(1); ///< deviation budget for the final reduction, in voxels × 0.5
+    uint32_t maxTriangleCount = 0;      ///< 0 = no cap
+    RemeshSide side = RemeshSide::Outside;
+    bool preserveMaterials = false;     ///< assign each output triangle the material nearest its centroid
+};
+
+struct RemeshResult {
+    uint32_t gridSize[3] = {0, 0, 0};
+    Real voxelSize = Real(0);
+    Index trianglesExtracted = 0, trianglesAfterReduction = 0;
+    size_t sealedVoxels = 0;      ///< voxels turned solid by hole filling
+    double seconds = 0;
+};
+
+/// Rebuilds the surface as a closed, manifold proxy: solid voxelisation of the input, optional
+/// sealing of narrow openings, feature-sensitive dual isosurface extraction, then reduction.
+RemeshResult remesh(const Mesh& input, Mesh& output, const RemeshSettings& settings);
+
+}  // namespace optima

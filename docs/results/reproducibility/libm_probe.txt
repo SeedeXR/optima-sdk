@@ -1,0 +1,17 @@
+# libm probe: FNV-1a hash of the result bit patterns of each C library function over the
+# same 2^22 float inputs in [-1, 1] (argument transformations in libm_probe.cpp).
+# A different hash means the two libraries returned different results for some input.
+# macOS = Apple libm (macOS 27.2.1, Apple clang 21.0.0); Debian = glibc 2.36 (Debian 12 container).
+
+function   macOS              | glibc via g++       | glibc via clang++   | glibc via clang++ -stdlib=libc++
+acosf      925246697300933a | 2b17d280a5e78779 | 2b17d280a5e78779 | 2b17d280a5e78779   <-- differs from macOS
+asinf      c13a8f5f37ce237c | 0f4c2fd766e16275 | 0f4c2fd766e16275 | 0f4c2fd766e16275   <-- differs from macOS
+atanf      0581700f0da8df61 | 48b723a4f3aa4ac9 | 48b723a4f3aa4ac9 | 48b723a4f3aa4ac9   <-- differs from macOS
+cosf       6651a5e078dbfe49 | 9470479d356cc14d | 9470479d356cc14d | 9470479d356cc14d   <-- differs from macOS
+sinf       c2d98bb3214b59ba | a62c31a47d4504ba | a62c31a47d4504ba | a62c31a47d4504ba   <-- differs from macOS
+tanf       0baf29b19644dfa2 | b6074f874c697347 | b6074f874c697347 | b6074f874c697347   <-- differs from macOS
+powf       1cb371f9e38c5afa | 5d668cda53c67002 | 5d668cda53c67002 | 5d668cda53c67002   <-- differs from macOS
+cbrt       e89b4a0506fe4c3e | e89b4a0506fe4c3e | e89b4a0506fe4c3e | e89b4a0506fe4c3e
+expf       e6ff8b63239d57e6 | 8906c6bc0e405c8b | 8906c6bc0e405c8b | 8906c6bc0e405c8b   <-- differs from macOS
+logf       695b46168e0e69ca | c6d2216c06a1bf76 | c6d2216c06a1bf76 | c6d2216c06a1bf76   <-- differs from macOS
+acos       1009436abbe7c54d | 1009436abbe7c54d | 1009436abbe7c54d | 1009436abbe7c54d

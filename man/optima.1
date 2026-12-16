@@ -1,0 +1,465 @@
+.\" optima - open-source geometry optimisation. MIT license.
+.Dd December 17, 2026
+.Dt OPTIMA 1
+.Os
+.Sh NAME
+.Nm optima
+.Nd reduce, remesh, unwrap and bake 3D meshes
+.Sh SYNOPSIS
+.Nm
+.Cm info | validate
+.Ar mesh
+.Nm
+.Cm repair
+.Ar mesh
+.Fl o Ar out
+.Op Fl -weld-distance Ar d
+.Nm
+.Cm simplify
+.Ar mesh
+.Fl o Ar out
+.Op Fl -ratio Ar r
+.Op Fl -triangles Ar n
+.Op Fl -max-deviation Ar d
+.Op Fl -on-screen-size Ar n
+.Op Fl -quadric-dev
+.Op Fl -original-verts
+.Op Fl -symmetry
+.Op Fl -no-boundary
+.Nm
+.Cm remesh
+.Ar mesh
+.Fl o Ar out
+.Op Fl -on-screen-size Ar n
+.Op Fl -voxel-size Ar d
+.Op Fl -hole-filling Ar level
+.Op Fl -max-triangles Ar n
+.Nm
+.Cm atlas
+.Ar mesh
+.Fl o Ar out
+.Op Fl -size Ar n
+.Op Fl -gutter Ar n
+.Op Fl -preserve
+.Nm
+.Cm bake
+.Ar high low
+.Op Fl -size Ar n
+.Op Fl -normal Ar image
+.Op Fl -flip-green
+.Op Fl -ao Ar image
+.Op Fl -ao-rays Ar n
+.Op Fl -color-in Ar image Fl -color-out Ar image
+.Nm
+.Cm lod
+.Ar mesh
+.Op Fl -ratios Ar r,r,...
+.Op Fl -prefix Ar path
+.Op Fl -ext Ar .ext
+.Nm
+.Cm pipeline
+.Ar spec.json
+.Nm
+.Cm platform
+.Nm
+.Fl -version | -help
+.Sh DESCRIPTION
+.Nm
+turns heavy triangle meshes into light ones.
+Each invocation runs one command on one mesh and writes new files; the input is never modified.
+Options follow the input path.
+.Pp
+Distances are in the units of the mesh.
+The same input and options give the same output bytes on every platform tested; see
+.Sx REPRODUCIBILITY .
+.Ss Commands
+.Bl -tag -width Ds
+.It Cm info Ar mesh
+Print statistics as JSON: vertex and triangle counts, Euler characteristic, boundary and non-manifold
+edges, surface area, enclosed volume, bounds, and whether normals and UVs are present.
+.It Cm validate Ar mesh
+Check the mesh.
+Prints
+.Ql OK
+and exits 0, or prints the issues found and exits 2.
+See
+.Sx DIAGNOSTICS .
+.It Cm repair Ar mesh Fl o Ar out
+Weld coincident vertices, make the winding consistent with closed parts facing outward, and recompute
+normals with a 60 degree hard angle.
+.Bl -tag -width Ds
+.It Fl -weld-distance Ar d
+Merge vertices closer than
+.Ar d .
+The default, 0, uses one millionth of the bounding-box diagonal.
+.El
+.It Cm simplify Ar mesh Fl o Ar out
+Reduce the triangle count by quadric-error edge collapses.
+Open boundaries, UV seams and material borders are preserved.
+When several targets are given, reduction stops at the first one reached.
+.Bl -tag -width Ds
+.It Fl -ratio Ar r
+Keep the fraction
+.Ar r
+of the triangles, 0 <
+.Ar r
+\*(Le 1.
+The default is 0.5 when no target is given.
+.It Fl -triangles Ar n
+Reduce to at most
+.Ar n
+triangles.
+.It Fl -max-deviation Ar d
+Never move the surface further than
+.Ar d .
+.It Fl -on-screen-size Ar n
+Allow the deviation that is one pixel when the model is
+.Ar n
+pixels large: the bounding-box diagonal divided by
+.Ar n .
+.It Fl -quadric-dev
+Estimate the deviation from the error quadrics instead of measuring it.
+Faster and conservative.
+.It Fl -original-verts
+Keep vertices at their original positions instead of placing them optimally.
+.It Fl -symmetry
+Detect the best axis-aligned mirror plane through the centre and collapse mirrored edges in pairs.
+.It Fl -no-boundary
+Do not protect open boundaries.
+.El
+.It Cm remesh Ar mesh Fl o Ar out
+Build a new closed surface around the mesh from voxels, then reduce it.
+Use it for scans, intersecting parts and distant proxies.
+UVs are not kept; run
+.Cm atlas
+on the result.
+.Bl -tag -width Ds
+.It Fl -on-screen-size Ar n
+Resolution: the size in pixels at which the result will be seen.
+The default is 128.
+Time and memory grow with the cube of
+.Ar n .
+.It Fl -voxel-size Ar d
+Set the voxel edge length directly; 0 derives it from
+.Fl -on-screen-size .
+.It Fl -hole-filling Ar level
+Close openings:
+.Cm none , low , medium
+(default) or
+.Cm high .
+.It Fl -max-triangles Ar n
+Limit the triangle count of the result; 0 means no limit.
+.El
+.It Cm atlas Ar mesh Fl o Ar out
+Give every triangle a place in one non-overlapping UV layout.
+Fails when the charts do not fit the atlas.
+.Bl -tag -width Ds
+.It Fl -size Ar n
+Width and height in pixels.
+The default is 1024.
+.It Fl -gutter Ar n
+Empty pixels between charts.
+The default is 4.
+.It Fl -preserve
+Keep the existing UV islands and only pack them again.
+.El
+.It Cm bake Ar high low
+Transfer surface detail from
+.Ar high
+to textures for
+.Ar low ,
+which must have UVs.
+Image formats follow the extension:
+.Pa .png ,
+.Pa .tga
+or
+.Pa .bmp .
+.Bl -tag -width Ds
+.It Fl -size Ar n
+Texture width and height.
+The default is 512.
+.It Fl -normal Ar image
+Write a tangent-space normal map with green pointing up, the convention of
+OpenGL, glTF, Blender and Unity.
+.It Fl -flip-green
+Write it with green pointing down, the convention of DirectX and Unreal Engine.
+.It Fl -ao Ar image
+Write an ambient-occlusion map.
+.It Fl -ao-rays Ar n
+Rays per texel.
+The default is 32.
+.It Fl -color-in Ar image , Fl -color-out Ar image
+Resample a colour texture of
+.Ar high
+into the UV layout of
+.Ar low .
+Both options are required.
+.El
+.It Cm lod Ar mesh
+Write a chain of reductions, each made from the original, to
+.Ar prefix Ns Pa _lod0 Ns Ar ext ,
+.Ar prefix Ns Pa _lod1 Ns Ar ext
+and so on.
+.Bl -tag -width Ds
+.It Fl -ratios Ar r,r,...
+Triangle ratios.
+The default is 0.5,0.25,0.1.
+.It Fl -prefix Ar path
+Beginning of the output names.
+The default is
+.Ql lod .
+.It Fl -ext Ar .ext
+Output format.
+The default is
+.Pa .glb .
+.El
+.It Cm pipeline Ar spec.json
+Run several stages on one mesh; see
+.Sx PIPELINE FILES .
+Prints a JSON report.
+.It Cm platform
+Print the operating system, processor, SIMD features, thread count and heap in use as JSON.
+.El
+.Ss Global option
+.Bl -tag -width Ds
+.It Fl -queue Cm default | native
+Priority queue that orders the collapses.
+.Cm default
+is the machine-checked Lean 4 heap in builds that contain it, otherwise the native heap.
+Both give the same output; the native heap is about 1.5 times faster end to end.
+Accepted after the command.
+.El
+.Sh FILE FORMATS
+.Bl -column "glTF 2.0" ".gltf .glb" "Read and write" "Notes"
+.It Sy Format Ta Sy Extension Ta Sy Access Ta Sy Notes
+.It OBJ Ta .obj Ta read, write Ta material names, no .mtl file
+.It PLY Ta .ply Ta read, write Ta ASCII and little-endian binary
+.It STL Ta .stl Ta read, write Ta no UVs
+.It glTF 2.0 Ta .gltf .glb Ta read, write Ta triangles only, node transforms applied
+.It Images Ta .png .tga .bmp Ta read, write Ta
+.El
+.Pp
+Not read: skins, animation, morph targets, textures inside glTF files, and the Draco and meshopt
+compression extensions.
+Vertices of glTF, GLB and STL input are welded automatically by
+.Cm simplify , atlas
+and
+.Cm lod .
+.Sh PIPELINE FILES
+A pipeline file is a JSON object.
+Relative paths are resolved against the directory of the file.
+.Bl -tag -width "weldOnLoad"
+.It Cm input
+Mesh to read.
+Required.
+Bakes sample this mesh, not the current stage.
+.It Cm weldOnLoad
+Weld identical positions while loading.
+Default false; set it for glTF, GLB and STL.
+.It Cm stages
+Array of objects, run in order.
+The key
+.Cm type
+selects the stage.
+.It Cm output
+Where to write the final mesh.
+.El
+.Pp
+Keys of each stage, with defaults:
+.Bl -tag -width "simplify"
+.It Cm repair
+.Cm weld
+true,
+.Cm weldDistance
+0,
+.Cm onlyWithinMaterial
+false,
+.Cm fixOrientation
+true,
+.Cm computeNormals
+true,
+.Cm hardAngleDegrees
+60
+.It Cm simplify
+.Cm triangleRatio
+0.5 when no target is given,
+.Cm triangleCount , maxDeviation , onScreenSize ,
+.Cm preserveBoundary
+true,
+.Cm recomputeNormals
+true,
+.Cm deviationMode
+.Qq quadric
+to estimate,
+.Cm placement
+.Qq original
+to keep vertex positions
+.It Cm remesh
+.Cm onScreenSize
+200,
+.Cm maxDeviation ,
+.Cm voxelSize
+0,
+.Cm geometricalAccuracy
+1,
+.Cm maxTriangleCount
+0,
+.Cm preserveMaterials
+false,
+.Cm holeFilling
+.Qq medium
+.It Cm atlas
+.Cm mode
+.Qq regenerate
+or
+.Qq preserve ,
+.Cm width
+1024,
+.Cm height
+1024,
+.Cm gutter
+4,
+.Cm allowRotation
+true,
+.Cm separateByMaterial
+true,
+.Cm maxStretch
+0 (no limit)
+.It Cm bake
+.Cm width
+512,
+.Cm height
+512,
+.Cm projection
+.Qq closest
+or
+.Qq raycast ,
+.Cm searchDistance
+0 (automatic),
+.Cm dilation
+4,
+.Cm flipGreen
+false,
+.Cm outputSRGB
+true,
+.Cm normalOutput ,
+.Cm aoOutput ,
+.Cm aoRays
+32,
+.Cm aoDistance
+0 (unlimited),
+.Cm colorInput ,
+.Cm colorOutput
+.It Cm lod
+.Cm levels :
+array of objects with
+.Cm triangleRatio , triangleCount , maxDeviation , onScreenSize
+and
+.Cm output
+.El
+.Pp
+Set
+.Cm flipGreen
+for tools that expect normal maps with green pointing down, such as Unreal Engine.
+.Sh REPRODUCIBILITY
+Output does not depend on the compiler, the C++ library, the number of threads or the heap chosen with
+.Fl -queue .
+This was measured on macOS and Linux; the test suite compares recorded hashes on every platform it runs
+on.
+Builds configured with
+.Dv OPTIMA_FP_CONTRACT=ON
+give this up for speed.
+.Sh EXIT STATUS
+.Bl -tag -width Ds
+.It 0
+Success.
+.It 1
+The command failed; a message is on standard error.
+Unknown options and malformed values fail before any file is written.
+.It 2
+.Cm validate
+found issues.
+.El
+.Sh EXAMPLES
+A quarter of the triangles:
+.Pp
+.Dl $ optima simplify statue.glb -o statue_25.glb --ratio 0.25
+.Pp
+As few triangles as possible within 0.5 units of the original:
+.Pp
+.Dl $ optima simplify part.obj -o part_low.obj --max-deviation 0.5
+.Pp
+A game-ready asset: reduce, unwrap, bake:
+.Bd -literal -offset indent
+$ optima simplify high.glb -o low.glb --ratio 0.1
+$ optima atlas low.glb -o low_uv.glb --size 2048
+$ optima bake high.glb low_uv.glb --size 2048 \e
+      --normal normal.png --ao ao.png --ao-rays 64
+.Ed
+.Pp
+The same in one step, with
+.Pa spec.json :
+.Bd -literal -offset indent
+{ "input": "high.glb", "weldOnLoad": true, "output": "low_uv.glb",
+  "stages": [
+    { "type": "simplify", "triangleRatio": 0.1 },
+    { "type": "atlas", "width": 2048, "height": 2048 },
+    { "type": "bake", "width": 2048, "height": 2048,
+      "normalOutput": "normal.png", "aoOutput": "ao.png" } ] }
+.Ed
+.Pp
+.Dl $ optima pipeline spec.json
+.Pp
+Every OBJ file in a directory, stopping at the first failure:
+.Bd -literal -offset indent
+$ for f in *.obj; do
+      optima lod "$f" --prefix "${f%.obj}" || break
+  done
+.Ed
+.Sh DIAGNOSTICS
+Issues reported by
+.Cm validate :
+.Bl -tag -width Ds
+.It DegenerateIndex
+A triangle uses a vertex twice.
+.Cm repair
+removes it.
+.It ZeroAreaTriangle
+A triangle has no area.
+.It AttributeSizeMismatch , MaterialSizeMismatch
+Internal arrays disagree in length.
+.El
+.Pp
+Other messages:
+.Bl -tag -width Ds
+.It unusable mesh: NonFinitePosition
+The file contains NaN or infinite coordinates.
+Every command refuses it.
+.It unusable mesh: IndexOutOfRange
+A triangle refers to a vertex that does not exist.
+.It charts do not fit
+.Cm atlas
+needs a larger
+.Fl -size ,
+a smaller
+.Fl -gutter ,
+or a mesh with fewer separate pieces.
+Run
+.Cm repair
+first if the mesh is not welded.
+.El
+.Sh SEE ALSO
+.Lk https://github.com/SeedeXR/optima-sdk "Project page"
+.Pp
+Installation and the guides for Blender, Unity and Unreal Engine are in the
+.Pa docs
+directory of the source tree.
+.Sh CAVEATS
+Simplification uses one thread.
+It stops above the target, with a note on standard error, when every remaining
+collapse would fold or pinch the surface; detailed or noisy meshes reach that
+point earlier.
+.Cm remesh
+has no such limit.
+Meshes are limited to 32-bit positions and indices.
+Windows builds use the native heap only.

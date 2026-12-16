@@ -1,0 +1,23 @@
+# Build output
+/build*/
+/dist/
+*.o
+*.a
+*.so
+*.dylib
+*.dll
+*.exe
+
+# Lean: compiled files and downloaded packages (several GB in proofs/)
+.lake/
+
+# Knowledge graph: rebuilt with `graphify update .`; only the readable report is committed
+/graphify-out/*
+!/graphify-out/GRAPH_REPORT.md
+
+# Machine-specific
+.DS_Store
+__pycache__/
+/.claude/
+/.cache/
+compile_commands.json

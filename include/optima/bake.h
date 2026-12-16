@@ -1,0 +1,142 @@
+// optima - open-source geometry optimisation (reduction, remeshing, baking, LODs).
+// Copyright (c) 2026 optima contributors. Licensed under the MIT license (see LICENSE).
+#pragma once
+
+#include <vector>
+
+#include "optima/image.h"
+#include "optima/io.h"
+#include "optima/mesh.h"
+#include "optima/simplify.h"
+#include "optima/spatial.h"
+
+namespace optima {
+
+// ---------------------------------------------------------------- texture atlases
+
+/// How charts are obtained.
+enum class ChartMode {
+    PreserveIslands,  ///< keep the existing "uv" islands (and material groups), re-pack them
+    Regenerate,       ///< segment the surface and parameterise each chart from scratch
+};
+
+struct AtlasSettings {
+    uint32_t width = 1024, height = 1024;
+    uint32_t gutter = 4;                 ///< minimum empty pixels between charts
+    ChartMode mode = ChartMode::PreserveIslands;
+    bool separateByMaterial = true;      ///< charts never span two materials
+    bool allowRotation = true;           ///< try right-angle rotations to tighten the layout
+    Real maxStretch = Real(0);           ///< Regenerate: split charts whose stretch exceeds this (0 = off)
+    uint32_t seedLimit = 0;              ///< Regenerate: chart seeds per unit of normal spread (0 = auto)
+};
+
+struct AtlasResult {
+    uint32_t charts = 0;
+    bool fits = true;                    ///< false: the charts overlap, the atlas is too small for them
+    uint32_t mappedTriangles = 0;        ///< triangles that received UVs (all of them, unless the mesh is empty)
+    Real fillRatio = Real(0);            ///< covered fraction of the atlas
+    Real maxStretch = Real(0), meanStretch = Real(0);  ///< symmetric-Dirichlet energy per chart
+    double seconds = 0;
+};
+
+/// Replaces the "uv" attribute of `mesh` with a non-overlapping atlas layout.
+AtlasResult generateAtlas(Mesh& mesh, const AtlasSettings& settings);
+
+/// Symmetric Dirichlet stretch of the "uv" attribute: 0 = perfect isometry, 1 = area-preserving
+/// but sheared, → ∞ when flipped or degenerate. Returns {max, mean} over triangles.
+std::pair<Real, Real> measureStretch(const Mesh& mesh);
+
+// ---------------------------------------------------------------- mapping image
+
+/// Per-texel correspondence between a processed mesh (with its atlas) and a source surface.
+class MappingImage {
+public:
+    uint32_t width = 0, height = 0;
+    std::vector<Index> triangle;     ///< source triangle id per texel, kInvalidIndex when unmapped
+    std::vector<Real> bary;          ///< (u, v) per texel: point = (1-u-v) a + u b + v c
+
+    MappingImage() = default;
+    MappingImage(uint32_t w, uint32_t h) { reset(w, h); }
+
+    void reset(uint32_t w, uint32_t h);
+    bool mapped(uint32_t x, uint32_t y) const { return triangle[size_t(y) * width + x] != kInvalidIndex; }
+    size_t mappedCount() const;
+    Vec3 sourcePoint(const Mesh& source, uint32_t x, uint32_t y) const;
+    /// Barycentric attribute of the source mesh at a texel, written to `out` (`dim` values).
+    void sampleSource(const Mesh& source, int attribute, uint32_t x, uint32_t y, Real* out) const;
+};
+
+/// How source surface points are found for a processed mesh.
+enum class ProjectionMode {
+    ClosestPoint,  ///< nearest point on the source surface (robust for small deviations)
+    Raycast,       ///< cast along the negative surface normal; falls back to ClosestPoint on a miss
+};
+
+struct MappingSettings {
+    ProjectionMode projection = ProjectionMode::ClosestPoint;
+    Real searchDistance = Real(0);     ///< maximum search distance; 0 = a few percent of the model
+    uint32_t supersample = 1;          ///< samples per texel axis when rasterising (1, 2 or 4)
+};
+
+/// Rasterises the processed mesh's atlas triangles and projects each texel onto `source`.
+void buildMappingImage(const Mesh& processed, const Mesh& source, const MeshQuery& sourceQuery,
+                       const MappingSettings& settings, MappingImage& mapping);
+
+/// Reduction mapping: uses the vertex origin map so texels are projected through the *original*
+/// positions of the processed vertices (exact for pure edge-collapse output).
+void buildMappingImageFromOrigin(const Mesh& processed, const std::vector<Index>& origin, const Mesh& source,
+                                 const MappingSettings& settings, MappingImage& mapping);
+
+// ---------------------------------------------------------------- baking
+
+enum class FillMode { None, Nearest, Interpolate };
+
+struct BakeSettings {
+    uint32_t supersample = 4;        ///< samples per texel axis for colour/normal casting (1, 2, 4)
+    uint32_t dilation = 4;           ///< pixels of padding grown into unmapped areas
+    FillMode fill = FillMode::Interpolate;
+    bool outputSRGB = true;          ///< colour outputs are gamma encoded
+    bool flipGreen = false;          ///< normal maps: false = green points up (OpenGL, glTF), true = down (DirectX)
+};
+
+/// Samples a source texture through the source mesh's "uv" attribute.
+bool bakeColor(const Mesh& source, const Image& texture, const MappingImage& mapping, const BakeSettings& settings,
+               Image& out);
+/// Tangent-space normal map of the source surface, expressed in the processed mesh's tangent frames.
+bool bakeNormals(const Mesh& source, const Mesh& processed, const MappingImage& mapping,
+                 const BakeSettings& settings, Image& out);
+/// Ambient occlusion by cosine-weighted hemisphere ray casting against the source surface.
+bool bakeAmbientOcclusion(const Mesh& source, const MeshQuery& sourceQuery, const MappingImage& mapping,
+                          uint32_t rays, Real maxDistance, const BakeSettings& settings, Image& out);
+/// Bakes the source "color" corner attribute into a texture.
+bool bakeVertexColors(const Mesh& source, const MappingImage& mapping, const BakeSettings& settings, Image& out);
+
+/// Copies covered texels outward by `pixels` rings (only into unmapped texels).
+void dilateImage(Image& image, const MappingImage& mapping, uint32_t pixels);
+/// Fills unmapped texels from mapped neighbours. `Nearest` copies, `Interpolate` blends the
+/// closest mapped texels in a growing frontier.
+void fillUnmapped(Image& image, const MappingImage& mapping, FillMode mode);
+
+/// Orthonormal tangent frame for a triangle; returns false for degenerate UVs.
+bool triangleTangentFrame(Vec3 p0, Vec3 p1, Vec3 p2, Vec2 uv0, Vec2 uv1, Vec2 uv2, Vec3& tangent, Vec3& bitangent);
+
+// ---------------------------------------------------------------- level-of-detail chains
+
+struct LodLevel {
+    Real triangleRatio = Real(0.5);
+    uint32_t triangleCount = 0;      ///< used when > 0 and triangleRatio <= 0
+    Real maxDeviation = Real(0);
+    uint32_t onScreenSize = 0;
+};
+
+struct LodLevelOutput {
+    Mesh mesh;
+    SimplifyResult info;
+};
+
+/// Builds `levels.length()` successive reductions. Every level is produced from the *original*
+/// mesh (not from the previous level) so errors do not compound.
+std::vector<LodLevelOutput> buildLodChain(const Mesh& original, const SimplifySettings& base,
+                                          const std::vector<LodLevel>& levels);
+
+}  // namespace optima

@@ -1,0 +1,33 @@
+# Atlas with and without welding coincident positions — final tree, 2026-12-16
+# Produced by docs/results/scripts/atlas_weld_ab.cpp, linked against the native Release library of
+# build/ (Apple clang 21.0.0, macOS 27.2.1), and by the native CLI. The inputs are the files that
+# examples/blender_roundtrip.py wrote in the DCC run of this tree: the 3,935-triangle LOD 1 and the
+# 15,744-triangle original, as glTF binary and as OBJ. Atlas 512 x 512, gutter 4, charts
+# regenerated. The CLI welds glTF, GLB and STL by default; the program loads each file both ways.
+# "atlas seconds" is the wall time of generateAtlas alone, nine repetitions.
+
+mesh               load       vertices  triangles  charts   fill     maxStretch  atlas seconds (min / median)
+suzanne_lod1.glb   welded          2017       3935     104   0.3817       0.282     0.004738 / 0.007122
+suzanne_lod1.glb   unwelded        5480       3935    1279   0.1601       0.340     0.000957 / 0.001098
+suzanne_high.glb   welded          7958      15744     119   0.4073       0.300     0.006137 / 0.006366
+suzanne_high.glb   unwelded       47192      15744   15724   0.0000         inf     0.005508 / 0.005636
+suzanne_high.obj   welded          7958      15744     121   0.4192       0.300     0.005859 / 0.005894
+suzanne_high.obj   unwelded       7958      15744     121   0.4192       0.300     0.005751 / 0.005777
+
+# Reading the rows: glTF splits one position across hard-normal creases and UV seams, so without
+# welding no two split triangles share an edge and each becomes its own chart (1,279 charts for
+# 3,935 triangles in LOD 1; 15,724 of 15,744 in the original). The OBJ export shares positions
+# along smooth regions, so welding changes nothing there. With 15,724 charts a 512 x 512 atlas
+# cannot give every chart a texel: the fill is 0 and the stretch is undefined, and generateAtlas
+# still returns normally (see improvements.md, roadmap).
+
+# The native CLI on suzanne_lod1.glb, nine consecutive runs (the time is the CLI's own):
+atlas: charts=104 fill=0.381686 maxStretch=0.282269 mapped=3935/3935 (0.00451425 s)
+atlas: charts=104 fill=0.381686 maxStretch=0.282269 mapped=3935/3935 (0.00438742 s)
+atlas: charts=104 fill=0.381686 maxStretch=0.282269 mapped=3935/3935 (0.00452946 s)
+atlas: charts=104 fill=0.381686 maxStretch=0.282269 mapped=3935/3935 (0.00449275 s)
+atlas: charts=104 fill=0.381686 maxStretch=0.282269 mapped=3935/3935 (0.00444271 s)
+atlas: charts=104 fill=0.381686 maxStretch=0.282269 mapped=3935/3935 (0.00441808 s)
+atlas: charts=104 fill=0.381686 maxStretch=0.282269 mapped=3935/3935 (0.00452033 s)
+atlas: charts=104 fill=0.381686 maxStretch=0.282269 mapped=3935/3935 (0.00446204 s)
+atlas: charts=104 fill=0.381686 maxStretch=0.282269 mapped=3935/3935 (0.004497 s)

@@ -1,0 +1,45 @@
+{
+  "input": "suzanne_high.glb",
+  "weldOnLoad": true,
+  "output": "suzanne_pipeline_out.glb",
+  "stages": [
+    {
+      "type": "repair",
+      "weld": true,
+      "fixOrientation": true,
+      "computeNormals": true,
+      "hardAngleDegrees": 60
+    },
+    {
+      "type": "simplify",
+      "triangleRatio": 0.25,
+      "preserveBoundary": true,
+      "recomputeNormals": true
+    },
+    {
+      "type": "atlas",
+      "mode": "regenerate",
+      "width": 512,
+      "height": 512,
+      "gutter": 4,
+      "allowRotation": true
+    },
+    {
+      "type": "bake",
+      "width": 512,
+      "height": 512,
+      "projection": "closest",
+      "dilation": 4,
+      "normalOutput": "suzanne_pipeline_normal.png",
+      "aoOutput": "suzanne_pipeline_ao.png",
+      "aoRays": 32
+    },
+    {
+      "type": "lod",
+      "levels": [
+        { "triangleRatio": 0.5, "output": "suzanne_chain_lod1.glb" },
+        { "triangleRatio": 0.25, "output": "suzanne_chain_lod2.glb" }
+      ]
+    }
+  ]
+}

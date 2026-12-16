@@ -1,0 +1,360 @@
+// optima - open-source geometry optimisation. Copyright (c) 2026 optima contributors. MIT license.
+#include <atomic>
+#include <cmath>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+#include "optima/optima.h"
+#include "test_util.h"
+
+using namespace optima;
+using namespace optima::test;
+
+namespace {
+
+Mesh makeDenseSphere(int rings, int segs, Real radius = Real(1)) {
+    Mesh m;
+    constexpr Real kPi = Real(3.14159265358979323846);
+    Index north = m.addVertex({0, radius, 0});
+    Index south = m.addVertex({0, -radius, 0});
+    std::vector<std::vector<Index>> ringIdx(rings - 1, std::vector<Index>(segs));
+    for (int r = 1; r < rings; ++r) {
+        Real phi = kPi * Real(r) / Real(rings);
+        Real y = radius * std::cos(phi);
+        Real sr = radius * std::sin(phi);
+        for (int s = 0; s < segs; ++s) {
+            Real theta = Real(2) * kPi * Real(s) / Real(segs);
+            ringIdx[r - 1][s] = m.addVertex({sr * std::cos(theta), y, sr * std::sin(theta)});
+        }
+    }
+    for (int s = 0; s < segs; ++s) {
+        int sn = (s + 1) % segs;
+        m.addTriangle(north, ringIdx[0][sn], ringIdx[0][s]);
+        m.addTriangle(south, ringIdx[rings - 2][s], ringIdx[rings - 2][sn]);
+    }
+    for (int r = 0; r + 1 < rings - 1; ++r) {
+        for (int s = 0; s < segs; ++s) {
+            int sn = (s + 1) % segs;
+            Index a = ringIdx[r][s], b = ringIdx[r][sn];
+            Index c = ringIdx[r + 1][sn], d = ringIdx[r + 1][s];
+            m.addTriangle(a, b, c);
+            m.addTriangle(a, c, d);
+        }
+    }
+    computeNormals(m);
+    int ui = m.requireAttribute(attr::kUv, 2);
+    int ci = m.requireAttribute(attr::kColor, 4);
+    for (Index t = 0; t < m.triangleCount(); ++t) {
+        for (uint32_t k = 0; k < 3; ++k) {
+            Vec3 p = normalize(m.positions[m.indices[t * 3 + k]]);
+            Real* uv = m.corner[ui].at(t, k);
+            uv[0] = Real(0.5) + std::atan2(p.z, p.x) / (Real(2) * kPi);
+            uv[1] = Real(0.5) - std::asin(std::clamp(p.y, Real(-1), Real(1))) / kPi;
+            Real* col = m.corner[ci].at(t, k);
+            col[0] = p.x * Real(0.5) + Real(0.5);
+            col[1] = p.y * Real(0.5) + Real(0.5);
+            col[2] = p.z * Real(0.5) + Real(0.5);
+            col[3] = Real(1);
+        }
+    }
+    return m;
+}
+
+}  // namespace
+
+OPTIMA_TEST(pipeline, simplify_ratio_deviation_locks_and_symmetry) {
+    Mesh sphere = makeDenseSphere(20, 32, Real(1));
+    MeshQuery origQ;
+    origQ.build(sphere);
+
+    // 1. Ratio target (50%)
+    SimplifySettings s1;
+    s1.useTriangleRatio = true;
+    s1.triangleRatio = Real(0.25);
+    Mesh out1;
+    auto r1 = simplify(sphere, out1, s1);
+    CHECK_EQ(validate(out1), 0u);
+    // No degenerate output: every triangle has positive area and a sane quality
+    // (4*sqrt(3)*area / sum of squared edge lengths; 1 = equilateral).
+    {
+        Real worstQ = Real(1), minArea = std::numeric_limits<Real>::infinity();
+        for (Index t = 0; t < out1.triangleCount(); ++t) {
+            Vec3 a = out1.positions[out1.indices[t * 3]];
+            Vec3 b = out1.positions[out1.indices[t * 3 + 1]];
+            Vec3 c = out1.positions[out1.indices[t * 3 + 2]];
+            Real area = triangleArea(a, b, c);
+            Real l2 = distance(a, b) * distance(a, b) + distance(b, c) * distance(b, c) + distance(c, a) * distance(c, a);
+            worstQ = std::min(worstQ, Real(6.92820323) * area / l2);
+            minArea = std::min(minArea, area);
+        }
+        std::printf("   [info] ratio 0.25: min triangle area %.3e, worst quality %.4f, sampled Hausdorff %.4f\n",
+                    double(minArea), double(worstQ), double(sampledHausdorff(out1, origQ)));
+        CHECK(minArea > Real(0));
+        CHECK(worstQ > Real(1e-3));
+    }
+    CHECK(r1.trianglesAfter <= r1.trianglesBefore / 3);
+    CHECK(r1.collapses > 0);
+    CHECK_EQ(r1.origin.size(), size_t(out1.vertexCount()));
+    Real haus = sampledHausdorff(out1, origQ);
+    CHECK(haus < Real(0.08));
+
+    // 2. Exact deviation target stops cleanly within budget
+    SimplifySettings s2;
+    s2.useTriangleRatio = false;
+    s2.useMaxDeviation = true;
+    s2.maxDeviation = Real(0.01);
+    s2.deviationMode = DeviationMode::Exact;
+    Mesh out2;
+    auto r2 = simplify(sphere, out2, s2);
+    CHECK_EQ(validate(out2), 0u);
+    CHECK(r2.trianglesAfter < r2.trianglesBefore);
+    CHECK(r2.maxDeviation <= Real(0.0101));
+    // maxDeviation bounds the measured points (collapse targets and centroids), not every point of
+    // the surface: record how the true sampled distance compares, and bound it.
+    Real h2 = sampledHausdorff(out2, origQ);
+    std::printf("   [info] exact maxDeviation=0.01: reported %.4f, sampled Hausdorff %.4f, %u -> %u tris\n",
+                double(r2.maxDeviation), double(h2), r2.trianglesBefore, r2.trianglesAfter);
+    CHECK(h2 <= Real(0.04));
+
+    // 3. Vertex locks are respected
+    VertexInfluence infl;
+    infl.locks.assign(sphere.vertexCount(), 0);
+    infl.locks[0] = 1;  // lock north pole
+    infl.locks[1] = 1;  // lock south pole
+    SimplifySettings s3;
+    s3.useTriangleRatio = true;
+    s3.triangleRatio = Real(0.3);
+    Mesh out3;
+    auto r3 = simplify(sphere, out3, s3, &infl);
+    bool foundNorth = false, foundSouth = false;
+    for (Index v = 0; v < out3.vertexCount(); ++v) {
+        if (r3.origin[v] == 0) { foundNorth = true; CHECK_NEAR(out3.positions[v].y, 1.0, 1e-5); }
+        if (r3.origin[v] == 1) { foundSouth = true; CHECK_NEAR(out3.positions[v].y, -1.0, 1e-5); }
+    }
+    CHECK(foundNorth && foundSouth);
+
+    // 4. Symmetry mode preserves X-symmetry
+    SimplifySettings s4;
+    s4.useTriangleRatio = true;
+    s4.triangleRatio = Real(0.4);
+    s4.symmetry.keep = true;
+    s4.symmetry.autoDetect = true;
+    Mesh out4;
+    simplify(sphere, out4, s4);
+    CHECK_EQ(validate(out4), 0u);
+    CHECK(out4.triangleCount() < sphere.triangleCount());
+}
+
+OPTIMA_TEST(pipeline, remesh_watertight_manifold) {
+    Mesh sphere = makeDenseSphere(16, 24, Real(1));
+    // Punch a small hole by removing 2 triangles to verify hole-filling remesher closes it.
+    sphere.indices.resize(sphere.indices.size() - 6);
+    for (auto& a : sphere.corner) a.resizeFor(sphere.triangleCount());
+    CHECK(Topology::boundaryEdgeCount(sphere) > 0);
+
+    RemeshSettings rs;
+    rs.onScreenSize = 28;
+    rs.holeFilling = HoleFilling::Medium;
+    rs.geometricalAccuracy = Real(0.75);
+    Mesh remeshed;
+    auto rr = remesh(sphere, remeshed, rs);
+    CHECK(rr.trianglesExtracted > 0);
+    CHECK(rr.trianglesAfterReduction > 0);
+    CHECK_EQ(validate(remeshed), 0u);
+    CHECK_EQ(Topology::boundaryEdgeCount(remeshed), size_t(0));
+    CHECK(Topology::enclosedVolume(remeshed) > Real(2.0));
+}
+
+OPTIMA_TEST(pipeline, atlas_mapping_and_bakers) {
+    Mesh high = makeDenseSphere(16, 24, Real(1));
+    Mesh low;
+    SimplifySettings ss;
+    ss.useTriangleRatio = true;
+    ss.triangleRatio = Real(0.25);
+    simplify(high, low, ss);
+
+    AtlasSettings as;
+    as.width = 128;
+    as.height = 128;
+    as.gutter = 2;
+    as.mode = ChartMode::Regenerate;
+    auto ar = generateAtlas(low, as);
+    CHECK(ar.charts > 0);
+    CHECK(ar.fillRatio > Real(0.15));
+    CHECK(std::isfinite(ar.maxStretch));
+    CHECK(ar.meanStretch < Real(2.0));
+
+    MeshQuery highQ;
+    highQ.build(high);
+    MappingImage map(128, 128);
+    buildMappingImage(low, high, highQ, {}, map);
+    CHECK(map.mappedCount() > 1000);
+
+    BakeSettings bs;
+    bs.dilation = 2;
+    bs.fill = FillMode::Interpolate;
+
+    // 1. Tangent-space normal map
+    Image normalMap;
+    CHECK(bakeNormals(high, low, map, bs, normalMap));
+    CHECK_EQ(normalMap.width, 128u);
+    CHECK_EQ(normalMap.channels, 4u);
+    // Check average blue channel > 0.7 (normals mostly point along +Z in tangent space).
+    double blueSum = 0.0;
+    for (uint32_t y = 0; y < 128; ++y) {
+        for (uint32_t x = 0; x < 128; ++x) {
+            Real px[4];
+            normalMap.texelClamped(int(x), int(y), px);
+            blueSum += px[2];
+        }
+    }
+    CHECK(blueSum / (128.0 * 128.0) > 0.75);
+
+    // 2. Ambient occlusion (convex sphere has ~1.0 AO everywhere)
+    Image aoMap;
+    CHECK(bakeAmbientOcclusion(high, highQ, map, 16, Real(0.5), bs, aoMap));
+    double aoSum = 0.0;
+    for (uint32_t y = 0; y < 128; ++y)
+        for (uint32_t x = 0; x < 128; ++x) {
+            Real px[4];
+            aoMap.texelClamped(int(x), int(y), px);
+            aoSum += px[0];
+        }
+    CHECK(aoSum / (128.0 * 128.0) > 0.85);
+
+    // 3. Vertex colors & color texture bake
+    Image vcolMap;
+    CHECK(bakeVertexColors(high, map, bs, vcolMap));
+    CHECK_EQ(vcolMap.width, 128u);
+
+    Image srcTex(32, 32, 4, Image::SampleType::UInt8);
+    for (uint32_t y = 0; y < 32; ++y)
+        for (uint32_t x = 0; x < 32; ++x) {
+            Real px[4] = {Real(0.8), Real(0.2), Real(0.4), Real(1)};
+            srcTex.setTexel(int(x), int(y), px);
+        }
+    Image colMap;
+    CHECK(bakeColor(high, srcTex, map, bs, colMap));
+    CHECK_EQ(colMap.width, 128u);
+}
+
+// A regenerated chart is projected along the area-weighted normal of the faces it keeps, and every
+// kept face has to lie inside the cone around exactly that normal. Testing faces against a running
+// mean and keeping them up to 75 degrees away let a face end up almost perpendicular to its
+// projection (stretch above 10 on a simplified test mesh). Every triangle must also end up in a
+// chart, including any face ejected from a chart whose seed index is below its own.
+OPTIMA_TEST(pipeline, atlas_regenerate_bounds_stretch_and_covers_every_triangle) {
+    Mesh sphere = makeDenseSphere(32, 64, Real(1));
+    Mesh bumpy = sphere;
+    for (Vec3& p : bumpy.positions) {
+        const Real r = Real(1) + Real(0.12) * std::sin(Real(9) * p.x) * std::cos(Real(7) * p.y) * std::sin(Real(8) * p.z);
+        p = p * r;
+    }
+
+    AtlasSettings as;
+    as.width = 256;
+    as.height = 256;
+    as.gutter = 2;
+    as.mode = ChartMode::Regenerate;
+
+    for (int variant = 0; variant < 4; ++variant) {
+        Mesh source = (variant % 2 == 0) ? sphere : bumpy;
+        if (variant >= 2) {
+            Mesh low;
+            SimplifySettings ss;
+            ss.useTriangleRatio = true;
+            ss.triangleRatio = Real(0.25);
+            simplify(source, low, ss);
+            source = low;
+        }
+        Mesh loose = source;
+        const AtlasResult r = generateAtlas(loose, as);
+        CHECK_EQ(r.mappedTriangles, loose.triangleCount());
+        CHECK(r.charts > 0);
+        CHECK(r.fillRatio > Real(0.15));
+        std::printf("   [info] atlas variant %d: %u tris, %u charts, fill %.3f, max stretch %.3f\n", variant,
+                    loose.triangleCount(), r.charts, double(r.fillRatio), double(r.maxStretch));
+        CHECK(r.maxStretch < Real(0.5));
+
+        // A requested stretch bound tightens the cone: never fewer charts, never more stretch.
+        AtlasSettings tight = as;
+        tight.maxStretch = Real(0.05);
+        Mesh mesh2 = source;
+        const AtlasResult r2 = generateAtlas(mesh2, tight);
+        CHECK_EQ(r2.mappedTriangles, mesh2.triangleCount());
+        CHECK(r2.charts >= r.charts);
+        CHECK(r2.maxStretch <= r.maxStretch + Real(1e-4));
+    }
+}
+
+OPTIMA_TEST(pipeline, lod_chain_and_thread_pool) {
+    Mesh sphere = makeDenseSphere(16, 24, Real(1));
+    SimplifySettings base;
+    std::vector<LodLevel> levels = {{Real(0.5), 0, 0, 0}, {Real(0.25), 0, 0, 0}, {Real(0.1), 0, 0, 0}};
+    auto chain = buildLodChain(sphere, base, levels);
+    CHECK_EQ(chain.size(), size_t(3));
+    CHECK(chain[0].info.trianglesAfter > chain[1].info.trianglesAfter);
+    CHECK(chain[1].info.trianglesAfter > chain[2].info.trianglesAfter);
+
+    // ThreadPool correctness & exception propagation.
+    platform::ThreadPool pool(4);
+    std::atomic<uint64_t> sum{0};
+    pool.parallelFor(10000, 64, [&](uint64_t b, uint64_t e) {
+        uint64_t local = 0;
+        for (uint64_t i = b; i < e; ++i) local += i;
+        sum.fetch_add(local, std::memory_order_relaxed);
+    });
+    CHECK_EQ(sum.load(), uint64_t(10000ULL * 9999ULL / 2ULL));
+
+    bool caught = false;
+    try {
+        pool.parallelRegions(8, [](uint32_t i) {
+            if (i == 5) throw std::runtime_error("expected worker error");
+        });
+    } catch (const std::runtime_error&) {
+        caught = true;
+    }
+    CHECK(caught);
+
+    // Platform JSON report parses back as valid JSON.
+    std::string pjson = platformJson();
+    Json pj;
+    std::string err;
+    CHECK(parseJson(pjson.c_str(), pjson.size(), pj, err));
+    CHECK(pj.isObject());
+}
+
+// Which way green points decides whether bumps look raised or sunken in other tools.
+OPTIMA_TEST(pipeline, normal_map_green_points_up_in_the_image) {
+    // A unit square facing +Z whose image top is +Y, and a source whose normals lean towards +Y.
+    Mesh low;
+    low.positions = {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}};
+    low.addTriangle(0, 1, 2);
+    low.addTriangle(0, 2, 3);
+    Mesh high = low;
+    const int ui = low.requireAttribute(attr::kUv, 2);
+    const int ni = high.requireAttribute(attr::kNormal, 3);
+    for (Index c = 0; c < 6; ++c) {
+        const Vec3 p = low.positions[low.indices[c]];
+        low.corner[ui].at(c / 3, c % 3)[0] = p.x;
+        low.corner[ui].at(c / 3, c % 3)[1] = Real(1) - p.y;
+        Real* n = high.corner[ni].at(c / 3, c % 3);
+        n[0] = 0; n[1] = Real(0.6); n[2] = Real(0.8);
+    }
+    MeshQuery q;
+    q.build(high);
+    MappingImage map(16, 16);
+    buildMappingImage(low, high, q, {}, map);
+    for (bool flip : {false, true}) {
+        BakeSettings bs;
+        bs.flipGreen = flip;
+        Image img;
+        CHECK(bakeNormals(high, low, map, bs, img));
+        Real px[4];
+        img.texelClamped(8, 8, px);
+        CHECK_NEAR(px[0], 0.5, 0.01);
+        CHECK_NEAR(px[1], flip ? 0.2 : 0.8, 0.01);
+        CHECK_NEAR(px[2], 0.9, 0.01);
+    }
+}

@@ -1,0 +1,45 @@
+name: Release
+
+# git tag v0.1.0 && git push origin v0.1.0  ->  a draft release with one package per platform.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag must match the version in CMakeLists.txt
+        shell: bash
+        run: grep -q "^project(optima VERSION ${GITHUB_REF_NAME#v} " CMakeLists.txt
+      - if: runner.os != 'Windows'
+        run: scripts/build.sh
+      - if: runner.os == 'Windows'
+        run: scripts/build.ps1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-${{ matrix.os }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+
+  release:
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft --generate-notes

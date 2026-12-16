@@ -1,0 +1,101 @@
+# Allocator profile on macOS — earlier version of the arena, 2026-12-16.
+# This version kept its per-thread cache in a thread_local variable. On macOS every access to a
+# thread_local is a call into the dynamic loader (_tlv_get_addr), which is why libdyld appears in the
+# leaf list of the arena run (162 samples, 5.0%). The shipped arena avoids those calls; its profile is
+# allocator_profile_macos.txt. Produced and formatted the same way.
+## host: macOS 27.2.1, 27.2.0 arm64, Apple M4
+## binary: optima_system; simplification of sphere.obj to ratio 0.10, sampled every 1 ms for 4 s
+## allocator leaves = samples whose leaf function is in the allocator, in operator new/delete, or in the stubs that forward to them
+
+system allocator: 3159 samples
+   523   16.6%  = allocator leaves in total
+   158    5.0%          __xzm_xzone_free_to_freelist_chunk  (in libsystem_malloc.dylib)        158
+    83    2.6%          _xzm_malloc_tc  (in libsystem_malloc.dylib)        83
+    82    2.6%          _xzm_free_tc  (in libsystem_malloc.dylib)        82
+    61    1.9%          malloc_type_malloc  (in libsystem_malloc.dylib)        61
+    55    1.7%          _free  (in libsystem_malloc.dylib)        55
+    22    0.7%          _xzm_xzone_thread_cache_fill_and_malloc  (in libsystem_malloc.dylib)        22
+    20    0.6%          _xzm_xzone_malloc_from_freelist_chunk  (in libsystem_malloc.dylib)        20
+    13    0.4%          DYLD-STUB$$operator delete(void*)  (in optima_system)        13
+    10    0.3%          _xzm_chunk_list_pop  (in libsystem_malloc.dylib)        10
+    10    0.3%          _xzm_xzone_find_and_malloc_from_freelist_chunk  (in libsystem_malloc.dylib)        10
+     9    0.3%          operator new(unsigned long)  (in libc++abi.dylib)        9
+
+arena allocator: 3263 samples
+   421   12.9%  = allocator leaves in total
+   302    9.3%          (anonymous namespace)::allocate(unsigned long)  (in libarena.dylib)        302
+   119    3.6%          (anonymous namespace)::release(void*)  (in libarena.dylib)        119
+
+
+
+# Leaf functions with the most samples in both runs: the first 40 lines of the section 'Sort by top of stack'
+# of each full report, reformatted as <samples> <module> <function>. The allocator's functions are the
+# lines that name libsystem_malloc, libc++abi (operator new and delete) or libarena.
+
+--- system allocator run
+    917  optima_system             optima_pq_pop
+    440  optima_system             optima::simplify(optima::Mesh const&, optima::Mesh&, optima::SimplifySettings const&, opti
+    255  optima_system             optima::simplify(optima::Mesh const&, optima::Mesh&, optima::SimplifySettings const&, opti
+    158  libsystem_malloc.dylib    __xzm_xzone_free_to_freelist_chunk
+    130  optima_system             std::__hash_table<optima::(anonymous namespace)::TriKey, optima::(anonymous namespace)::Tr
+    129  optima_system             std::__hash_table<std::__hash_value_type<unsigned long long, unsigned int>>::remove(std::_
+    115  optima_system             optima_pq_push
+     97  optima_system             optima::simplify(optima::Mesh const&, optima::Mesh&, optima::SimplifySettings const&, opti
+     89  optima_system             optima::simplify(optima::Mesh const&, optima::Mesh&, optima::SimplifySettings const&, opti
+     83  libsystem_malloc.dylib    _xzm_malloc_tc
+     82  libsystem_malloc.dylib    _xzm_free_tc
+     71  optima_system             std::__hash_table<std::__hash_value_type<unsigned long long, unsigned int>>::__erase_uniqu
+     69  optima_system             optima::simplify(optima::Mesh const&, optima::Mesh&, optima::SimplifySettings const&, opti
+     61  libsystem_malloc.dylib    malloc_type_malloc
+     55  libsystem_malloc.dylib    _free
+     45  optima_system             optima::BasicPriorityQueue<optima::detail::SelectableHeapOps>::pop(unsigned int&, unsigned
+     45  optima_system             std::__hash_table<unsigned int>::__emplace_unique[abi:nqe220106]<unsigned int const&>(unsi
+     36  optima_system             optima::simplify(optima::Mesh const&, optima::Mesh&, optima::SimplifySettings const&, opti
+     31  optima_system             optima::Quadric::minimum(optima::Vec3&) const
+     27  optima_system             optima::Quadric::error(optima::Vec3) const
+     25  libsystem_platform.dylib  _platform_memmove
+     22  libsystem_malloc.dylib    _xzm_xzone_thread_cache_fill_and_malloc
+     22  optima_system             std::unordered_set<optima::(anonymous namespace)::TriKey, optima::(anonymous namespace)::T
+     21  optima_system             <deduplicated_symbol>
+     21  optima_system             std::__hash_table<std::__hash_value_type<unsigned long long, unsigned int>>::__emplace_uni
+     20  libsystem_malloc.dylib    _xzm_xzone_malloc_from_freelist_chunk
+     13  optima_system             DYLD-STUB$$operator delete(void*)
+     10  libsystem_malloc.dylib    _xzm_chunk_list_pop
+     10  libsystem_malloc.dylib    _xzm_xzone_find_and_malloc_from_freelist_chunk
+      9  libc++abi.dylib           operator new(unsigned long)
+      7  optima_system             optima_pq_top_key
+      ?                            ???  (in <unknown binary>)  [0x198f903dc]        6
+      6  optima_system             DYLD-STUB$$memcpy
+      ?                            
+
+--- arena allocator run
+    720  optima_system             optima_pq_pop
+    480  optima_system             optima::simplify(optima::Mesh const&, optima::Mesh&, optima::SimplifySettings const&, opti
+    302  libarena.dylib            (anonymous namespace)::allocate(unsigned long)
+    222  optima_system             optima::simplify(optima::Mesh const&, optima::Mesh&, optima::SimplifySettings const&, opti
+    162  libdyld.dylib             _tlv_get_addr
+    150  optima_system             std::__hash_table<optima::(anonymous namespace)::TriKey, optima::(anonymous namespace)::Tr
+    124  optima_system             optima::simplify(optima::Mesh const&, optima::Mesh&, optima::SimplifySettings const&, opti
+    119  libarena.dylib            (anonymous namespace)::release(void*)
+     95  optima_system             std::__hash_table<std::__hash_value_type<unsigned long long, unsigned int>>::remove(std::_
+     93  optima_system             optima_pq_push
+     81  optima_system             optima::simplify(optima::Mesh const&, optima::Mesh&, optima::SimplifySettings const&, opti
+     79  optima_system             optima::simplify(optima::Mesh const&, optima::Mesh&, optima::SimplifySettings const&, opti
+     79  optima_system             std::unordered_set<optima::(anonymous namespace)::TriKey, optima::(anonymous namespace)::T
+     77  optima_system             std::__hash_table<std::__hash_value_type<unsigned long long, unsigned int>>::__erase_uniqu
+     73  libsystem_platform.dylib  _platform_memmove
+     54  optima_system             optima::simplify(optima::Mesh const&, optima::Mesh&, optima::SimplifySettings const&, opti
+     52  optima_system             optima::simplify(optima::Mesh const&, optima::Mesh&, optima::SimplifySettings const&, opti
+     51  optima_system             std::__hash_table<unsigned int>::__emplace_unique[abi:nqe220106]<unsigned int const&>(unsi
+     42  optima_system             optima::BasicPriorityQueue<optima::detail::SelectableHeapOps>::pop(unsigned int&, unsigned
+     41  optima_system             optima::Quadric::error(optima::Vec3) const
+     39  optima_system             optima::Quadric::minimum(optima::Vec3&) const
+     28  optima_system             <deduplicated_symbol>
+     19  optima_system             DYLD-STUB$$operator new(unsigned long)
+     11  optima_system             std::__hash_table<std::__hash_value_type<unsigned long long, std::vector<unsigned int>>>::
+     11  optima_system             std::__hash_table<std::__hash_value_type<unsigned long long, unsigned int>>::__emplace_uni
+     10  optima_system             DYLD-STUB$$memcpy
+     10  optima_system             DYLD-STUB$$operator delete(void*)
+      9  libsystem_platform.dylib  __bzero
+      5  optima_system             optima_pq_top_key
+      ?                            

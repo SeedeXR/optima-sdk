@@ -1,0 +1,35 @@
+=== optima benchmark (7 repetitions per measurement; min / median) ===
+{
+  "os": "macOS",
+  "arch": "arm64",
+  "hardwareThreads": 10,
+  "pageSize": 16384,
+  "queueImplementation": "lean-verified",
+  "proofId": "lean-4.36.0",
+  "defaultQueueBackend": "lean-verified",
+  "simd": {
+    "neon": true,
+    "sse2": false,
+    "ssse3": false,
+    "sse41": false,
+    "avx2": false,
+    "avx512f": false
+  },
+  "memory": {
+    "currentBytes": 1998848,
+    "peakBytes": 1998848
+  }
+}
+First-use runtime init (lean-verified): 2.27 ms
+Queue   50000 ids (125000 ops): lean-verified  min  0.0144s ( 8.66 M ops/s) med  0.0165s | native         min  0.0040s (31.51 M ops/s) med  0.0042s | min ratio 3.64x
+Queue  200000 ids (500000 ops): lean-verified  min  0.0678s ( 7.38 M ops/s) med  0.0710s | native         min  0.0200s (25.02 M ops/s) med  0.0204s | min ratio 3.39x
+BVH (50880 tris): build 0.0025s | 50k closestPoint min 0.1653s (302 kQ/s) med 0.1752s (checksum 135469.8)
+Simplify 10224 -> 2556 tris (3834 collapses): lean-verified  min  0.0167s ( 229.1k coll/s) med  0.0169s | native         min  0.0110s ( 348.5k coll/s) med  0.0111s | min ratio 1.52x | output 2556 vs 2556 tris
+Simplify 50880 -> 12720 tris (19080 collapses): lean-verified  min  0.0942s ( 202.6k coll/s) med  0.0967s | native         min  0.0595s ( 320.5k coll/s) med  0.0622s | min ratio 1.58x | output 12720 vs 12720 tris
+Remesh (grid 38x38x38): extracted 7856 -> final 894 tris, min 0.0230s med 0.0233s
+Atlas (16 charts, fill 0.51, max stretch 0.26): min 0.0002s | Map 256^2 (33523 texels): min 0.0014s | Normals: min 0.0019s | AO 32 rays: min 0.0364s
+ThreadPool ( 1 threads, 40k BVH queries): min 0.1154s (1.00x) med 0.1212s
+ThreadPool ( 2 threads, 40k BVH queries): min 0.0641s (1.80x) med 0.0655s
+ThreadPool ( 4 threads, 40k BVH queries): min 0.0357s (3.23x) med 0.0362s
+ThreadPool (10 threads, 40k BVH queries): min 0.0185s (6.24x) med 0.0191s
+Peak RSS: 53.0 MiB

@@ -1,0 +1,146 @@
+# optima
+
+Reduce, remesh, unwrap and bake 3D meshes. A C++20 library and command-line tool with no dependencies,
+the same output bytes on every platform, and a simplifier that can run on a priority queue proved
+correct in Lean 4.
+
+[![CI](https://github.com/SeedeXR/optima-sdk/actions/workflows/ci.yml/badge.svg)](https://github.com/SeedeXR/optima-sdk/actions/workflows/ci.yml)
+[![Proofs](https://github.com/SeedeXR/optima-sdk/actions/workflows/proofs.yml/badge.svg)](https://github.com/SeedeXR/optima-sdk/actions/workflows/proofs.yml)
+
+<a href="docs/media/optimized_assets.mp4"><img src="docs/media/optimized_assets.webp" width="800" alt="Three turning models, each shown as the original next to its optimised version with 5 percent of the triangles, first shaded and then as a wireframe"></a>
+
+*Left: the original. Right: 5% of the triangles with a baked normal map, then its wireframe. All made
+with `simplify`, `atlas` and `bake`. [Full-quality video](docs/media/optimized_assets.mp4)*
+
+## Quick start
+
+```bash
+git clone https://github.com/SeedeXR/optima-sdk.git && cd optima-sdk
+scripts/build.sh                 # Windows: powershell -ExecutionPolicy Bypass -File scripts\build.ps1
+```
+
+The tested package is in `dist/`. Then:
+
+```bash
+optima simplify high.glb -o low.glb --ratio 0.1                       # a tenth of the triangles
+optima atlas low.glb -o low_uv.glb --size 2048                        # new UVs
+optima bake high.glb low_uv.glb --size 2048 --normal n.png --ao ao.png  # the lost detail as textures
+optima lod high.glb --ratios 0.5,0.25,0.1 --prefix high               # a chain of LODs
+optima remesh scan.glb -o proxy.glb --on-screen-size 128              # one closed proxy surface
+optima pipeline examples/pipeline_suzanne.json                        # several steps from a file
+```
+
+| Guide | |
+|---|---|
+| [Installation](docs/installation.md) | macOS, Linux, Windows, the C++ library, the verified heap |
+| [Blender](docs/blender.md) · [Unity](docs/unity.md) · [Unreal Engine](docs/unreal.md) | Use from inside each tool, with ready helpers |
+| [Manual](man/optima.1) | Every command, option, pipeline key and message: `man optima` |
+| [Changelog](CHANGELOG.md) | |
+
+## Performance
+
+Apple M4, macOS, native build. Input: 1,046,528 triangles as OBJ. Times are wall-clock and include
+reading and writing the files; best of five runs.
+
+| Command | Time | Peak memory |
+|---|---:|---:|
+| `simplify` to 25% (261,631 triangles) | 4.67 s | 853 MiB |
+| `simplify` to 10% (104,653 triangles) | 6.25 s | 859 MiB |
+| `lod`, three levels: 50%, 25%, 10% | 12.41 s | 897 MiB |
+| `remesh` at 200 pixels | 1.25 s | 426 MiB |
+| `atlas` of the 10% mesh | 0.07 s | 88 MiB |
+| `bake --normal`, 2048 x 2048 | 1.19 s | 500 MiB |
+| `bake --ao`, 1024 x 1024, 32 rays per texel | 1.89 s | 404 MiB |
+
+Inside the engine, without files:
+
+| Workload | Result |
+|---|---:|
+| Simplify 50,880 to 12,720 triangles | 63 ms, 305,000 collapses per second |
+| The same with the verified heap | 98 ms (1.56 times) |
+| BVH over 50,880 triangles | 2.5 ms to build, 292,000 closest-point queries per second on one thread |
+| BVH queries on 1, 2, 4, 10 threads | 1.0, 1.9, 3.9, 6.7 times as fast |
+| Executable size | 0.5 MB native, 2.9 MB with the verified heap |
+
+Simplification uses one thread; BVH construction and baking use all of them. Linux numbers on the same
+machine, the cost of reproducible floating point, and the effect of the allocator are in the
+[verification report](docs/verification.md#5-benchmarks). Repeat the first table with
+`docs/results/scripts/large_mesh.sh build/optima`
+([log](docs/results/large_mesh_macos_m4.txt)) and the second with `build/optima_bench`
+([log](docs/results/bench_macos_m4_arm64_native_2026-12-17.txt)).
+
+## What it does
+
+| Area | Capabilities |
+|---|---|
+| Simplification | Quadric error metrics in double precision, optimal or original vertex placement, protected boundaries, UV seams and materials, locks and weights, symmetry, exact deviation limits, LOD chains |
+| Remeshing | Voxel-based closed surfaces with hole filling and feature projection |
+| UV atlases | New charts with bounded stretch, or existing islands packed again |
+| Baking | Normal, ambient-occlusion, colour and vertex-colour maps; closest-point or ray-cast projection |
+| Repair | Welding, orientation, hard-angle normals, validation |
+| Formats | OBJ, PLY, STL, glTF 2.0, GLB; PNG, TGA, BMP |
+
+Not supported: FBX, animation and skins, Draco and meshopt compression, textures inside glTF files.
+
+### Same input, same bytes
+
+28 test outputs are identical under six builds: Apple clang on macOS, GCC, Clang with libstdc++ and
+with libc++ on arm64 Linux, and GCC and Clang on x86_64 Linux. The test suite compares recorded hashes
+wherever it runs. How this is achieved: [reproducibility report](docs/results/reproducibility.md).
+
+## What is proved, and what is not
+
+The Lean proofs cover the compiled heap (order, root minimality, exact multiset preservation,
+at most $\lfloor \log_2(n+1) \rfloor$ swaps per push and $\lfloor \log_2(n-1) \rfloor$ per pop),
+the lazy-invalidation policy used by the simplifier's queue, the quadric error algebra over the
+reals, and the mirror-triangle condition for edge collapses. They do **not** cover the Lean
+compiler and runtime, the thin C++ FFI shim, IEEE-754 rounding, or the geometric, packing,
+baking, and codec modules; those rest on tests, sanitizers, differential fuzzing, and
+brute-force oracles. The full list of theorems, the trusted computing base, the build and test
+matrix, and the recorded benchmark logs are in [`docs/verification.md`](docs/verification.md).
+What is and is not reproducible across platforms, with the evidence, is in
+[`docs/results/reproducibility.md`](docs/results/reproducibility.md).
+
+## Working on optima
+
+```bash
+scripts/verify.sh --quick    # native build, all tests, package and manual check
+scripts/verify.sh            # plus the Lean-linked build, ASan + UBSan and TSan
+scripts/verify.sh --proofs   # plus the proofs and the axiom audit (downloads Mathlib once)
+```
+
+```text
+include/optima/   public headers                 core/      Lean 4 heap, compiled to C
+src/              engine                         proofs/    proofs and axiom audit
+cli/              command-line tool              man/       manual page
+tests/            unit, CLI and package tests    docs/      guides, evidence, recorded logs
+benches/          benchmarks                     scripts/   build, package, verify
+examples/         Blender, Unity, Unreal         memory/    notes for contributors and agents
+```
+
+Contributors start at [`memory/session_start.md`](memory/session_start.md). Tests are described in
+[`tests/README.md`](tests/README.md), and the slower measurements in
+[`docs/results/scripts/`](docs/results/scripts/README.md).
+
+## Platform notes
+
+- **macOS.** The verified core and its runtime archives are linked statically against the
+  system C++ library.
+- **Linux.** Lean's prebuilt runtime archives are compiled against LLVM libc++ and reach their
+  thread-local state with local-exec TLS offsets. CMake therefore merges them with the compiled
+  core into a single relocatable object and makes every symbol local except the 19-entry C ABI
+  the engine uses, so the result links into an executable built with any C++ toolchain
+  (`cmake/lean_bundle.cmake`, needs `ld` and `objcopy`). Link the verified core into
+  executables only; re-embedding it in a shared library would resolve those TLS offsets
+  incorrectly.
+- **Windows.** Native heap only; `OPTIMA_WITH_LEAN=ON` is rejected at configure time.
+- **Floating point.** The library is compiled with `-ffp-contract=off` so that no compiler fuses
+  multiply-adds; this is what makes outputs independent of the compiler, at a measured cost of
+  2-5% in simplification and 6-9% in the ambient-occlusion bake. `OPTIMA_FP_CONTRACT=ON` trades
+  the reproducibility for that speed. Code that uses `optima` as a library and wants the same
+  bytes as the CLI must be compiled without contraction too (the option is exported to targets
+  that link `optima`).
+
+## Licence
+
+MIT, see [`LICENSE`](LICENSE).
