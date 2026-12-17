@@ -1378,7 +1378,9 @@ std::shared_ptr<GltfAppearance> readAppearance(const Json& root, const std::vect
     // Equal images are kept once, and all together cannot be larger than the buffers they come from: a small file must
     // not grow without limit by naming the same data again and again.
     using Bytes = std::shared_ptr<const std::vector<uint8_t>>;
-    auto less = [](const Bytes& a, const Bytes& b) { return *a < *b; };
+    auto less = [](const Bytes& a, const Bytes& b) {
+        return a->size() != b->size() ? a->size() < b->size() : std::memcmp(a->data(), b->data(), a->size()) < 0;
+    };
     std::set<Bytes, decltype(less)> known(less);
     size_t left = 0;
     for (const auto& b : buffers) left += b.size();
