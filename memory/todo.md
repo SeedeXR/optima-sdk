@@ -30,15 +30,15 @@
   (2026-12-17, commit e753601). `release.yml` has not run: that needs a tag.
 - [x] **V4 Proofs on Linux.** Build and axiom audit pass on Ubuntu 24.04 (`proofs.yml`). Windows has no
   verified core (L1).
-- [ ] **V5 Sanitizers.** Not run: MemorySanitizer (needs an instrumented C++ library), and any sanitizer
-  with the Lean core linked (its runtime is not instrumented). ~~TSan on macOS only~~: passes on
-  Linux arm64 too.
-- [ ] **V6 Other toolchains.** Built with Apple clang 21, GCC 12 and Clang 14 locally. Outputs with
-  `OPTIMA_FP_CONTRACT=ON` differ by design.
+- [x] **V5** Sanitizers. Address, undefined behaviour and threads on macOS and Linux; Valgrind instead of MemorySanitizer
+  finds no uninitialised or invalid access in the whole suite (Linux arm64, 2026-12-17). Not possible: a sanitizer with the
+  Lean core linked, because its runtime is not instrumented.
+- [x] **V6** Other toolchains. GCC 12, 14 and 16, Clang 14, 19 and 23 (libstdc++ and libc++), Apple Clang 21 and MSVC pass
+  every test with the same output hashes (2026-12-17). Outputs with `OPTIMA_FP_CONTRACT=ON` differ by design.
 - [x] **V7 Library consumers.** `tests/consumer` builds against the installed package and writes the
   CLI's bytes; part of `scripts/verify.sh`.
-- [ ] **V8 Float text formatting and parsing.** The `cli` test compares an ASCII OBJ output by hash on
-  every platform; no targeted audit.
+- [x] **V8** Float text formatting and parsing. Audited 2026-12-17 with random floats in two locales: seven digits were
+  two too few, and a decimal comma broke OBJ and JSON. Both fixed and tested.
 - [ ] **V9 Other tool versions and systems.** Blender 5.3, Maya 2027, Unity 6000.4.8f1 and Unreal 5.9 on
   macOS arm64 only. The guides for Windows and Linux are derived, not executed.
 - [ ] **V10 Measurement conditions.** Battery, interactive use, a VM for Linux. Wanted: an idle machine and
@@ -88,7 +88,7 @@ None was requested; listed so that the distance to large commercial tools is kno
 | ~~R11~~ | ~~Exact symmetry~~ | Done 2026-12-17. Both halves are one change, judged together on the triangles around them; plane, locks and placement are part of the cost. When a model is not symmetric enough for the requested count, the count goes first and `symmetryKept` is false. Partly symmetric models lost up to 2.5 times the worst distance at first; since the same day single pairs give way instead, and both sides of a pair are priced |
 | ~~R12~~ | ~~Charts that overlap themselves~~ | Done 2026-12-17 with R6: no texel belongs to two places on any test model |
 | ~~R13~~ | ~~Symmetry plane by voting~~ | Done 2026-12-17. Vertices vote for the plane, the candidates and the centre are counted; 2 to 4 times faster than before on symmetric models |
-| R14 | Watertight rays | A slanted ray aimed exactly at a vertex can miss all triangles around it by rounding in the barycentric test. Seen on a synthetic grid, no hole seen in 200 bakes |
+| ~~R14~~ | ~~Watertight rays~~ | Done 2026-12-17: neighbouring triangles compute opposite values for their common edge, so no ray slips between them. From far away up to 8% of the rays aimed at vertices did |
 | ~~R15~~ | ~~Small parts of the quadric minimum~~ | Done 2026-12-17: no absolute thresholds left in the choice of positions, and attributes count as distances on the surface. The same model in five units gives the same result |
 | R16 | Remeshed open sheets | Front and back lie almost on each other and cut each other in many places, as before 2026-12-17. Keeping them 0.1 to 0.4 voxels apart did not help and took ten times the triangles |
 | R7 | Floating-point interval proofs in Lean 4 | Research item |

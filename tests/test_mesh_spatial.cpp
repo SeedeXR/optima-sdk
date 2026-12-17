@@ -626,3 +626,62 @@ OPTIMA_TEST(spatial, slanted_rays_find_every_hit_that_exists) {
         }
     }
 }
+
+// A ray through a vertex or an edge inside a surface meets one of the triangles there, also from far away, where
+// rounding is large compared with the triangles.
+OPTIMA_TEST(spatial, rays_do_not_slip_between_triangles) {
+    const Index n = 40;
+    Mesh m;
+    uint32_t h = 1;
+    auto next = [&] { h = h * 1664525u + 1013904223u; return Real(double(h >> 8) / 8388608.0 - 1); };
+    for (Index y = 0; y <= n; ++y) {
+        for (Index x = 0; x <= n; ++x) m.addVertex({Real(x) * Real(0.37), Real(y) * Real(0.41), Real(0.02) * next()});
+    }
+    for (Index y = 0; y < n; ++y) {
+        for (Index x = 0; x < n; ++x) {
+            const Index a = y * (n + 1) + x;
+            m.addTriangle(a, a + 1, a + n + 2);
+            m.addTriangle(a, a + n + 2, a + n + 1);
+        }
+    }
+    MeshQuery query;
+    query.build(m);
+    for (Real distance : {Real(2), Real(20), Real(500)}) {
+        size_t missed = 0;
+        for (int k = 0; k < 20000; ++k) {
+            const Index x = 1 + (h >> 5) % (n - 1), y = 1 + (h >> 15) % (n - 1), v = y * (n + 1) + x;
+            const Vec3 aim = k % 2 ? m.positions[v] : (m.positions[v] + m.positions[v + 1]) * Real(0.5);
+            const Vec3 from = aim + normalize(Vec3{next(), next(), Real(1)}) * distance;
+            SurfaceHit hit;
+            missed += !query.raycast(from, normalize(aim - from), hit);
+        }
+        CHECK_MSG(missed == 0, std::to_string(missed) + " of 20000 rays went through from " + std::to_string(distance));
+    }
+}
+
+// The hardest rays: exactly through a corner where several triangles meet, and in the plane of a triangle beside it.
+OPTIMA_TEST(spatial, rays_through_corners_hit_and_rays_beside_miss) {
+    uint32_t h = 7;
+    auto next = [&] { h = h * 1664525u + 1013904223u; return Real(double(h >> 8) / 8388608.0 - 1); };
+    size_t slipped = 0, invented = 0;
+    for (int k = 0; k < 20000; ++k) {
+        const int corners = 3 + k % 4;
+        const Vec3 tip{next(), next(), next() * Real(0.1)};
+        Vec3 ring[6];
+        for (int i = 0; i < corners; ++i) {
+            const double a = 6.283185307179586 * (i + 0.15 * double(next())) / corners;  // no gap of half a turn
+            ring[i] = tip + Vec3{Real(fp::cos(a)), Real(fp::sin(a)), Real(0.2) * next()};
+        }
+        const Vec3 from{next(), next(), Real(5)};
+        bool hit = false;
+        Real t = 0, u = 0, v = 0;
+        for (int i = 0; i < corners; ++i) hit = hit || intersectRayTriangle(from, tip - from, tip, ring[i], ring[(i + 1) % corners], t, u, v, false);
+        slipped += !hit;
+
+        const Vec3 a{next(), next(), next()}, b{next(), next(), next()}, c{next(), next(), next()};
+        const Vec3 along = b - a, beside = a + (a - c) * Real(2);  // passes the corner a on its far side
+        invented += intersectRayTriangle(beside - along * Real(3), along, a, b, c, t, u, v, false);
+    }
+    CHECK_MSG(slipped == 0, std::to_string(slipped) + " rays slipped through a corner");
+    CHECK_MSG(invented < 20, std::to_string(invented) + " rays hit what they pass beside");
+}

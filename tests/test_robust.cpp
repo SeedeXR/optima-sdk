@@ -119,6 +119,7 @@ OPTIMA_TEST(robust, image_headers_are_checked_before_allocating) {
     std::string err;
     Image out;
     CHECK(saveImage(Image(8, 8, 4), ImageFormat::PNG, {}, png, &err));
+    if (png.size() < 33) return;  // signature and header; says so to GCC 16 as well
     auto rejects = [&](std::vector<uint8_t> bytes) {
         err.clear();
         return !loadImage(bytes.data(), bytes.size(), out, {}, &err) && !err.empty();

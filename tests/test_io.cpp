@@ -1,5 +1,7 @@
 // optima - open-source geometry optimisation. Copyright (c) 2026 Seede XR & Contributors. MIT license.
+#include <clocale>
 #include <cmath>
+#include <locale>
 #include <string>
 #include <vector>
 
@@ -162,4 +164,81 @@ OPTIMA_TEST(io, mirrored_gltf_nodes_keep_facing_outward) {
             CHECK(dot(face, Vec3{n[0], n[1], n[2]}) > Real(0.99));
         }
     }
+}
+
+// Text files and JSON are the same in every country. A program around the library may have set a locale with a
+// decimal comma and dots between thousands; and no digit may be lost on the way.
+OPTIMA_TEST(io, numbers_in_text_survive_every_locale) {
+    struct Comma : std::numpunct<char> {
+        char do_decimal_point() const override { return ','; }
+        char do_thousands_sep() const override { return '.'; }
+        std::string do_grouping() const override { return "\3"; }
+    };
+    const std::string cBefore = std::setlocale(LC_ALL, nullptr);
+    const std::locale before = std::locale::global(std::locale(std::locale::classic(), new Comma));
+    for (const char* name : {"de_DE.UTF-8", "fr_FR.UTF-8", "de-DE", "German_Germany.1252"}) {
+        if (std::setlocale(LC_ALL, name)) break;  // not installed everywhere; the C++ locale above always is
+    }
+
+    Mesh m;
+    uint32_t h = 1;
+    auto next = [&] {
+        h = h * 1664525u + 1013904223u;
+        return Real((double(h >> 8) / 16777216.0 - 0.5) * (h % 7 == 0 ? 1e6 : h % 5 == 0 ? 1e-6 : 10.0));
+    };
+    for (int i = 0; i < 1500; ++i) {  // more than 1,000 vertices: indices with a thousands separator
+        const Index a = m.addVertex({next(), next(), next()});
+        m.addVertex({next(), next(), next()});
+        m.addVertex({next(), next(), next()});
+        m.addTriangle(a, a + 1, a + 2);
+    }
+    for (MeshFormat format : {MeshFormat::Obj, MeshFormat::Ply, MeshFormat::Stl, MeshFormat::Gltf}) {
+        MeshSaveOptions save;
+        save.format = format;
+        save.binary = false;
+        std::vector<uint8_t> bytes;
+        std::string error;
+        CHECK_MSG(saveMesh(m, save, bytes, error), error);
+        MeshLoadOptions load;
+        load.pathHint = format == MeshFormat::Obj ? "a.obj" : format == MeshFormat::Ply ? "a.ply" : format == MeshFormat::Stl ? "a.stl" : "a.gltf";
+        Mesh back;
+        MeshLoadInfo info;
+        CHECK_MSG(loadMesh(bytes.data(), bytes.size(), load, back, info, error), error);
+        CHECK_EQ(back.triangleCount(), m.triangleCount());
+        size_t changed = 0;
+        for (size_t c = 0; c < m.indices.size(); ++c) changed += !(back.positions[back.indices[c]] == m.positions[m.indices[c]]);
+        CHECK_MSG(changed == 0, std::to_string(changed) + " corners changed in format " + std::to_string(int(format)));
+    }
+    Json j;
+    std::string error;
+    const std::string text = R"({"n": 1234.5, "big": 1234567})";
+    CHECK(parseJson(text.c_str(), text.size(), j, error));
+    CHECK_EQ(j.getNumber("n", 0), 1234.5);
+    CHECK(j.dump(0).find("1234.5") != std::string::npos);
+
+    std::locale::global(before);
+    std::setlocale(LC_ALL, cBefore.c_str());
+}
+
+// Coordinates can be tiny, down to numbers a float can only just hold.
+OPTIMA_TEST(io, tiny_numbers_do_not_end_an_ascii_stl) {
+    Mesh m;
+    for (int i = 0; i < 50; ++i) {
+        const Index a = m.addVertex({Real(i), Real(1e-39), 0});
+        m.addVertex({Real(i), 1, Real(-3e-42)});
+        m.addVertex({Real(i) + Real(0.5), 0, 1});
+        m.addTriangle(a, a + 1, a + 2);
+    }
+    MeshSaveOptions save;
+    save.format = MeshFormat::Stl;
+    save.binary = false;
+    std::vector<uint8_t> bytes;
+    std::string error;
+    CHECK(saveMesh(m, save, bytes, error));
+    MeshLoadOptions load;
+    load.pathHint = "a.stl";
+    Mesh back;
+    MeshLoadInfo info;
+    CHECK(loadMesh(bytes.data(), bytes.size(), load, back, info, error));
+    CHECK_EQ(back.triangleCount(), m.triangleCount());
 }

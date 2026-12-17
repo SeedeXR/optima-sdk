@@ -27,6 +27,8 @@ Items in `todo.md` are approved, including those that change output bytes; each 
 | 12:30:24 | Textures follow the surface: attributes used to keep their old values when a vertex moved, also in v0.1.0 (found by the research session; the draft release must not be published). New cost for attributes, texture seams protected, given normals kept, results independent of the unit (R15). |
 | 11:29:55 | R6 and R12: new charts (`src/unwrap.cpp`). A mesh of a million triangles takes about 6 s to unwrap, 250,000 take 1 s: the solver dominates, and the last joins of very large charts run one after another. The review found overlaps at triangles without area, quadratic joins and a hang; all fixed and tested. |
 | 12:55:47 | Remeshing no longer inflates: corners of the voxel grid were held back a quarter of a voxel outside. Found by measuring the signed distance, which was an open item. Trying to pull tipped faces back made it worse and is not in. |
+| 13:20:20 | V6 and V8 closed. The audit of text formats found two defects: too few digits, and files that could not be read under a locale with a decimal comma. |
+| 13:27:01 | R14: watertight rays. |
 
 ---
 

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <clocale>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -12,13 +13,46 @@
 #include <fstream>
 #include <functional>
 #include <iomanip>
+#include <locale>
 #include <map>
 #include <sstream>
 #include <unordered_map>
 
+#if defined(__APPLE__)
+#include <xlocale.h>
+#endif
+
 namespace optima {
 
 // ---------------------------------------------------------------- File I/O
+
+/// Numbers in files have a decimal point, also when the program around the library has set a locale with a comma:
+/// while this lives, the C functions of this thread know no other. (Streams have their own locale.)
+class PlainNumbers {
+public:
+#if defined(_WIN32)
+    PlainNumbers() : perThread_(_configthreadlocale(_ENABLE_PER_THREAD_LOCALE)), before_(std::setlocale(LC_NUMERIC, nullptr)) { std::setlocale(LC_NUMERIC, "C"); }
+    ~PlainNumbers() {
+        std::setlocale(LC_NUMERIC, before_.c_str());  // only numbers: file names depend on the rest
+        _configthreadlocale(perThread_);
+    }
+
+private:
+    int perThread_;
+    std::string before_;
+#else
+    PlainNumbers() {
+        static const locale_t plain = newlocale(LC_ALL_MASK, "C", locale_t(0));
+        before_ = uselocale(plain);
+    }
+    ~PlainNumbers() { uselocale(before_); }
+
+private:
+    locale_t before_;
+#endif
+    PlainNumbers(const PlainNumbers&) = delete;
+    PlainNumbers& operator=(const PlainNumbers&) = delete;
+};
 
 bool readFile(const std::string& path, std::vector<uint8_t>& out, std::string& error) {
     std::ifstream f(path, std::ios::binary | std::ios::ate);
@@ -405,12 +439,14 @@ struct JsonParser {
 }  // namespace
 
 std::string Json::dump(int indent) const {
+    const PlainNumbers plain;
     std::string out;
     dumpJsonRec(*this, indent, 0, out);
     return out;
 }
 
 bool parseJson(const char* text, size_t length, Json& out, std::string& error) {
+    const PlainNumbers plain;
     if (!text) { error = "null JSON input"; return false; }
     JsonParser p{text, length, 0, error};
     if (!p.parseValue(out, 0)) return false;
@@ -499,6 +535,7 @@ bool loadObj(const uint8_t* data, size_t size, Mesh& out, MeshLoadInfo& info, st
     std::vector<Index> fMats;
 
     std::istringstream ss(std::string(reinterpret_cast<const char*>(data), size));
+    ss.imbue(std::locale::classic());
     std::string line;
     while (std::getline(ss, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
@@ -599,9 +636,10 @@ bool loadObj(const uint8_t* data, size_t size, Mesh& out, MeshLoadInfo& info, st
 
 bool saveObj(const Mesh& mesh, const MeshSaveOptions& options, std::vector<uint8_t>& out, std::string& error) {
     std::ostringstream ss;
+    ss.imbue(std::locale::classic());
     ss << "# optima OBJ\n";
     if (!options.name.empty()) ss << "o " << options.name << "\n";
-    ss << std::setprecision(7);
+    ss << std::setprecision(9);
     for (const Vec3& p : mesh.positions) {
         ss << "v " << p.x << " " << p.y << " " << p.z << "\n";
     }
@@ -734,6 +772,7 @@ bool loadPly(const uint8_t* data, size_t size, Mesh& out, std::string& error) {
         pos = (nl < size) ? nl + 1 : size;
 
         std::istringstream ls(line);
+        ls.imbue(std::locale::classic());
         std::string tok;
         if (!(ls >> tok)) continue;
         if (tok == "end_header") { foundEnd = true; break; }
@@ -770,6 +809,7 @@ bool loadPly(const uint8_t* data, size_t size, Mesh& out, std::string& error) {
     bool hasN = false, hasUv = false;
 
     std::istringstream asciiStream;
+    asciiStream.imbue(std::locale::classic());
     if (!isBinary) asciiStream.str(std::string(text + pos, size - pos));
 
     for (const Elem& e : elems) {
@@ -937,6 +977,7 @@ bool savePly(const Mesh& mesh, const MeshSaveOptions& options, std::vector<uint8
     }
 
     std::ostringstream hdr;
+    hdr.imbue(std::locale::classic());
     hdr << "ply\n";
     hdr << (options.binary ? "format binary_little_endian 1.0\n" : "format ascii 1.0\n");
     hdr << "element vertex " << packed.vertexCount() << "\n";
@@ -976,7 +1017,8 @@ bool savePly(const Mesh& mesh, const MeshSaveOptions& options, std::vector<uint8
         }
     } else {
         std::ostringstream body;
-        body << std::setprecision(7);
+        body.imbue(std::locale::classic());
+        body << std::setprecision(9);
         for (Index i = 0; i < packed.vertexCount(); ++i) {
             body << packed.positions[i].x << " " << packed.positions[i].y << " " << packed.positions[i].z;
             if (ni >= 0) body << " " << vNorm[i].x << " " << vNorm[i].y << " " << vNorm[i].z;
@@ -1020,12 +1062,13 @@ bool loadStl(const uint8_t* data, size_t size, Mesh& out) {
         }
     } else {
         std::istringstream ss(std::string(reinterpret_cast<const char*>(data), size));
+        ss.imbue(std::locale::classic());
         std::string tok;
         std::vector<Vec3> verts;
         while (ss >> tok) {
             if (tok == "vertex") {
-                float x = 0, y = 0, z = 0;
-                if (ss >> x >> y >> z) verts.push_back({x, y, z});
+                double x = 0, y = 0, z = 0;  // a stream of floats stops at numbers below 1e-38
+                if (ss >> x >> y >> z) verts.push_back({Real(x), Real(y), Real(z)});
                 if (verts.size() == 3) {
                     Index a = out.addVertex(verts[0]);
                     Index b = out.addVertex(verts[1]);
@@ -1060,8 +1103,9 @@ bool saveStl(const Mesh& mesh, const MeshSaveOptions& options, std::vector<uint8
         }
     } else {
         std::ostringstream ss;
+        ss.imbue(std::locale::classic());
         ss << "solid " << (options.name.empty() ? "mesh" : options.name) << "\n";
-        ss << std::setprecision(7);
+        ss << std::setprecision(9);
         for (Index t = 0; t < tCount; ++t) {
             Vec3 a = mesh.positions[mesh.indices[t * 3]];
             Vec3 b = mesh.positions[mesh.indices[t * 3 + 1]];
@@ -1739,6 +1783,7 @@ bool decodeMesh(MeshFormat fmt, const uint8_t* data, size_t size, const MeshLoad
 
 bool loadMesh(const uint8_t* data, size_t size, const MeshLoadOptions& options, Mesh& out, MeshLoadInfo& info,
               std::string& error) {
+    const PlainNumbers plain;
     const MeshFormat fmt = detectMeshFormat(data, size, options.pathHint);
     error.clear();
     if (!decodeMesh(fmt, data, size, options, out, info, error)) {
@@ -1775,6 +1820,7 @@ bool loadMeshFile(const std::string& path, const MeshLoadOptions& options, Mesh&
 }
 
 bool saveMesh(const Mesh& mesh, const MeshSaveOptions& options, std::vector<uint8_t>& out, std::string& error) {
+    const PlainNumbers plain;
     out.clear();
     switch (options.format) {
         case MeshFormat::Obj: return saveObj(mesh, options, out, error);

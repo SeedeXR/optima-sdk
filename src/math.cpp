@@ -137,31 +137,33 @@ Real closestPointOnTriangle(Vec3 p, Vec3 a, Vec3 b, Vec3 c, Real& u, Real& v, Re
 
 bool intersectRayTriangle(Vec3 origin, Vec3 dir, Vec3 a, Vec3 b, Vec3 c, Real& t, Real& u, Real& v,
                           bool cullBackfaces) {
-    const Vec3 e1 = b - a;
-    const Vec3 e2 = c - a;
-    const Vec3 pvec = cross(dir, e2);
-    const Real det = dot(e1, pvec);
+    // On which side of each edge the ray passes. Neighbouring triangles compute the same products for their common
+    // edge with the signs reversed, so the results are exactly opposite, and no ray slips between them.
+    const double p[3][3] = {{double(a.x) - double(origin.x), double(a.y) - double(origin.y), double(a.z) - double(origin.z)},
+                            {double(b.x) - double(origin.x), double(b.y) - double(origin.y), double(b.z) - double(origin.z)},
+                            {double(c.x) - double(origin.x), double(c.y) - double(origin.y), double(c.z) - double(origin.z)}};
+    const double d[3] = {double(dir.x), double(dir.y), double(dir.z)};
+    // What is smaller than its own rounding is zero: on the edge, for both neighbours.
+    auto side = [&](const double* q, const double* r) {
+        double value = 0, size = 0;
+        for (int k = 0; k < 3; ++k) {
+            const double x = q[(k + 1) % 3] * r[(k + 2) % 3], y = q[(k + 2) % 3] * r[(k + 1) % 3];
+            value += d[k] * (x - y);
+            size += std::fabs(d[k]) * (std::fabs(x) + std::fabs(y));
+        }
+        return std::fabs(value) <= 1e-15 * size ? 0.0 : value;
+    };
+    const double wa = side(p[2], p[1]), wb = side(p[0], p[2]), wc = side(p[1], p[0]);
+    if ((wa < 0 || wb < 0 || wc < 0) && (cullBackfaces || wa > 0 || wb > 0 || wc > 0)) return false;
+    const double sum = wa + wb + wc;
+    if (!(sum != 0)) return false;  // seen edge on
 
-    // Parallel to the plane, judged by the angle and not by the size of the triangle or the ray.
-    if (cullBackfaces && det <= Real(0)) return false;
-    if (std::fabs(det) < Real(1e-4) &&  // larger ones pass for any triangle of a usual size
-        double(det) * double(det) <= 1e-16 * double(dot(e1, e1)) * double(dot(e2, e2)) * double(dot(dir, dir))) return false;
-
-    const Real invDet = Real(1) / det;
-    const Vec3 tvec = origin - a;
-    const Real bu = dot(tvec, pvec) * invDet;
-    if (bu < Real(-1e-6) || bu > Real(1) + Real(1e-6)) return false;
-
-    const Vec3 qvec = cross(tvec, e1);
-    const Real bv = dot(dir, qvec) * invDet;
-    if (bv < Real(-1e-6) || bu + bv > Real(1) + Real(1e-6)) return false;
-
-    const Real bt = dot(e2, qvec) * invDet;
-    if (bt < Real(0)) return false;
-
-    t = bt;
-    u = std::clamp(bu, Real(0), Real(1));
-    v = std::clamp(bv, Real(0), Real(1) - u);
+    auto along = [&](const double* q) { return q[0] * d[0] + q[1] * d[1] + q[2] * d[2]; };
+    const double distance = (wa * along(p[0]) + wb * along(p[1]) + wc * along(p[2])) / (sum * along(d));
+    if (!(distance >= 0)) return false;
+    t = Real(distance);
+    u = std::clamp(Real(wb / sum), Real(0), Real(1));
+    v = std::clamp(Real(wc / sum), Real(0), Real(1) - u);
     return true;
 }
 

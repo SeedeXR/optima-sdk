@@ -47,6 +47,11 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
 
 ### Fixed
 
+- Files are read and written correctly when the program around the library has set a locale with a decimal comma. OBJ and
+  glTF could not be read there.
+- An ASCII STL file is read to its end also when it holds coordinates below 1e-38 (macOS).
+- **bytes** Text files (OBJ, ASCII PLY and STL) are written with nine digits instead of seven, so that every coordinate comes
+  back exactly. Two thirds of them used to change in the last digits.
 - **bytes** Textures, vertex colours and normals stay where they are on the surface when the simplifier moves vertices.
   They used to keep their old values, so every texture on a reduced model was torn: on a flat panel at 10% by up to 7% of
   its width. v0.1.0 has this defect; only models that get new UVs and baked maps were not affected.
@@ -67,6 +72,8 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
 - glTF buffers with encoded characters in their name, such as `my%20mesh.bin`, are found.
 - **bytes** New charts never cover themselves. Up to 0.4% of the covered texels belonged to two places on the surface,
   and every bake was wrong there.
+- **bytes** Rays no longer slip between neighbouring triangles. Aimed at a vertex from far away, up to 8%
+  used to.
 
 ## 0.1.0 (2026-12-17)
 
