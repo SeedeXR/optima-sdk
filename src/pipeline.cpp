@@ -130,6 +130,14 @@ PipelineRunResult runPipeline(const Json& spec, const std::string& baseDir) {
                 }
                 Mesh next;
                 auto sres = simplify(current, next, ss);
+                const SurfaceChange change = measureChange(current, next);
+                Json changed = Json::object();
+                changed.set("meanDistance", Json::number_(double(change.meanDistance)));
+                changed.set("maxDistance", Json::number_(double(change.maxDistance)));
+                changed.set("normalAngle", Json::number_(double(change.normalAngle)));
+                if (change.textureSlip >= Real(0)) changed.set("textureSlip", Json::number_(double(change.textureSlip)));
+                changed.set("area", Json::number_(double(change.area)));
+                sr.set("change", std::move(changed));
                 current = std::move(next);
                 sr.set("trianglesBefore", Json::number_(double(sres.trianglesBefore)));
                 sr.set("trianglesAfter", Json::number_(double(sres.trianglesAfter)));

@@ -6,6 +6,8 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
 
 ### Added
 
+- `simplify` and `lod` print what changed: distance both ways, shading normals, slip of the texture and the area left
+  (`measureChange`, and `change` in the reports of pipelines). Distance alone misses a torn texture or a tree without leaves.
 - Materials of glTF files keep everything: colours, textures, images, samplers, two-sidedness, transparency and extensions,
   byte for byte, and the second set of texture coordinates (`GltfAppearance`). Only names used to survive, so reduced
   models came out grey. `atlas` and `remesh` leave the images out, with a note, because they do not fit new coordinates,
@@ -53,6 +55,7 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
 
 - Parts of a glTF file without a material get the plain one, not the first of the file.
 - Parts of a glTF file without vertex colours are white beside parts that have some; they used to turn black.
+- `simplify` no longer prints `maxDev=0` when it did not measure the deviation.
 - The `remesh` stage of pipelines keeps several materials by default, as the command does.
 - Reports of pipelines list the warnings of the reader, such as images that are missing.
 - Naming a pipe instead of a file is an error; it used to wait for ever.

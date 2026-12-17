@@ -165,6 +165,21 @@ struct Stats {
 Stats computeStats(const Mesh& mesh);
 /// One JSON object describing the mesh and, optionally, a processing result.
 std::string statsJson(const Mesh& mesh, const char* name);
+
+/// What a reduction did to the look of a model. Distance alone misses most of it: a flat wall can lose its whole
+/// texture, and a tree nine of ten leaves, at a distance of zero.
+struct SurfaceChange {
+    /// The larger of original to result (something is missing) and result to original (something sticks out), as a
+    /// fraction of the diagonal. The maximum is the largest found at the points, and can be larger between them.
+    Real meanDistance = Real(0), maxDistance = Real(0);
+    Real normalAngle = Real(0);                          ///< mean, in degrees, between shading normals (or faces)
+    Real textureSlip = Real(-1);                         ///< median way along the surface, fraction of the diagonal; -1 without UVs
+    Real area = Real(1);                                 ///< surface area of the result divided by that of the original
+};
+/// Measured at about `samples` points spread evenly over each surface, and as many of its vertices.
+SurfaceChange measureChange(const Mesh& original, const Mesh& result, Index samples = 20000);
+std::string describe(const SurfaceChange& change);
+
 /// One JSON object with platform facts (OS, CPU count, page size, SIMD features, queue in use).
 std::string platformJson();
 

@@ -335,8 +335,8 @@ int run(int argc, char** argv) {
             std::cerr << "note: the result is not symmetric: the model is not, or only with more triangles\n";
         }
         std::cout << "simplified: " << r.trianglesBefore << " -> " << r.trianglesAfter
-                  << " tris (collapses=" << r.collapses << ", maxDev=" << r.maxDeviation
-                  << ", " << r.seconds << " s, queue=" << r.queueImplementation << ")\n";
+                  << " tris (collapses=" << r.collapses << ", " << r.seconds << " s, queue=" << r.queueImplementation << ")\n";
+        std::cout << "changed: " << describe(measureChange(m, out)) << "\n";
         return 0;
     }
 
@@ -506,7 +506,8 @@ int run(int argc, char** argv) {
             MeshSaveOptions mso; mso.materials = info.materials; mso.appearance = info.appearance;
             if (!saveMeshFile(p, outs[i].mesh, mso, err)) { std::cerr << err << "\n"; return 1; }
             noteMissedTarget(outs[i].info, uint32_t(double(levels[i].triangleRatio) * m.triangleCount()));
-            std::cout << p << ": " << outs[i].info.trianglesAfter << " tris (" << outs[i].info.seconds << " s)\n";
+            std::cout << p << ": " << outs[i].info.trianglesAfter << " tris (" << outs[i].info.seconds << " s)\n"
+                      << "  changed: " << describe(measureChange(m, outs[i].mesh)) << "\n";
         }
         return 0;
     }

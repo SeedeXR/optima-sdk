@@ -2080,3 +2080,69 @@ OPTIMA_TEST(pipeline, charts_never_flip_or_cover_themselves) {
         if (c.mesh.materials.size() == c.mesh.triangleCount()) CHECK(r.charts >= 2);
     }
 }
+
+// The numbers must show what distance does not: a texture that slipped, normals that turned, area that is gone.
+OPTIMA_TEST(pipeline, measured_change_shows_texture_normals_and_area) {
+    Mesh m;
+    for (Index y = 0; y <= 20; ++y) {
+        for (Index x = 0; x <= 20; ++x) m.addVertex({Real(x), Real(y), 0});
+    }
+    for (Index y = 0; y < 20; ++y) {
+        for (Index x = 0; x < 20; ++x) {
+            const Index a = y * 21 + x;
+            m.addTriangle(a, a + 1, a + 22);
+            m.addTriangle(a, a + 22, a + 21);
+        }
+    }
+    const int uv = m.requireAttribute(attr::kUv, 2);
+    for (Index c = 0; c < m.indices.size(); ++c) {
+        m.corner[size_t(uv)].at(c / 3, c % 3)[0] = m.positions[m.indices[c]].x * Real(0.05);
+        m.corner[size_t(uv)].at(c / 3, c % 3)[1] = m.positions[m.indices[c]].y * Real(0.05);
+    }
+    computeNormals(m);
+    const double diag = double(m.bounds().diagonal());
+    const SurfaceChange none = measureChange(m, m);
+    CHECK_NEAR(none.maxDistance, 0, 1e-6);
+    CHECK_NEAR(none.normalAngle, 0, 0.1);
+    CHECK_NEAR(none.textureSlip, 0, 1e-6);
+    CHECK_NEAR(none.area, 1, 1e-6);
+
+    Mesh slipped = m;  // by two units, in the texture only
+    for (Index c = 0; c < m.indices.size(); ++c) slipped.corner[size_t(uv)].at(c / 3, c % 3)[0] += Real(0.1);
+    CHECK_NEAR(measureChange(m, slipped).textureSlip, 2 / diag, 1e-4);
+    CHECK_NEAR(measureChange(m, slipped).maxDistance, 0, 1e-6);
+
+    Mesh turned = m;  // all normals by thirty degrees
+    for (Index c = 0; c < m.indices.size(); ++c) {
+        Real* n = turned.corner[size_t(m.findAttribute(attr::kNormal))].at(c / 3, c % 3);
+        n[0] = Real(0.5);
+        n[2] = Real(0.8660254);
+    }
+    CHECK_NEAR(measureChange(m, turned).normalAngle, 30, 0.1);
+
+    Mesh half = m;
+    half.indices.resize(half.indices.size() / 2);
+    for (auto& a : half.corner) a.resizeFor(half.triangleCount());
+    const SurfaceChange lost = measureChange(m, half);
+    CHECK_NEAR(lost.area, 0.5, 1e-5);
+    CHECK_NEAR(lost.meanDistance, 2.5 / diag, 0.02 / diag);  // half of the points, five units away on average
+    CHECK_NEAR(lost.maxDistance, 10 / diag, 1e-5);
+    CHECK_NEAR(measureChange(half, m).maxDistance * half.bounds().diagonal(), 10, 1e-3);  // the same when it was added
+    CHECK(measureChange(m, Mesh{}).area == 0);
+    CHECK(describe(measureChange(m, Mesh{})) == "nothing is left");
+    Mesh spike = m;  // a needle has hardly any area
+    spike.addTriangle(spike.addVertex({10, 10, 0}), spike.addVertex({Real(10.001), 10, 0}), spike.addVertex({10, 10, 30}));
+    for (auto& a : spike.corner) a.resizeFor(spike.triangleCount());
+    CHECK_NEAR(measureChange(spike, m).maxDistance * spike.bounds().diagonal(), 30, 1e-2);
+    for (Real scale : {Real(1e-15), Real(1e15)}) {
+        Mesh large = m, part = half;
+        for (Vec3& p : large.positions) p = p * scale;
+        for (Vec3& p : part.positions) p = p * scale;
+        CHECK_NEAR(measureChange(large, part).area, 0.5, 1e-5);
+    }
+    SurfaceChange far;
+    far.normalAngle = Real(123.4);
+    far.meanDistance = Real(0.000341);
+    CHECK(describe(far) == "distance 0.034% of the size on average, largest found 0%; normals 123 degrees; area 100%");
+    CHECK(describe(lost).find("area 50") != std::string::npos);
+}
