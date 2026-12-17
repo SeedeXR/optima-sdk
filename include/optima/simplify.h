@@ -130,10 +130,11 @@ struct RemeshResult {
     double seconds = 0;
 };
 
-/// Rebuilds the surface as a closed proxy in which every edge has exactly two triangles (single vertices
-/// may still join two parts): solid voxelisation of the input, optional
-/// sealing of narrow openings, extraction of its faces with their corners moved onto the input, then reduction. Of an open sheet both
-/// sides are rebuilt; they lie almost on each other and may cut each other.
+/// Rebuilds the surface as a closed proxy in which every edge has exactly two triangles (single vertices may still join
+/// two parts): solid voxelisation of the input, optional sealing of narrow openings, extraction of its faces with their
+/// corners moved onto the input, then reduction. Open parts that enclose nothing and stand alone, such as cloth and leaves,
+/// are reduced on their own surface and get a back joined along the border. Both sides of any other sheet, fused with a
+/// body, close to another part or with gaps to fill, come from the voxels and may cut each other.
 RemeshResult remesh(const Mesh& input, Mesh& output, const RemeshSettings& settings);
 
 /// Removes parts that cannot be reached from outside. The surface is voxelised with `resolution`

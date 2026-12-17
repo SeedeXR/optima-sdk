@@ -24,11 +24,11 @@ cd optima-sdk
 scripts/build.sh
 ```
 
-The script builds, runs the tests and writes `dist/optima-0.2.0-macos-arm64/`, plus a `.tar.gz` of
+The script builds, runs the tests and writes `dist/optima-0.3.0-macos-arm64/`, plus a `.tar.gz` of
 it. Install it for all users:
 
 ```bash
-sudo cp -R dist/optima-0.2.0-macos-arm64/ /usr/local/
+sudo cp -R dist/optima-0.3.0-macos-arm64/ /usr/local/
 optima --version
 man optima
 ```
@@ -45,7 +45,7 @@ sudo dnf install -y git cmake gcc-c++          # Fedora
 git clone https://github.com/SeedeXR/optima-sdk.git
 cd optima-sdk
 scripts/build.sh
-sudo cp -R dist/optima-0.2.0-linux-$(uname -m)/. /usr/local/
+sudo cp -R dist/optima-0.3.0-linux-$(uname -m)/. /usr/local/
 optima --version
 ```
 
@@ -66,11 +66,11 @@ cd optima-sdk
 powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 ```
 
-The result is `dist\optima-0.2.0-windows-amd64\` and a `.zip` of it. Copy it somewhere permanent and
+The result is `dist\optima-0.3.0-windows-amd64\` and a `.zip` of it. Copy it somewhere permanent and
 add its `bin` folder to your `Path`:
 
 ```powershell
-Copy-Item -Recurse dist\optima-0.2.0-windows-amd64 C:\optima
+Copy-Item -Recurse dist\optima-0.3.0-windows-amd64 C:\optima
 [Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";C:\optima\bin", "User")
 # open a new terminal
 optima --version
@@ -92,7 +92,7 @@ Next: the guides for [Blender](blender.md), [Unity](unity.md) and [Unreal Engine
 ## Use the C++ library
 
 ```cmake
-find_package(optima 0.2 REQUIRED)
+find_package(optima 0.3 REQUIRED)
 target_link_libraries(my_tool PRIVATE optima::optima)
 ```
 

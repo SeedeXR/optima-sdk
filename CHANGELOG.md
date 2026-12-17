@@ -2,6 +2,18 @@
 
 Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
 
+## 0.3.0 (unreleased)
+
+### Changed
+
+- **bytes** `remesh` treats cloth, leaves, bowls and other open parts that enclose nothing and stand alone on their own
+  surface instead of in voxels, and gives them a back joined along the border. The two sides no longer cut each other (a
+  cloth had 2,010 cuts in 1,328 triangles), and borders are up to ten times closer to the original. Parts whose gaps and
+  holes the hole filling closes, that close a body, or that lie close to another stay in the voxels, as before.
+  Holes of about 3 to 8 voxels across are filled less than before. Jagged borders now keep their teeth and need more
+  triangles; a larger `geometricalAccuracy`, which allows more deviation, or a number of triangles limits that.
+  A cloth of a million triangles takes 7 s instead of 1 s at 200 pixels, and half as long as before at 800.
+
 ## 0.2.0 (2026-12-17)
 
 The first version to use: 0.1.0 tears the textures of reduced models. Most outputs differ from it.

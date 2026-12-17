@@ -1,4 +1,5 @@
 // optima - open-source geometry optimisation. Copyright (c) 2026 Seede XR & Contributors. MIT license.
+#include <map>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -2415,4 +2416,168 @@ OPTIMA_TEST(pipeline, only_leaves_are_thinned_out) {
     ss.triangleCount = 1924;
     simplify(tree, out, ss, &trunk);
     CHECK(out.bounds().diagonal() < tree.bounds().diagonal() * Real(1.3));
+}
+
+// Cloth and leaves enclose nothing. Voxels gave them a front and a back that cut each other in hundreds of places.
+OPTIMA_TEST(pipeline, remeshed_sheets_have_two_sides_that_do_not_cut) {
+    Mesh cloth;
+    const int n = 60;
+    for (int y = 0; y <= n; ++y) {
+        for (int x = 0; x <= n; ++x) {
+            const double s = double(x) / n, t = double(y) / n;
+            cloth.addVertex({Real(2 * s - 1), Real(2 * t - 1), Real(0.12 * fp::sin(7 * s + 2 * t) * fp::cos(5 * t))});
+        }
+    }
+    for (int y = 0; y < n; ++y) {
+        for (int x = 0; x < n; ++x) {
+            const Index a = Index(y * (n + 1) + x), material = x < n / 2 ? 0 : 1;
+            cloth.addTriangle(a, a + 1, a + n + 2, material);
+            cloth.addTriangle(a, a + n + 2, a + n + 1, material);
+        }
+    }
+    RemeshSettings rs;
+    rs.onScreenSize = 60;
+    rs.preserveMaterials = true;
+    Mesh out;
+    const RemeshResult r = remesh(cloth, out, rs);
+    CHECK_EQ(validate(out), 0u);
+    CHECK_EQ(r.trianglesAfterReduction, out.triangleCount());
+    auto edgesWithTwo = [](const Mesh& m) {  // and nothing else
+        std::map<std::pair<Index, Index>, int> edges;
+        for (Index c = 0; c < m.indices.size(); ++c) {
+            const Index a = m.indices[c], b = m.indices[c % 3 == 2 ? c - 2 : c + 1];
+            ++edges[{std::min(a, b), std::max(a, b)}];
+        }
+        return std::all_of(edges.begin(), edges.end(), [](const auto& e) { return e.second == 2; });
+    };
+    CHECK(edgesWithTwo(out));
+    CHECK_NEAR(out.surfaceArea() / cloth.surfaceArea(), 2, 0.03);
+    CHECK(measureChange(cloth, out).maxDistance < Real(0.005));
+    size_t cuts = 0;
+    for (Index s = 0; s < out.triangleCount(); ++s) {
+        for (Index t = 0; t < out.triangleCount(); ++t) {
+            const Index *a = &out.indices[s * 3], *b = &out.indices[t * 3];
+            if (std::any_of(a, a + 3, [&](Index v) { return v == b[0] || v == b[1] || v == b[2]; })) continue;
+            for (int k = 0; k < 3; ++k) {
+                const Vec3 p = out.positions[a[k]], q = out.positions[a[(k + 1) % 3]];
+                Real at, u, v;
+                cuts += intersectRayTriangle(p, q - p, out.positions[b[0]], out.positions[b[1]], out.positions[b[2]], at, u, v, false) && at > Real(1e-4) && at < Real(0.9999);
+            }
+        }
+    }
+    CHECK_EQ(cuts, size_t(0));
+    for (Index t = 0; t < out.triangleCount(); ++t) {
+        const Real x = (out.positions[out.indices[t * 3]].x + out.positions[out.indices[t * 3 + 1]].x + out.positions[out.indices[t * 3 + 2]].x) / 3;
+        if (std::fabs(x) > Real(0.01)) CHECK_EQ(out.materials[t], x < 0 ? 0u : 1u);
+    }
+    Mesh welded = out;  // as readers do: the two sides stay apart
+    weldVertices(welded);
+    CHECK(edgesWithTwo(welded));
+
+    // Next to a solid body, the body goes through the voxels. A triangle alone has three borders and no middle.
+    Mesh both = cloth;
+    const Mesh box = [] {
+        Mesh m;
+        for (int i = 0; i < 8; ++i) m.addVertex({Real(i & 1), Real(i >> 1 & 1), Real(3 + (i >> 2))});
+        for (const std::array<Index, 3>& t : {std::array<Index, 3>{0, 2, 3}, {0, 3, 1}, {4, 5, 7}, {4, 7, 6}, {0, 1, 5}, {0, 5, 4}, {2, 6, 7}, {2, 7, 3}, {0, 4, 6}, {0, 6, 2}, {1, 3, 7}, {1, 7, 5}}) m.addTriangle(t[0], t[1], t[2]);
+        return m;
+    }();
+    both.append(box);
+    rs.onScreenSize = 100;
+    rs.maxTriangleCount = 300;
+    remesh(both, out, rs);
+    CHECK(edgesWithTwo(out));
+    CHECK(out.triangleCount() <= 320);
+    CHECK_NEAR(out.surfaceArea(), 2 * cloth.surfaceArea() + 6, 0.3);
+    Mesh one;
+    one.addTriangle(one.addVertex({0, 0, 0}), one.addVertex({1, 0, 0}), one.addVertex({0, 1, 0}));
+    remesh(one, out, {});
+    CHECK_EQ(out.triangleCount(), 2u);
+    CHECK(edgesWithTwo(out));
+}
+
+// A part that closes a gap or a body is no sheet of its own: the voxels have to fill holes as before.
+OPTIMA_TEST(pipeline, remeshing_still_fills_gaps_between_open_parts) {
+    auto plate = [](Mesh& m, Vec3 at, Vec3 x, Vec3 y, int n) {
+        Mesh part;
+        for (int j = 0; j <= n; ++j) for (int i = 0; i <= n; ++i) part.addVertex(at + x * (Real(i) / Real(n)) + y * (Real(j) / Real(n)));
+        for (int j = 0; j < n; ++j) {
+            for (int i = 0; i < n; ++i) {
+                const Index a = Index(j * (n + 1) + i);
+                part.addTriangle(a, a + 1, a + Index(n) + 2);
+                part.addTriangle(a, a + Index(n) + 2, a + Index(n) + 1);
+            }
+        }
+        m.append(part);
+    };
+    auto volume = [](const Mesh& m) {  // of what lies left of x = 3.5
+        double v = 0;
+        for (Index t = 0; t < m.triangleCount(); ++t) if (m.positions[m.indices[t * 3]].x < Real(3.5)) v += double(dot(m.positions[m.indices[t * 3]], cross(m.positions[m.indices[t * 3 + 1]], m.positions[m.indices[t * 3 + 2]]))) / 6;
+        return v;
+    };
+    Mesh out;
+
+    Mesh tiles;  // 3 x 3 tiles, less than a voxel apart
+    for (int y = 0; y < 3; ++y) for (int x = 0; x < 3; ++x) plate(tiles, {Real(x) * Real(1.01), Real(y) * Real(1.01), 0}, {1, 0, 0}, {0, 1, 0}, 10);
+    RemeshSettings rs;
+    rs.voxelSize = Real(0.02);
+    remesh(tiles, out, rs);
+    MeshQuery query;
+    query.build(out);
+    for (Real at = Real(0.05); at < 3; at += Real(0.0317)) {
+        SurfaceHit first, second;
+        CHECK(query.raycast({Real(1.005), at, 1}, {0, 0, -1}, first));
+        CHECK(query.raycast({at, Real(2.015), 1}, {0, 0, -1}, second));
+    }
+
+    Mesh house;  // without a floor, on a ground that closes it
+    plate(house, {0, 0, 0}, {1, 0, 0}, {0, 0, 1}, 4);
+    plate(house, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, 4);
+    plate(house, {1, 1, 0}, {-1, 0, 0}, {0, 0, 1}, 4);
+    plate(house, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, 4);
+    plate(house, {0, 0, 1}, {1, 0, 0}, {0, 1, 0}, 4);
+    weldVertices(house);
+    plate(house, {-2, -2, 0}, {5, 0, 0}, {0, 5, 0}, 33);
+    rs.voxelSize = Real(0.03);
+    remesh(house, out, rs);
+    CHECK(volume(out) > 0.95);
+
+    // The same beside a large body, in which the loss of the house would not show, and on a ground of which only single
+    // vertices are corners of the house.
+    Mesh big = house;
+    Mesh ball;
+    for (int j = 0; j <= 24; ++j) {
+        for (int i = 0; i < 48; ++i) {
+            const double a = 6.283185307179586 * i / 48, b = 3.141592653589793 * j / 24;
+            ball.addVertex({Real(7 + 3 * fp::sin(b) * fp::cos(a)), Real(3 * fp::sin(b) * fp::sin(a)), Real(-3 * fp::cos(b))});
+        }
+    }
+    for (int j = 0; j < 24; ++j) {
+        for (int i = 0; i < 48; ++i) {
+            const Index a = Index(j * 48 + i), b = Index(j * 48 + (i + 1) % 48);
+            ball.addTriangle(a, b, b + 48);
+            ball.addTriangle(a, b + 48, a + 48);
+        }
+    }
+    weldVertices(ball);
+    ball.removeDegenerateTriangles();
+    big.append(ball);
+    rs.voxelSize = Real(0.08);
+    remesh(big, out, rs);
+    CHECK(volume(out) > 0.95);
+
+    Mesh corners;
+    plate(corners, {0, 0, 0}, {1, 0, 0}, {0, 0, 1}, 4);
+    plate(corners, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, 4);
+    plate(corners, {1, 1, 0}, {-1, 0, 0}, {0, 0, 1}, 4);
+    plate(corners, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, 4);
+    plate(corners, {0, 0, 1}, {1, 0, 0}, {0, 1, 0}, 4);
+    plate(corners, {-5, -4, 0}, {8, 0, 0}, {0, 8, 0}, 8);  // edges of length 1, those of the house are 0.25 long
+    rs.voxelSize = Real(0.03);
+    remesh(corners, out, rs);
+    CHECK(volume(out) > 0.95);
+
+    Mesh far;  // coordinates so large that the rim of the grid is rounded away
+    plate(far, {Real(3e6), Real(3e6), Real(3e6)}, {1, 0, 0}, {0, 1, 0}, 4);
+    remesh(far, out, {});
 }

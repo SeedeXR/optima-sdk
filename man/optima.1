@@ -167,6 +167,8 @@ treated in this way.
 .El
 .It Cm remesh Ar mesh Fl o Ar out
 Build a new closed surface around the mesh from voxels, then reduce it.
+Cloth, leaves and other open parts that enclose nothing and stand alone keep their surface
+and border and get a back.
 Use it for scans, intersecting parts and distant proxies.
 UVs are not kept; run
 .Cm atlas

@@ -6,7 +6,7 @@
 bl_info = {
     "name": "optima",
     "author": "Seede XR & Contributors",
-    "version": (0, 2, 0),
+    "version": (0, 3, 0),
     "blender": (4, 2, 0),
     "location": "Object > Reduce with optima",
     "description": "Reduce, unwrap and bake meshes with the optima command-line tool",

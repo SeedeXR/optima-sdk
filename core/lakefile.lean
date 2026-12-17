@@ -14,7 +14,7 @@ locally: `cd proofs && lake build Optima audit && lake exe audit`.
 -/
 
 package «optima_core» where
-  version := v!"0.2.0"
+  version := v!"0.3.0"
 
 /-- Everything the C++ library links against is reachable from these two modules. -/
 @[default_target]

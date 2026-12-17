@@ -4,6 +4,7 @@
 #include "optima/simplify.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <numeric>
@@ -95,8 +96,8 @@ void forEachOverlappedVoxel(const VoxelShell& g, Vec3 a, Vec3 b, Vec3 c, Skip&& 
 }
 
 /// `margin` is a fraction of the voxel size. Without one, a flat face that falls exactly on a voxel
-/// plane can be rounded out of the voxels on both sides and leave a hole in the shell.
-VoxelShell voxelizeSurface(const Mesh& input, Real h, int pad, Real margin) {
+/// plane can be rounded out of the voxels on both sides and leave a hole in the shell. With `like`, the grid is that one.
+VoxelShell voxelizeSurface(const Mesh& input, Real h, int pad, Real margin, const VoxelShell* like = nullptr) {
     const AABB bounds = input.bounds();
     // Cap grid memory safely (~16M voxels max) while preserving aspect ratio.
     const Vec3 extent = bounds.size();
@@ -116,13 +117,15 @@ VoxelShell voxelizeSurface(const Mesh& input, Real h, int pad, Real margin) {
     const uint32_t nz = std::max<uint32_t>(4, uint32_t(std::ceil(extent.z / h)) + uint32_t(2 * pad));
     const Vec3 origin = bounds.mn - Vec3(Real(pad) * h);
 
-    VoxelShell g{nx, ny, nz, h, margin * h, origin, std::vector<uint8_t>(size_t(nx) * ny * nz, 0)};
+    VoxelShell g{nx, ny, nz, h, margin * h, origin, {}};
+    if (like) g = {like->nx, like->ny, like->nz, like->h, like->margin, like->origin, {}};
+    g.surface.assign(size_t(g.nx) * g.ny * g.nz, 0);
     for (Index t = 0; t < input.triangleCount(); ++t) {
         forEachOverlappedVoxel(
             g, input.positions[input.indices[t * 3]], input.positions[input.indices[t * 3 + 1]],
             input.positions[input.indices[t * 3 + 2]], [&](size_t id) { return g.surface[id] != 0; },
             [&](uint32_t x, uint32_t y, uint32_t z) {
-                g.surface[gridIdx(x, y, z, nx, ny)] = 1;
+                g.surface[gridIdx(x, y, z, g.nx, g.ny)] = 1;
                 return true;
             });
     }
@@ -157,16 +160,181 @@ std::vector<uint8_t> floodOutside(const std::vector<uint8_t>& barrier, uint32_t 
     return outside;
 }
 
-}  // namespace
+uint64_t edgeKey(Index a, Index b) { return uint64_t(std::min(a, b)) << 32 | std::max(a, b); }
+Index nextCorner(Index c) { return c % 3 == 2 ? c - 2 : c + 1; }
 
-RemeshResult remesh(const Mesh& input, Mesh& output, const RemeshSettings& settings) {
-    const double t0 = platform::nowSeconds();
-    RemeshResult res{};
-    output.clear();
-    if (input.empty()) {
-        res.seconds = platform::nowSeconds() - t0;
-        return res;
+/// The voxel at a point, but never one at the rim of the grid. Far from the origin, points can be rounded out of it.
+std::array<uint32_t, 3> voxelAt(const VoxelShell& g, Vec3 p) {
+    auto cell = [&](Real at, uint32_t n) { return at >= Real(1) ? (at < Real(n - 2) ? uint32_t(at) : n - 2) : 1u; };
+    const Vec3 at = (p - g.origin) / g.h;
+    return {cell(at.x, g.nx), cell(at.y, g.ny), cell(at.z, g.nz)};
+}
+
+/// Parts that enclose nothing and stand alone, such as cloth, leaves and flags: 1 for each of their triangles, or nothing
+/// at all. Voxels would give them a front and a back that lie on each other and cut each other. In doubt a part is none:
+/// the voxels fill holes and join what is close.
+std::vector<uint8_t> findSheets(const Mesh& welded, const VoxelShell& shell, const std::vector<uint8_t>& solid) {
+    const Index tCount = welded.triangleCount();
+    // Parts hang together through edges. A house whose corners are vertices of the ground is not one part with it.
+    std::vector<Index> part(tCount);
+    std::iota(part.begin(), part.end(), Index{0});
+    auto partOf = [&](Index t) {
+        while (part[t] != t) t = part[t] = part[part[t]];
+        return t;
+    };
+    std::unordered_map<uint64_t, Index> firstAt;  // a triangle of each edge
+    firstAt.reserve(size_t(tCount) * 2);
+    // An edge may have one triangle or two that run along it in opposite directions.
+    std::unordered_map<uint64_t, uint8_t> sides;
+    sides.reserve(size_t(tCount) * 2);
+    for (Index c = 0; c < welded.indices.size(); ++c) {
+        const Index a = welded.indices[c], b = welded.indices[nextCorner(c)];
+        part[partOf(c / 3)] = partOf(firstAt.emplace(edgeKey(a, b), c / 3).first->second);
+        uint8_t& side = sides[edgeKey(a, b)];
+        const uint8_t mine = a < b ? 1 : 2;
+        side = side & mine ? uint8_t(4) : uint8_t(side | mine);  // 4 and more: something else
     }
+    struct Part { double area = 0, touching = 0, sealed = 0; bool open = false, manifold = true; };
+    std::vector<Part> parts(tCount);
+    auto at = [&](uint32_t x, uint32_t y, uint32_t z) { return gridIdx(x, y, z, shell.nx, shell.ny); };
+    auto nextToInside = [&](Vec3 p) {
+        const auto [x, y, z] = voxelAt(shell, p);
+        for (uint32_t k = z - 1; k <= z + 1; ++k) {
+            for (uint32_t j = y - 1; j <= y + 1; ++j) {
+                for (uint32_t i = x - 1; i <= x + 1; ++i) if (solid[at(i, j, k)] && !shell.surface[at(i, j, k)]) return true;
+            }
+        }
+        return false;
+    };
+    // Which part is in each voxel; several parts count as another one for all of them.
+    constexpr Index kSeveral = kInvalidIndex - 1;
+    std::vector<Index> inVoxel(shell.surface.size(), kInvalidIndex);
+    auto forEachVoxel = [&](Index t, const auto& fn) {
+        const Index* c = &welded.indices[size_t(t) * 3];
+        forEachOverlappedVoxel(shell, welded.positions[c[0]], welded.positions[c[1]], welded.positions[c[2]], [](size_t) { return false; },
+                               [&](uint32_t x, uint32_t y, uint32_t z) { fn(inVoxel[at(x, y, z)]); return true; });
+    };
+    for (Index t = 0; t < tCount; ++t) {
+        const Index me = partOf(t);
+        forEachVoxel(t, [&](Index& who) { who = who == kInvalidIndex || who == me ? me : kSeveral; });
+    }
+    std::vector<Vec3> outward(welded.vertexCount());  // at the border, away from the part
+    for (Index t = 0; t < tCount; ++t) {
+        const Index* c = &welded.indices[size_t(t) * 3];
+        const Vec3 p[3] = {welded.positions[c[0]], welded.positions[c[1]], welded.positions[c[2]]};
+        const Index me = partOf(t);
+        Part& mine = parts[me];
+        const double area = double(triangleArea(p[0], p[1], p[2]));
+        mine.area += area;
+        size_t all = 0, shared = 0;
+        forEachVoxel(t, [&](Index who) { ++all; shared += who != me; });
+        if (2 * shared > all || nextToInside((p[0] + p[1] + p[2]) * Real(1.0 / 3.0))) mine.touching += area;
+        const Vec3 normal = normalize(cross(p[1] - p[0], p[2] - p[0]));
+        for (size_t k = 0; k < 3; ++k) {
+            const Index a = c[k], b = c[(k + 1) % 3];
+            const uint8_t side = sides[edgeKey(a, b)];
+            mine.manifold = mine.manifold && side <= 3;
+            if (side >= 3) continue;
+            mine.open = true;
+            const Vec3 out = cross(p[(k + 1) % 3] - p[k], normal);
+            outward[a] += out;
+            outward[b] += out;
+        }
+    }
+    // Two voxels beyond the border there should be nothing. Where the sealing filled something in, it closed a gap. The
+    // direction is that of both ends together, as the teeth of a ragged border point at each other.
+    for (Index c = 0; c < welded.indices.size(); ++c) {
+        const Index a = welded.indices[c], b = welded.indices[nextCorner(c)];
+        if (sides[edgeKey(a, b)] >= 3) continue;
+        const Vec3 from = welded.positions[a], edge = welded.positions[b] - from, beyond = normalize(outward[a] + outward[b]) * (Real(2) * shell.h);
+        const int steps = std::clamp(int(length(edge) / shell.h), 1, 4096);
+        for (int i = 0; i < steps; ++i) {
+            const auto [x, y, z] = voxelAt(shell, from + edge * ((Real(i) + Real(0.5)) / Real(steps)) + beyond);
+            if (solid[at(x, y, z)]) parts[partOf(c / 3)].sealed += double(length(edge)) / steps;
+        }
+    }
+    // A fifth may touch something: a flag its pole, a cape its shoulders. Below eight by eight voxels, parts are better
+    // off in the voxels, which join what is small.
+    const double h = double(shell.h);
+    std::vector<uint8_t> isSheet(tCount, 0);
+    bool any = false;
+    for (Index t = 0; t < tCount; ++t) {
+        const Part& mine = parts[partOf(t)];
+        isSheet[t] = mine.open && mine.manifold && mine.area >= 64 * h * h && mine.touching <= 0.2 * mine.area && mine.sealed <= 2 * h;
+        any = any || isSheet[t];
+    }
+    return any ? isSheet : std::vector<uint8_t>{};
+}
+
+/// Closes a sheet with a back of its own, joined along the border. Every edge then has two triangles, and the two
+/// sides are `apart` from the sheet each, so that welding does not join them.
+void addBack(Mesh& sheet, Real apart) {
+    std::unordered_map<uint64_t, int> uses;
+    for (Index c = 0; c < sheet.indices.size(); ++c) ++uses[edgeKey(sheet.indices[c], sheet.indices[nextCorner(c)])];
+    std::vector<uint8_t> onBorder(sheet.vertexCount(), 0);
+    for (Index c = 0; c < sheet.indices.size(); ++c) {
+        const Index a = sheet.indices[c], b = sheet.indices[nextCorner(c)];
+        if (uses[edgeKey(a, b)] == 1) onBorder[a] = onBorder[b] = 1;
+    }
+    // An inner edge from border to border would belong to front and back: it gets a vertex in the middle.
+    const bool hasMaterials = sheet.materials.size() == sheet.triangleCount();
+    std::unordered_map<uint64_t, Index> middle;
+    Mesh front;
+    front.positions = sheet.positions;
+    for (Index t = 0; t < sheet.triangleCount(); ++t) {
+        std::vector<Index> outline;  // the corners, and the new vertices between them
+        for (size_t k = 0; k < 3; ++k) {
+            const Index a = sheet.indices[size_t(t) * 3 + k], b = sheet.indices[size_t(t) * 3 + (k + 1) % 3];
+            outline.push_back(a);
+            if (!onBorder[a] || !onBorder[b] || uses[edgeKey(a, b)] == 1) continue;
+            const auto [at, fresh] = middle.emplace(edgeKey(a, b), front.vertexCount());
+            if (fresh) front.addVertex((sheet.positions[a] + sheet.positions[b]) * Real(0.5));
+            outline.push_back(at->second);
+        }
+        // From a new vertex, if there is one, a fan has no triangle on a line.
+        size_t from = 0;
+        while (from + 1 < outline.size() && outline[from] < sheet.vertexCount()) ++from;
+        for (size_t k = 1; k + 1 < outline.size(); ++k) {
+            front.indices.insert(front.indices.end(), {outline[from % outline.size()], outline[(from + k) % outline.size()], outline[(from + k + 1) % outline.size()]});
+            if (hasMaterials) front.materials.push_back(sheet.materials[t]);
+        }
+    }
+    const Index old = sheet.vertexCount(), count = front.vertexCount(), tCount = front.triangleCount();
+    std::vector<Vec3> normal(count);
+    for (Index t = 0; t < tCount; ++t) {
+        const Index* c = &front.indices[size_t(t) * 3];
+        const Vec3 n = cross(front.positions[c[1]] - front.positions[c[0]], front.positions[c[2]] - front.positions[c[0]]);
+        for (int k = 0; k < 3; ++k) normal[c[k]] += n;
+    }
+    std::vector<Index> behind(count);
+    for (Index v = 0; v < count; ++v) {
+        behind[v] = v;
+        if (v < old && onBorder[v]) continue;
+        const Vec3 p = front.positions[v], step = normalize(normal[v]) * apart;
+        front.positions[v] = p + step;
+        behind[v] = front.addVertex(p - step);
+    }
+    for (Index t = 0; t < tCount; ++t) {
+        const Index c[3] = {front.indices[size_t(t) * 3], front.indices[size_t(t) * 3 + 1], front.indices[size_t(t) * 3 + 2]};
+        front.indices.insert(front.indices.end(), {behind[c[0]], behind[c[2]], behind[c[1]]});
+    }
+    const std::vector<Index> materials = front.materials;
+    front.materials.insert(front.materials.end(), materials.begin(), materials.end());
+    sheet = std::move(front);
+}
+
+/// The voxels of a model of which some parts were taken out.
+struct Whole {
+    const VoxelShell& shell;
+    const std::vector<uint8_t>& solid;
+};
+
+/// Remeshes. For the rest of a model it returns false, with an empty output, when the missing parts had closed a body.
+bool remeshIf(const Mesh& input, Mesh& output, const RemeshSettings& settings, const Whole* whole, RemeshResult& res) {
+    const double t0 = platform::nowSeconds();
+    res = {};
+    output.clear();
+    if (input.empty()) return true;
 
     const AABB bounds = input.bounds();
     const Real diag = std::max(bounds.diagonal(), Real(1e-6));
@@ -191,7 +359,7 @@ RemeshResult remesh(const Mesh& input, Mesh& output, const RemeshSettings& setti
                                                                     : 3;
 
     // 1. Conservative surface voxelisation.
-    const VoxelShell shell = voxelizeSurface(input, h, pad, kVoxelMargin);
+    const VoxelShell shell = voxelizeSurface(input, h, pad, kVoxelMargin, whole ? &whole->shell : nullptr);
     h = shell.h;
     const uint32_t nx = shell.nx, ny = shell.ny, nz = shell.nz;
     const Vec3 origin = shell.origin;
@@ -243,6 +411,81 @@ RemeshResult remesh(const Mesh& input, Mesh& output, const RemeshSettings& setti
             for (uint32_t x = 0; x < nx; ++x)
                 if (x == 0 || y == 0 || z == 0 || x + 1 == nx || y + 1 == ny || z + 1 == nz)
                     solid[gridIdx(x, y, z, nx, ny)] = 0;
+
+    if (whole) {  // what was inside and touches this surface has to stay inside, but for a few voxels in corners
+        size_t lost = 0;
+        for (uint32_t z = 1; z + 1 < nz; ++z) {
+            for (uint32_t y = 1; y + 1 < ny; ++y) {
+                for (uint32_t x = 1; x + 1 < nx; ++x) {
+                    const size_t i = gridIdx(x, y, z, nx, ny), row = nx, layer = size_t(nx) * ny;
+                    if (solid[i] || !whole->solid[i] || whole->shell.surface[i]) continue;
+                    lost += surface[i - 1] || surface[i + 1] || surface[i - row] || surface[i + row] || surface[i - layer] || surface[i + layer];
+                }
+            }
+        }
+        if (lost > 64) return false;
+    }
+
+    // Far enough for the precision of the coordinates and for the default weld distance.
+    const Real reach = std::max({std::fabs(bounds.mn.x), std::fabs(bounds.mn.y), std::fabs(bounds.mn.z),
+                                 std::fabs(bounds.mx.x), std::fabs(bounds.mx.y), std::fabs(bounds.mx.z)});
+    const Real apart = std::min(Real(0.2) * h, std::max({Real(0.02) * h, Real(1e-6) * reach, Real(4e-6) * diag}));
+    auto deviation = [&](Real accuracy) { return Real(settings.maxTriangleCount > 0 ? 0.5 : 0.15) * h * accuracy; };  // shape first, unless a number is asked for
+
+    // Parts that enclose nothing are reduced as they are and get a back of their own. The rest goes on without them.
+    if (settings.side == RemeshSide::Outside) {
+        Mesh welded;
+        welded.positions = input.positions;
+        welded.indices = input.indices;
+        if (settings.preserveMaterials && input.materials.size() == input.triangleCount()) welded.materials = input.materials;
+        weldVertices(welded);
+        if (const std::vector<uint8_t> isSheet = findSheets(welded, shell, solid); !isSheet.empty()) {
+            auto take = [&](uint8_t which) {
+                Mesh m;
+                std::vector<Index> number(welded.vertexCount(), kInvalidIndex);
+                for (Index t = 0; t < welded.triangleCount(); ++t) {
+                    if (isSheet[t] != which) continue;
+                    for (size_t k = 0; k < 3; ++k) {
+                        const Index v = welded.indices[size_t(t) * 3 + k];
+                        if (number[v] == kInvalidIndex) number[v] = m.addVertex(welded.positions[v]);
+                        m.indices.push_back(number[v]);
+                    }
+                    if (!welded.materials.empty()) m.materials.push_back(welded.materials[t]);
+                }
+                return m;
+            };
+            const Mesh sheets = take(1), rest = take(0);
+            RemeshSettings others = settings;
+            if (settings.maxTriangleCount > 0) {  // shared out by area, of which a sheet has twice as much
+                const double area = double(rest.surfaceArea());
+                others.maxTriangleCount = std::max(4u, uint32_t(double(settings.maxTriangleCount) * area / (area + 2 * double(sheets.surfaceArea()))));
+            }
+            // A sheet can close a body, as the ground does with a house that has no floor. Then it stays with it.
+            const Whole all{shell, solid};
+            RemeshResult inner;
+            if (remeshIf(rest, output, others, &all, inner)) {
+                SimplifySettings ss;
+                ss.useTriangleRatio = false;
+                ss.useMaxDeviation = settings.geometricalAccuracy > Real(0) || settings.maxTriangleCount == 0;
+                ss.maxDeviation = deviation(settings.geometricalAccuracy > Real(0) ? settings.geometricalAccuracy : Real(1));
+                ss.deviationMode = DeviationMode::Exact;
+                ss.stopCondition = StopCondition::Any;
+                ss.useTriangleCount = settings.maxTriangleCount > 0;
+                ss.triangleCount = settings.maxTriangleCount > output.triangleCount() + 2 ? (settings.maxTriangleCount - output.triangleCount()) / 2 : 1;
+                Mesh reduced;
+                simplify(sheets, reduced, ss);
+                reduced.corner.clear();
+                addBack(reduced, apart / 2);
+                computeNormals(reduced);
+                if (output.empty()) output = std::move(reduced);
+                else output.append(reduced);
+                res.trianglesExtracted = inner.trianglesExtracted + sheets.triangleCount();
+                res.trianglesAfterReduction = output.triangleCount();
+                res.seconds = platform::nowSeconds() - t0;
+                return true;
+            }
+        }
+    }
 
     // Solid voxels that touch only along an edge or at a corner must not share vertices there, or the
     // edge gets four triangles. Around a grid corner, every group of solid voxels connected through faces
@@ -312,10 +555,6 @@ RemeshResult remesh(const Mesh& input, Mesh& output, const RemeshSettings& setti
     std::unordered_map<size_t, Index> cornerVert;
     cornerVert.reserve(totalVoxels / 8 + 64);
 
-    // Far enough for the precision of the coordinates and for the default weld distance.
-    const Real reach = std::max({std::fabs(bounds.mn.x), std::fabs(bounds.mn.y), std::fabs(bounds.mn.z),
-                                 std::fabs(bounds.mx.x), std::fabs(bounds.mx.y), std::fabs(bounds.mx.z)});
-    const Real apart = std::min(Real(0.2) * h, std::max({Real(0.02) * h, Real(1e-6) * reach, Real(4e-6) * diag}));
     size_t owner = 0;  // the solid voxel whose faces are being written
     auto getCorner = [&](uint32_t cx, uint32_t cy, uint32_t cz) -> Index {
         uint32_t around = 0;
@@ -398,7 +637,7 @@ RemeshResult remesh(const Mesh& input, Mesh& output, const RemeshSettings& setti
     res.trianglesExtracted = extracted.triangleCount();
     if (extracted.empty()) {
         res.seconds = platform::nowSeconds() - t0;
-        return res;
+        return true;
     }
 
     auto assignMaterials = [&](Mesh& m) {
@@ -421,8 +660,7 @@ RemeshResult remesh(const Mesh& input, Mesh& output, const RemeshSettings& setti
         ss.useTriangleCount = settings.maxTriangleCount > 0;
         ss.triangleCount = settings.maxTriangleCount;
         ss.useMaxDeviation = settings.geometricalAccuracy > Real(0);
-        // Shape goes first, unless a number of triangles is asked for.
-        ss.maxDeviation = Real(settings.maxTriangleCount > 0 ? 0.5 : 0.15) * h * settings.geometricalAccuracy;
+        ss.maxDeviation = deviation(settings.geometricalAccuracy);
         ss.deviationMode = DeviationMode::Exact;
         ss.stopCondition = StopCondition::Any;
         ss.recomputeNormals = true;
@@ -435,6 +673,14 @@ RemeshResult remesh(const Mesh& input, Mesh& output, const RemeshSettings& setti
     assignMaterials(output);
     res.trianglesAfterReduction = output.triangleCount();
     res.seconds = platform::nowSeconds() - t0;
+    return true;
+}
+
+}  // namespace
+
+RemeshResult remesh(const Mesh& input, Mesh& output, const RemeshSettings& settings) {
+    RemeshResult res;
+    remeshIf(input, output, settings, nullptr, res);
     return res;
 }
 

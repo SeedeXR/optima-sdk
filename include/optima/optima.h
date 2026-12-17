@@ -17,9 +17,9 @@
 #include "optima/spatial.h"
 
 #define OPTIMA_VERSION_MAJOR 0
-#define OPTIMA_VERSION_MINOR 2
+#define OPTIMA_VERSION_MINOR 3
 #define OPTIMA_VERSION_PATCH 0
 
 namespace optima {
-inline constexpr const char* versionString() { return "0.2.0"; }
+inline constexpr const char* versionString() { return "0.3.0"; }
 }  // namespace optima
