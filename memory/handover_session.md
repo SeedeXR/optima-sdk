@@ -34,6 +34,7 @@ Items in `todo.md` are approved, including those that change output bytes; each 
 | 18:00:49 | R16: remeshed sheets no longer cut themselves. No new way to extract surfaces was needed: what encloses nothing is left to the simplifier |
 | 20:22:01 | R3: the native queue saves about a sixth of the time on large models on macOS, little on Linux, and keeps the order of the proved one, also among equal keys; a test now checks that order. Standard headers: MSVC brings none along by accident, so check each `std::` name for its header before a push |
 | 21:13:09 | R4: occlusion rays on nodes of four boxes, made for that bake only, so that no other output and no other memory changes. `raycast` with a limit misses a flat surface exactly at the limit; left as it is, `OcclusionQuery` counts it |
+| 22:30:43 | JPEG reader (`src/jpeg.cpp`), needed before materials can be combined: most textures are JPEG. Compared with `djpeg -dct int`: 798 files identical here and 4,332 of 4,384 in the review; the other 52 have no fine passes, and djpeg smooths those |
 
 ---
 

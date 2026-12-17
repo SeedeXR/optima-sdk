@@ -4,6 +4,12 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
 
 ## 0.3.0 (unreleased)
 
+### Added
+
+- JPEG images can be read, baseline and progressive, with the pixels of the reference decoder (`bake --color-in`, `loadImage`).
+  Not CMYK, 12 bits, or arithmetic coding. Progressive files without their fine passes are read without the smoothing
+  that the reference decoder adds.
+
 ### Changed
 
 - **bytes** `remesh` treats cloth, leaves, bowls and other open parts that enclose nothing and stand alone on their own

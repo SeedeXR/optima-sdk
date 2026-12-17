@@ -63,7 +63,8 @@ None was requested; listed so that the distance to large commercial tools is kno
   reducers~~: only useful inside remeshing and billboards
 - [x] ~~Remeshing with surface displacement.~~ The signed distance was +0.24 voxels everywhere, 90 to 97% of the whole
   error. The cause was a clamp; without it nothing is left to displace (2026-12-17)
-- [ ] Aggregation of several meshes and materials into one
+- [ ] Aggregation of several meshes and materials into one. Plan: one set of textures for the new UVs of a model, from all its
+  materials (colour, normals, roughness, metal, glow, occlusion), written with `bake ... -o`. Done: JPEG can be read (2026-12-17)
 - [x] Removal of enclosed triangles (`repair --remove-interior`, 2026-12-17)
 - [ ] View-based hidden-triangle removal, occlusion meshes, billboards, impostors
 - [x] As-rigid-as-possible parameterization (R6, `src/unwrap.cpp`, 2026-12-17)

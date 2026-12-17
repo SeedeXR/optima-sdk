@@ -12,6 +12,8 @@
 
 namespace optima {
 
+bool decodeJpeg(const uint8_t* data, size_t size, Image& out, std::string* error);  // src/jpeg.cpp
+
 // ---------------------------------------------------------------- Image
 
 Image::Image(uint32_t w, uint32_t h, uint32_t ch, SampleType t)
@@ -606,6 +608,7 @@ ImageFormat detectImageFormat(const uint8_t* data, size_t size) {
     static constexpr uint8_t kPngSig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
     if (size >= 8 && std::memcmp(data, kPngSig, 8) == 0) return ImageFormat::PNG;
     if (data[0] == 'B' && data[1] == 'M' && size >= 54) return ImageFormat::BMP;
+    if (data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF) return ImageFormat::JPEG;
     if (size >= 18) {
         uint8_t imgType = data[2];
         uint8_t bpp = data[16];
@@ -622,6 +625,7 @@ const char* imageFormatName(ImageFormat f) {
         case ImageFormat::PNG: return "PNG";
         case ImageFormat::TGA: return "TGA";
         case ImageFormat::BMP: return "BMP";
+        case ImageFormat::JPEG: return "JPEG";
         default: return "Unknown";
     }
 }
@@ -1167,6 +1171,7 @@ bool loadImage(const uint8_t* data, size_t size, Image& out, const ImageLoadOpti
         case ImageFormat::PNG: ok = decodePng(data, size, out, error); break;
         case ImageFormat::TGA: ok = decodeTga(data, size, out, error); break;
         case ImageFormat::BMP: ok = decodeBmp(data, size, out, error); break;
+        case ImageFormat::JPEG: ok = decodeJpeg(data, size, out, error); break;
         default:
             if (error) *error = "unknown image format";
             return false;

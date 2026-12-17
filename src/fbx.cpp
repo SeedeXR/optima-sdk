@@ -82,7 +82,7 @@ std::string baseName(const std::string& path) {
     return slash == std::string::npos ? path : path.substr(slash + 1);
 }
 
-/// The texels with four channels, for PNG, TGA and BMP; empty for others.
+/// The texels with four channels; empty for files that cannot be decoded here.
 Image texels(const Bytes& bytes) {
     Image image;
     std::string error;
