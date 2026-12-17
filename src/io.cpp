@@ -1,6 +1,7 @@
 // optima - open-source geometry optimisation (reduction, remeshing, baking, LODs).
 // Copyright (c) 2026 Seede XR & Contributors. Licensed under the MIT license (see LICENSE).
 #include "optima/io.h"
+#include "optima/optima.h"  // versionString
 
 #include <algorithm>
 #include <cctype>
@@ -1620,7 +1621,7 @@ bool saveGltfOrGlb(const Mesh& mesh, const MeshSaveOptions& options, bool asGlb,
     Json root = Json::object();
     Json asset = Json::object();
     asset.set("version", Json::string("2.0"));
-    asset.set("generator", Json::string("optima 0.1.0"));
+    asset.set("generator", Json::string(std::string("optima ") + versionString()));
     root.set("asset", std::move(asset));
     root.set("scene", Json::number_(0));
 

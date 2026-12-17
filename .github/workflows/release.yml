@@ -1,6 +1,6 @@
 name: Release
 
-# git tag v0.1.0 && git push origin v0.1.0  ->  a draft release with one package per platform.
+# git tag "v$(cat VERSION)" && git push origin "v$(cat VERSION)"  ->  a draft release with one package per platform.
 on:
   push:
     tags: ["v*"]
@@ -16,9 +16,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-      - name: The tag must match the version in CMakeLists.txt
+      - name: The tag must match VERSION
         shell: bash
-        run: grep -q "^project(optima VERSION ${GITHUB_REF_NAME#v} " CMakeLists.txt
+        run: test "$GITHUB_REF_NAME" = "v$(cat VERSION)"
       - if: runner.os != 'Windows'
         run: scripts/build.sh
       - if: runner.os == 'Windows'
@@ -42,4 +42,4 @@ jobs:
           merge-multiple: true
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft --generate-notes --title "optima ${GITHUB_REF_NAME#v}"

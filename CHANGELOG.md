@@ -2,6 +2,13 @@
 
 Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
 
+## 0.2.0 (unreleased)
+
+### Added
+
+- `VERSION` is the one place that states the version. Builds, packages, exported files and releases read it;
+  `scripts/version.py <new>` changes it everywhere, and CI checks that nothing disagrees.
+
 ## 0.1.0 (2026-12-17)
 
 First release: simplification, remeshing, atlases, bakes, LOD chains, JSON pipelines, OBJ, PLY, STL,

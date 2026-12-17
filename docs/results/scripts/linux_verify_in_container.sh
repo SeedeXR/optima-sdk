@@ -15,7 +15,7 @@ echo "kernel=$(uname -srm) g++=$(g++ --version | head -n 1 | awk '{print $NF}') 
 
 # The repository tree without build artifacts, copied from the read-only mount.
 rm -rf /tmp/optima && mkdir -p /tmp/optima
-cp -a /src/core /src/include /src/src /src/cli /src/tests /src/benches /src/cmake /src/CMakeLists.txt /tmp/optima/
+cp -a /src/core /src/include /src/src /src/cli /src/tests /src/benches /src/cmake /src/CMakeLists.txt /src/VERSION /tmp/optima/
 rm -rf /tmp/optima/core/.lake
 
 verdict() {

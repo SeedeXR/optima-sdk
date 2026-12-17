@@ -15,7 +15,7 @@ case "${1:-}" in
     *)      sed -n '2,8p' "$0"; exit 2 ;;
 esac
 
-version=$(sed -n 's/^project(optima VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+version=$(cat VERSION)
 os=$(uname -s | tr '[:upper:]' '[:lower:]'); [ "$os" = darwin ] && os=macos
 name="optima-$version-$os-$(uname -m)$suffix"
 build="build-package$suffix"

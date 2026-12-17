@@ -77,4 +77,4 @@ flowchart LR
 | A public header | `tests/consumer/`, `CHANGELOG.md` |
 | The heap | `core/`, `proofs/`, native heap in `verified.cpp`, `tests/test_queue.cpp` |
 | Anything that changes output bytes | fixed hashes in tests, `docs/results/`, `CHANGELOG.md` |
-| The version | `CMakeLists.txt` and `include/optima/optima.h` (CMake checks they agree) |
+| The version | Only `VERSION`, with `scripts/version.py <new>`; it updates and checks the rest |

@@ -5,6 +5,20 @@ decisions with reasons, findings, open, next.
 
 ---
 
+## Session 2026-12-17, 09:57:20 to open
+
+**Goal.** Owner: "proceed with other todo items ... keep building until you exhaust". One item per branch.
+Items in `todo.md` are approved, including those that change output bytes; each change is marked in
+`CHANGELOG.md`.
+
+**Done**
+
+| Time | What |
+|---|---|
+| 09:57:20 | `VERSION` file, `scripts/version.py`; `main` is 0.2.0 |
+
+---
+
 ## Session 2026-12-17, 00:31:00 to 03:11:37
 
 **Goal.** Turn the finished engine into a clean, installable, documented repository; review; push.

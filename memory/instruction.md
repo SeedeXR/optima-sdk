@@ -84,9 +84,10 @@ CI calls the scripts in `scripts/`, so a failure can be repeated locally with on
 
 ## 8. Release
 
-1. Set the version in `CMakeLists.txt` and `include/optima/optima.h`; date the `CHANGELOG.md` entry.
+1. `scripts/version.py 0.2.0` sets `VERSION` and every file that repeats it; date the `CHANGELOG.md` entry.
 2. `scripts/verify.sh --proofs`.
-3. Merge to `main`, wait for CI, then tag: `git tag v0.1.0 && git push origin v0.1.0`.
+3. Merge to `main`, wait for CI, then tag: `git tag "v$(cat VERSION)" && git push origin "v$(cat VERSION)"`. The release
+   workflow refuses a tag that differs from `VERSION`.
 4. Review the draft release and publish it.
 
 ## 9. Git

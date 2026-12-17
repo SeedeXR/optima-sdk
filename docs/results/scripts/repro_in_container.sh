@@ -11,7 +11,7 @@ apt-get install -y -qq cmake ninja-build g++ clang libc++-dev libc++abi-dev libc
 echo "apt_rc=$? kernel=$(uname -srm)"
 
 rm -rf /tmp/optima && mkdir -p /tmp/optima
-cp -a /src/include /src/src /src/cli /src/CMakeLists.txt /tmp/optima/
+cp -a /src/include /src/src /src/cli /src/CMakeLists.txt /src/VERSION /tmp/optima/
 
 extra="${EXTRA_CXXFLAGS:-}"   # optional extra compiler flags, identical for every toolchain
 for tc in gcc clang clang-libcxx; do

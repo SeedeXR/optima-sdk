@@ -13,7 +13,7 @@ function Invoke-Checked {
     if ($LASTEXITCODE -ne 0) { throw "$command failed with exit code $LASTEXITCODE" }
 }
 
-$version = [regex]::Match((Get-Content CMakeLists.txt -Raw), 'project\(optima VERSION ([0-9.]+)').Groups[1].Value
+$version = (Get-Content VERSION -Raw).Trim()
 $name = "optima-$version-windows-$($env:PROCESSOR_ARCHITECTURE.ToLower())"
 $build = "build-package"
 

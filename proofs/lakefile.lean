@@ -14,7 +14,7 @@ audited theorem depends on.
 -/
 
 package «optima» where
-  version := v!"0.1.0"
+  version := v!"0.2.0"
 
 /-- All proof modules. -/
 @[default_target]

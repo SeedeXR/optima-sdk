@@ -1,9 +1,11 @@
 cmake_minimum_required(VERSION 3.21)
-project(optima VERSION 0.1.0 LANGUAGES C CXX)
+file(STRINGS VERSION OPTIMA_VERSION LIMIT_COUNT 1)  # the one place that states the version
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS VERSION)
+project(optima VERSION ${OPTIMA_VERSION} LANGUAGES C CXX)
 
 file(STRINGS include/optima/optima.h OPTIMA_HEADER_VERSION REGEX "return \"[0-9.]+\"")
 if(NOT OPTIMA_HEADER_VERSION MATCHES "\"${PROJECT_VERSION}\"")
-    message(FATAL_ERROR "include/optima/optima.h does not state version ${PROJECT_VERSION}")
+    message(FATAL_ERROR "include/optima/optima.h does not state version ${PROJECT_VERSION}: run scripts/version.py ${PROJECT_VERSION}")
 endif()
 
 set(CMAKE_CXX_STANDARD 20)

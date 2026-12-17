@@ -64,6 +64,7 @@ proofs_check() {
     (cd proofs && { lake exe cache get || true; } && lake build Optima audit && lake exe audit)
 }
 
+if command -v python3 >/dev/null; then check version python3 scripts/version.py; else echo "skipped version (no python3)"; fi
 check native build_and_test build -DCMAKE_BUILD_TYPE=Release -DOPTIMA_WITH_LEAN=OFF
 check package package_check
 if command -v mandoc >/dev/null; then check manual manual_check; else echo "skipped manual (no mandoc)"; fi

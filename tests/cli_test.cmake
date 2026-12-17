@@ -7,6 +7,9 @@ cmake_minimum_required(VERSION 3.21)
 file(REMOVE_RECURSE "${WORK}")
 file(MAKE_DIRECTORY "${WORK}")
 
+file(STRINGS "${CMAKE_CURRENT_LIST_DIR}/../VERSION" version LIMIT_COUNT 1)
+string(HEX "optima ${version}" generator_hex)
+
 # run(<expected exit code> <regex for stdout+stderr> <arguments...>)
 function(run expected regex)
     execute_process(COMMAND "${OPTIMA}" ${ARGN} WORKING_DIRECTORY "${WORK}"
@@ -22,7 +25,17 @@ function(same_bytes file expected)
         message(SEND_ERROR "${file} was not written")
         return()
     endif()
-    file(SHA256 "${WORK}/${file}" hash)
+    if(file MATCHES "\\.glb$")
+        # A .glb states the version that wrote it. Leave that out, and the lengths and the padding that
+        # depend on it (the first 20 bytes, and the spaces before the binary chunk), or each release would
+        # change the hash.
+        file(READ "${WORK}/${file}" bytes OFFSET 20 HEX)
+        string(REPLACE "${generator_hex}" "" bytes "${bytes}")
+        string(REGEX REPLACE "7d(20)*(........42494e00)" "7d\\2" bytes "${bytes}")
+        string(SHA256 hash "${bytes}")
+    else()
+        file(SHA256 "${WORK}/${file}" hash)
+    endif()
     string(SUBSTRING "${hash}" 0 16 hash)
     if(CHECK_HASHES AND NOT hash STREQUAL expected)
         message(SEND_ERROR "${file}: sha256 ${hash}..., expected ${expected}...")
@@ -95,7 +108,7 @@ file(WRITE "${WORK}/bad_atlas.json" [=[{"input": "soup.obj", "stages": [{"type":
 file(WRITE "${WORK}/bad_stage.json" [=[{"input": "in.obj", "stages": [{"type": "polish"}]}]=])
 
 # ---- every command works
-run(0 "optima [0-9]+\\.[0-9]+\\.[0-9]+ \\((native|lean-verified)\\)" --version)
+run(0 "^optima ${version} \\((native|lean-verified)\\)" --version)
 run(0 "Usage: optima" --help)
 run(0 "Usage: optima" simplify --help)
 run(0 "\"hardwareThreads\"" platform)
@@ -117,16 +130,16 @@ run(0 "lod_lod1.glb" lod in.obj --ratios 0.5,0.25 --prefix lod)
 run(0 "\"outputTriangles\": 57[56]" pipeline spec.json)
 
 # ---- the same bytes everywhere
-same_bytes(low.glb 9be3c83ad75e83ba)
-same_bytes(low_native.glb 9be3c83ad75e83ba)
+same_bytes(low.glb f9f8b62e5237396e)
+same_bytes(low_native.glb f9f8b62e5237396e)
 same_bytes(deviation.obj 2bbb154f994adc0f)
 same_bytes(remeshed.stl 831c0698f73a7120)
-same_bytes(unwrapped.glb b75e51d751e7aec0)
+same_bytes(unwrapped.glb 90b661711dcbad44)
 same_bytes(normal.png be3741dc65eee0e4)
 same_bytes(ao.png c6ac0e133182af71)
-same_bytes(lod_lod1.glb 9be3c83ad75e83ba)
-same_bytes(piped.glb 26aee4c60c6c98a4)
-same_bytes(piped_lod.glb 2cb6cf1b9c13956d)
+same_bytes(lod_lod1.glb f9f8b62e5237396e)
+same_bytes(piped.glb 116dee7862378949)
+same_bytes(piped_lod.glb aac4cdce6d00bbd8)
 
 # ---- mistakes are refused, with a message and without an output file
 run(1 "unknown command: polish" polish in.obj)

@@ -18,6 +18,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+      - run: scripts/version.py
       - run: shellcheck --severity=warning scripts/*.sh
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq mandoc
       - name: Manual page

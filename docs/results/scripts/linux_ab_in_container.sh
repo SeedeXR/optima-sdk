@@ -24,7 +24,7 @@ esac >/dev/null 2>&1
 echo "experiment=$EXP apt_rc=$? kernel=$(uname -srm)"
 
 rm -rf /tmp/optima && mkdir -p /tmp/optima
-cp -a /src/include /src/src /src/cli /src/tests /src/benches /src/CMakeLists.txt /tmp/optima/
+cp -a /src/include /src/src /src/cli /src/tests /src/benches /src/CMakeLists.txt /src/VERSION /tmp/optima/
 
 # build <name> <c compiler> <c++ compiler> [extra cmake arguments...]
 build() {
