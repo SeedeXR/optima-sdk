@@ -1,5 +1,5 @@
 // optima - open-source geometry optimisation (reduction, remeshing, baking, LODs).
-// Copyright (c) 2026 optima contributors. Licensed under the MIT license (see LICENSE).
+// Copyright (c) 2026 Seede XR & Contributors. Licensed under the MIT license (see LICENSE).
 #include "optima/simplify.h"
 
 #include <algorithm>

@@ -35,6 +35,7 @@ decisions with reasons, findings, open, next.
 | 03:39:52 | Interior removal decides per connected part: by distance alone it deleted visible triangles in narrow pits |
 | 06:48:18 | Exact deviation limit holds both ways; flat areas coarsen evenly and over 100 times faster |
 | 07:42:22 | Remeshed edges always have two triangles (cause found by the research session) |
+| 08:51:41 | Copyright name unified, v0.1.0 prepared; the owner approved both |
 
 **Decisions**
 
@@ -65,6 +66,6 @@ this on 2026-12-17. Next in that list: displacement and opacity bakes, aggregati
   with an independent test and fixed.
 - Unreal's `-run=pythonscript` has no editor subsystems; use `-ExecutePythonScript`.
 
-**Open.** See `todo.md`: D1, D5, P1, V5, V6, V8 to V10.
+**Open.** See `todo.md`: D1, D5, V5, V6, V8 to V10, R11.
 
-**Next.** Decide P1, then tag `v0.1.0`; that is the first run of `release.yml`.
+**Next.** The owner checks and publishes the draft release v0.1.0. Then: displacement and opacity bakes.

@@ -1,4 +1,4 @@
-// optima - open-source geometry optimisation. Copyright (c) 2026 optima contributors. MIT license.
+// optima - open-source geometry optimisation. Copyright (c) 2026 Seede XR & Contributors. MIT license.
 #include <chrono>
 #include <cstring>
 #include <exception>

@@ -1,5 +1,5 @@
 // optima - open-source geometry optimisation (reduction, remeshing, baking, LODs).
-// Copyright (c) 2026 optima contributors. Licensed under the MIT license (see LICENSE).
+// Copyright (c) 2026 Seede XR & Contributors. Licensed under the MIT license (see LICENSE).
 //
 // Headless Unity import verification for optima outputs. See examples/dcc/README.md:
 //   1. Copy this file into <unity_project>/Assets/Editor/.

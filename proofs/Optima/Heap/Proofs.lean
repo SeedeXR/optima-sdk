@@ -1,5 +1,5 @@
 /-
-Copyright (c) 2026 optima contributors. MIT license.
+Copyright (c) 2026 Seede XR & Contributors. MIT license.
 
 # Proofs for the binary min-heap
 

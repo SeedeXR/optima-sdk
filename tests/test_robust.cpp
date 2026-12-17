@@ -1,4 +1,4 @@
-// optima - open-source geometry optimisation. Copyright (c) 2026 optima contributors. MIT license.
+// optima - open-source geometry optimisation. Copyright (c) 2026 Seede XR & Contributors. MIT license.
 //
 // Hostile and damaged files: a decoder must either fail with a message or return a mesh or image
 // the engine can work on. Run under ASan + UBSan (scripts/verify.sh) these also catch silent

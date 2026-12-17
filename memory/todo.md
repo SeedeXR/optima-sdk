@@ -22,8 +22,7 @@
 - [ ] **D5 Huge pages and memory-mapped input.** `platform::adviseHugePages()` and `platform::FileView`
   exist and nothing calls them. Measure inputs of several million triangles first, or delete them.
 - [ ] **D6 `/site-usage`.** Needs a sign-in only the owner can do. Unrelated to this repository.
-- [ ] **P1 One copyright holder.** `LICENSE` names Seede XR & Contributors, the source files name "optima
-  contributors".
+- [x] **P1 One copyright holder.** Seede XR & Contributors, in `LICENSE` and every source file (owner, 2026-12-17).
 
 ## 2. Verification gaps
 

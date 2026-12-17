@@ -5,7 +5,7 @@
 # path of the optima executable. Use: Object > Reduce with optima.
 bl_info = {
     "name": "optima",
-    "author": "optima contributors",
+    "author": "Seede XR & Contributors",
     "version": (0, 1, 0),
     "blender": (4, 2, 0),
     "location": "Object > Reduce with optima",

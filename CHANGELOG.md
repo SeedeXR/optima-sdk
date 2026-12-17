@@ -2,7 +2,7 @@
 
 Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-17)
 
 First release: simplification, remeshing, atlases, bakes, LOD chains, JSON pipelines, OBJ, PLY, STL,
 glTF and GLB, and a priority queue verified in Lean 4.
