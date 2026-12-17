@@ -56,3 +56,7 @@ session and quote minima. 5. Store the log under `docs/results/`. Report losses 
 
 Publishing or pushing without a standing instruction, deleting something you did not create, changing
 engine output bytes, weakening a proof or an axiom audit, or adding a third-party dependency.
+
+Standing permission from the owner (2026-12-17), until v0.1.0 is tagged: bug fixes that change output
+bytes may be pushed after a failing test, code review, complexity review, new recorded hashes and a
+`CHANGELOG.md` entry. Features and everything else above still need a question.

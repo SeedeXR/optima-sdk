@@ -5,7 +5,7 @@ decisions with reasons, findings, open, next.
 
 ---
 
-## Session 2026-12-17, 00:31:00 to 01:43:25 (second push)
+## Session 2026-12-17, 00:31:00 to 03:11:37
 
 **Goal.** Turn the finished engine into a clean, installable, documented repository; review; push.
 
@@ -31,6 +31,7 @@ decisions with reasons, findings, open, next.
 | 02:10:59 | Mirrored glTF nodes loaded inside out: reported by the research session, reproduced, fixed with a test |
 | 02:31:32 | Simplifier fix for recycled edge ids, with new recorded hashes, matrix and benchmarks |
 | 02:48:36 | `repair --t-junctions` and `--remove-interior`, off by default, byte-neutral for everything else |
+| 03:11:37 | Hollow remeshed models fixed (found while reviewing interior removal) |
 
 **Decisions**
 
