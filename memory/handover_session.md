@@ -29,6 +29,7 @@ Items in `todo.md` are approved, including those that change output bytes; each 
 | 12:55:47 | Remeshing no longer inflates: corners of the voxel grid were held back a quarter of a voxel outside. Found by measuring the signed distance, which was an open item. Trying to pull tipped faces back made it worse and is not in. |
 | 13:20:20 | V6 and V8 closed. The audit of text formats found two defects: too few digits, and files that could not be read under a locale with a decimal comma. |
 | 13:27:01 | R14: watertight rays. |
+| 15:20:35 | R17: thin fins no longer vanish in one collapse. Cause and generator from the research session; the price was derived, not tuned (a sixth of area times distance squared) |
 
 ---
 

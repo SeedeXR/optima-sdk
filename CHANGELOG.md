@@ -86,6 +86,8 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
   and every bake was wrong there.
 - **bytes** Rays no longer slip between neighbouring triangles. Aimed at a vertex from far away, up to 8%
   used to.
+- **bytes** Thin fins, wings and blades no longer vanish in one step when few triangles are left. The tip could slide to the
+  root inside the plane of the fin at hardly any cost; a collapse now also pays for the surface that it takes away.
 
 ## 0.1.0 (2026-12-17)
 

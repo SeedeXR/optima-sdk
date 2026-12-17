@@ -1036,6 +1036,43 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
         }
         return deviation;
     };
+    // What a collapse takes away. The quadric only knows planes: the tip of a thin fin may slide down to its root inside
+    // the plane of the fin, at hardly any cost, and the fin is gone. So this looks from the two old positions to the
+    // surface that remains. Around each, the surface moves by that distance in the middle and by nothing at its rim, and
+    // the integral of its square is a sixth of area times distance squared.
+    auto priceOfLoss = [&](const Move& m, const Move& partner, double cost) -> double {
+        const double weight = double(std::max(settings.geometryImportance, Real(1e-4))) * std::max({vWeight[m.u], vWeight[m.v], vWeight[partner.u], vWeight[partner.v]}) / 6;
+        const Index ends[2] = {m.u, m.v};
+        double perSquare[2] = {0, 0}, nearest[2];
+        for (int i : {0, 1}) {
+            for (Index t : vTris[ends[i]]) {
+                const Index* c = tris[t].v;
+                if (tris[t].alive) perSquare[i] += weight * double(triangleArea(pos[c[0]], pos[c[1]], pos[c[2]]));
+            }
+            const Vec3 way = m.target - pos[ends[i]];
+            nearest[i] = double(dot(way, way));
+        }
+        if (perSquare[0] * nearest[0] + perSquare[1] * nearest[1] <= cost) return 0;  // the target remains, so nothing is further away
+        for (Index center : ends) {
+            for (Index t : vTris[center]) {
+                if (!tris[t].alive) continue;
+                Vec3 corner[3];
+                int moved = 0;
+                for (int k = 0; k < 3; ++k) {
+                    const bool moves = tris[t].v[k] == m.u || tris[t].v[k] == m.v;
+                    corner[k] = moves ? m.target : pos[tris[t].v[k]];
+                    moved += moves;
+                }
+                if (moved == 2) continue;
+                Real bu, bv, bw;
+                for (int i : {0, 1}) nearest[i] = std::min(nearest[i], double(closestPointOnTriangle(pos[ends[i]], corner[0], corner[1], corner[2], bu, bv, bw)));
+            }
+        }
+        double loss = 0;
+        for (int i : {0, 1}) loss += nearest[i] > freeDistance2 ? perSquare[i] * nearest[i] : 0;
+        return loss;
+    };
+
     auto takeOver = [&](const Handover& after) {
         if (!twoSided) return;
         for (const Survivor& n : after.survivors) held[n.triangle].clear();
@@ -1341,6 +1378,13 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
             }
         } else if (!checkCollapseValid(u, v, move.target)) {
             ++res.rejectedByValidity;
+            continue;
+        }
+
+        const double price = priceOfLoss(move, partner, er.cost);
+        if (price > er.cost) {  // back into the queue, behind what is cheaper
+            edges[poppedId].cost = price;
+            pq.push(poppedId, priorityKeyOf(price));
             continue;
         }
 

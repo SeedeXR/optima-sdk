@@ -2146,3 +2146,73 @@ OPTIMA_TEST(pipeline, measured_change_shows_texture_normals_and_area) {
     CHECK(describe(far) == "distance 0.034% of the size on average, largest found 0%; normals 123 degrees; area 100%");
     CHECK(describe(lost).find("area 50") != std::string::npos);
 }
+
+// The tip of a thin fin can slide to its root inside the plane of the fin. The planes around it do not mind, but the
+// fin is gone: in one collapse the largest distance used to jump from 2% of the model to 12%.
+OPTIMA_TEST(pipeline, thin_fins_do_not_vanish_in_one_collapse) {
+    const int along = 54, around = 48;
+    const double pi = 3.14159265358979;
+    for (double thickness : {0.002, 0.004, 0.008}) {
+        Mesh m;
+        // Around the body, dense where the two fins stand out: heights from the side (0) to the top (1).
+        std::vector<double> height;
+        const double root = 2.2 * thickness / 0.22;
+        for (int i = 0; i < 5; ++i) height.push_back(root * i / 5);
+        for (int i = 0; i < 8; ++i) height.push_back(root + (1 - root) * fp::sin(pi / 2 * i / 7));
+        std::vector<std::pair<double, double>> ring;
+        auto across = [](double h) { return std::sqrt(std::max(0.0, 1 - h * h)); };
+        for (int i = 0; i < 12; ++i) ring.push_back({across(height[size_t(i)]), height[size_t(i)]});
+        for (int i = 12; i > 0; --i) ring.push_back({-across(height[size_t(i)]), height[size_t(i)]});
+        for (int i = 0; i < 12; ++i) ring.push_back({-across(height[size_t(i)]), -height[size_t(i)]});
+        for (int i = 12; i > 0; --i) ring.push_back({across(height[size_t(i)]), -height[size_t(i)]});
+        m.addVertex({0, 0, 1});
+        for (int j = 1; j < along; ++j) {
+            const double z = fp::cos(pi * j / along), body = 0.22 * across(z);
+            for (const auto& [c, h] : ring) {
+                const double y = body * (1 + 0.3 * fp::cos(14 * z) * h * h) * h, u = y / thickness, e = (z - 0.1) / 0.16;
+                const double out = 0.28 * fp::exp(-u * u) * fp::exp(-e * e * e * e);
+                m.addVertex({Real(body * (1 + 0.3 * fp::cos(14 * z) * h * h) * c + (c < 0 ? -out : out)), Real(y), Real(z - 0.57 * out)});
+            }
+        }
+        const Index last = m.addVertex({0, 0, -1});
+        auto at = [&](int j, int i) { return Index(1 + (j - 1) * around + i % around); };
+        for (int i = 0; i < around; ++i) {
+            m.addTriangle(0, at(1, i), at(1, i + 1));
+            for (int j = 1; j + 1 < along; ++j) {
+                m.addTriangle(at(j, i), at(j + 1, i), at(j + 1, i + 1));
+                m.addTriangle(at(j, i), at(j + 1, i + 1), at(j, i + 1));
+            }
+            m.addTriangle(at(along - 1, i), last, at(along - 1, i + 1));
+        }
+        for (bool symmetric : {false, true}) {
+            for (Index triangles : {200u, 150u, 120u, 100u, 80u}) {
+                SimplifySettings ss;
+                ss.useTriangleRatio = false;
+                ss.useTriangleCount = true;
+                ss.triangleCount = triangles;
+                ss.symmetry.keep = symmetric;
+                Mesh out;
+                simplify(m, out, ss);
+                CHECK(out.triangleCount() <= triangles);
+                CHECK(measureChange(m, out).maxDistance < Real(0.08));  // a lost fin is 0.12, a shorter one up to 0.07
+            }
+        }
+        // Pairs go together, so it must not matter which of the two fins somebody cares for.
+        for (Index triangles : {200u, 150u, 120u, 100u}) {
+            Real distance[2];
+            for (int side : {0, 1}) {
+                VertexInfluence care;
+                for (const Vec3& p : m.positions) care.weights.push_back((side ? p.x : -p.x) > Real(0.23) ? Real(100) : Real(1));
+                SimplifySettings ss;
+                ss.useTriangleRatio = false;
+                ss.useTriangleCount = true;
+                ss.triangleCount = triangles;
+                ss.symmetry.keep = true;
+                Mesh out;
+                simplify(m, out, ss, &care);
+                distance[side] = measureChange(m, out).maxDistance;
+            }
+            CHECK_NEAR(distance[0], distance[1], 5e-4);
+        }
+    }
+}
