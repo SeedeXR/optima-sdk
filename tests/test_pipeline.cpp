@@ -167,6 +167,33 @@ OPTIMA_TEST(pipeline, remesh_watertight_manifold) {
     CHECK(Topology::enclosedVolume(remeshed) > Real(2.0));
 }
 
+// The new surface must lie on the old one, not around it: every voxel the surface touches is solid, and for long
+// what came out was a quarter of a voxel too large everywhere.
+OPTIMA_TEST(pipeline, remeshing_does_not_inflate) {
+    Mesh lumpy = makeDenseSphere(64, 96, Real(1));
+    for (Vec3& p : lumpy.positions) p = p * Real(1 + 0.15 * fp::sin(5.0 * p.x) * fp::sin(6.0 * p.y + 1) * fp::sin(4.0 * p.z));
+    for (const Mesh& m : {makeDenseSphere(64, 96, Real(1)), lumpy}) {
+        MeshQuery query;
+        query.build(m);
+        RemeshSettings rs;
+        rs.onScreenSize = 80;
+        Mesh out;
+        const RemeshResult r = remesh(m, out, rs);
+        double mean = 0;
+        for (Index t = 0; t < out.triangleCount(); ++t) {
+            const Index* c = &out.indices[size_t(t) * 3];
+            mean += double(query.distanceToPoint((out.positions[c[0]] + out.positions[c[1]] + out.positions[c[2]]) * Real(1.0 / 3))) / out.triangleCount();
+        }
+        mean /= double(r.voxelSize);
+        const double volume = double(Topology::enclosedVolume(out)) / double(Topology::enclosedVolume(m)) - 1;
+        std::printf("   [info] remeshed: %u triangles, mean distance %.3f voxels, volume %+.2f%%\n", out.triangleCount(), mean, volume * 100);
+        CHECK(mean < 0.1);
+        CHECK(std::fabs(volume) < 0.01);
+        CHECK(out.triangleCount() < 2200);
+        CHECK_EQ(Topology::boundaryEdgeCount(out), size_t(0));
+    }
+}
+
 OPTIMA_TEST(pipeline, atlas_mapping_and_bakers) {
     Mesh high = makeDenseSphere(16, 24, Real(1));
     Mesh low;
@@ -828,6 +855,27 @@ size_t verticesWithoutPartner(const Mesh& m, Real tolerance) {
 double waves(double x, double y) { return 1.2 * fp::sin(x * x * 0.09) * fp::cos(y * 0.5); }
 double ridge(double x, double) { return x <= 1 ? 1.0 : 0.0; }
 }  // namespace
+
+// What is thin must not be eaten from its end: the rim of an open sheet, the tip of a needle.
+OPTIMA_TEST(pipeline, remeshing_keeps_rims_and_tips) {
+    Mesh sheet = symmetricRelief(20, 40, false, [](double x, double y) { return 6.0 * fp::sin(x * 0.08) * fp::cos(y * 0.1); });
+    Mesh needle = makeDenseSphere(60, 40, Real(1));
+    for (Vec3& p : needle.positions) {
+        const Real along = (p.y + 1) / 2, thin = Real(0.15) * (Real(1.02) - along);
+        p = {p.x * thin, along * 4, p.z * thin};
+    }
+    for (const Mesh& m : {sheet, needle}) {
+        RemeshSettings rs;
+        rs.onScreenSize = 100;
+        Mesh out;
+        const RemeshResult r = remesh(m, out, rs);
+        MeshQuery query;
+        query.build(out);
+        Real furthest = 0;
+        for (const Vec3& p : m.positions) furthest = std::max(furthest, query.distanceToPoint(p));
+        CHECK_MSG(furthest < Real(0.5) * r.voxelSize, "lost " + std::to_string(furthest / r.voxelSize) + " voxels");
+    }
+}
 
 OPTIMA_TEST(pipeline, symmetry_leaves_no_vertex_without_a_partner) {
     for (bool mirrorDiagonals : {true, false}) {

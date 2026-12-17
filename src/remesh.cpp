@@ -327,19 +327,14 @@ RemeshResult remesh(const Mesh& input, Mesh& output, const RemeshSettings& setti
         Vec3 gp = origin + Vec3{Real(cx) * h, Real(cy) * h, Real(cz) * h};
         Index hitTri = kInvalidIndex;
         Real u = 0, v = 0;
-        Real dist = query.closestPoint(gp, hitTri, u, v, h * Real(1.5));
+        // Every voxel that touches the surface is solid, so a corner lies up to a voxel and its diagonal outside. It goes
+        // nearly all the way: the last hundredth keeps corners apart that meet at one point of the surface, as where two
+        // blocks touch. Where a hole was closed, nothing is near enough.
         Vec3 pos = gp;
-        if (hitTri != kInvalidIndex && dist < h * Real(1.5)) {
-            const Vec3& p0 = input.positions[input.indices[hitTri * 3]];
-            const Vec3& p1 = input.positions[input.indices[hitTri * 3 + 1]];
-            const Vec3& p2 = input.positions[input.indices[hitTri * 3 + 2]];
-            Vec3 cp = p0 * (Real(1) - u - v) + p1 * u + p2 * v;
-            Vec3 delta = cp - gp;
-            Real clampR = Real(0.45) * h;
-            delta.x = std::clamp(delta.x, -clampR, clampR);
-            delta.y = std::clamp(delta.y, -clampR, clampR);
-            delta.z = std::clamp(delta.z, -clampR, clampR);
-            pos = gp + delta;
+        if (query.closestPoint(gp, hitTri, u, v, h * Real(2)) < h * Real(2) && hitTri != kInvalidIndex) {
+            const Index* c = &input.indices[size_t(hitTri) * 3];
+            const Vec3 nearest = input.positions[c[0]] * (Real(1) - u - v) + input.positions[c[1]] * u + input.positions[c[2]] * v;
+            pos = gp + (nearest - gp) * (Real(1) - Real(0.5) * apart / h);
         }
         if (group != around) {  // a little towards its own side, so that welding does not join the parts again
             Vec3 side;
@@ -426,8 +421,9 @@ RemeshResult remesh(const Mesh& input, Mesh& output, const RemeshSettings& setti
         ss.useTriangleCount = settings.maxTriangleCount > 0;
         ss.triangleCount = settings.maxTriangleCount;
         ss.useMaxDeviation = settings.geometricalAccuracy > Real(0);
-        ss.maxDeviation = Real(0.5) * h * settings.geometricalAccuracy;
-        ss.deviationMode = DeviationMode::ExactAndEstimate;
+        // Shape goes first, unless a number of triangles is asked for.
+        ss.maxDeviation = Real(settings.maxTriangleCount > 0 ? 0.5 : 0.15) * h * settings.geometricalAccuracy;
+        ss.deviationMode = DeviationMode::Exact;
         ss.stopCondition = StopCondition::Any;
         ss.recomputeNormals = true;
         simplify(extracted, output, ss);

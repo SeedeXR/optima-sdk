@@ -52,6 +52,11 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
   its width. v0.1.0 has this defect; only models that get new UVs and baked maps were not affected.
 - **bytes** The result no longer depends on the unit of the model. In metres, attributes outweighed the shape, and the
   error was up to twice that of the same model in millimetres.
+- **bytes** Remeshed surfaces lie on the original, not a quarter of a voxel outside of it. On six models the mean distance
+  falls to a third and volumes no longer grow by 2 to 11%; the number of triangles falls on most models and can double on
+  some. The reduction after it works to 0.15 voxels (`geometricalAccuracy` 1) instead of 0.5, unless `maxTriangleCount` is
+  set, and looks from both sides, so rims and tips stay. `DeviationMode::ExactAndEstimate`, made for the inflated surface,
+  is gone.
 - Locked vertices vanished when a collapse removed their last triangle: in small parts, near open borders with
   `preserveBoundary` off, and at very low ratios. They now always stay.
 - Rays parallel to an axis missed flat, axis-aligned faces when they passed exactly through a vertex or an edge, and

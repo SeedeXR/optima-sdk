@@ -61,8 +61,8 @@ None was requested; listed so that the distance to large commercial tools is kno
 
 - [ ] Cluster hierarchy for continuous LOD; partitioned parallel reduction (see R5). ~~Mesh-chunk and 2-D
   reducers~~: only useful inside remeshing and billboards
-- [ ] ~~Remeshing with surface displacement.~~ Measure the signed distance of remeshed surfaces to the
-  source first; drop this if it is near zero
+- [x] ~~Remeshing with surface displacement.~~ The signed distance was +0.24 voxels everywhere, 90 to 97% of the whole
+  error. The cause was a clamp; without it nothing is left to displace (2026-12-17)
 - [ ] Aggregation of several meshes and materials into one
 - [x] Removal of enclosed triangles (`repair --remove-interior`, 2026-12-17)
 - [ ] View-based hidden-triangle removal, occlusion meshes, billboards, impostors
@@ -90,6 +90,7 @@ None was requested; listed so that the distance to large commercial tools is kno
 | ~~R13~~ | ~~Symmetry plane by voting~~ | Done 2026-12-17. Vertices vote for the plane, the candidates and the centre are counted; 2 to 4 times faster than before on symmetric models |
 | R14 | Watertight rays | A slanted ray aimed exactly at a vertex can miss all triangles around it by rounding in the barycentric test. Seen on a synthetic grid, no hole seen in 200 bakes |
 | ~~R15~~ | ~~Small parts of the quadric minimum~~ | Done 2026-12-17: no absolute thresholds left in the choice of positions, and attributes count as distances on the surface. The same model in five units gives the same result |
+| R16 | Remeshed open sheets | Front and back lie almost on each other and cut each other in many places, as before 2026-12-17. Keeping them 0.1 to 0.4 voxels apart did not help and took ten times the triangles |
 | R7 | Floating-point interval proofs in Lean 4 | Research item |
 | ~~R8~~ | ~~Reach very low ratios on detailed meshes~~ | Done 2026-12-17. The cause was a defect, not a limit: recycled edge ids (`CHANGELOG.md`) |
 

@@ -17,7 +17,6 @@ enum class StopCondition { Any, All };
 enum class DeviationMode {
     Exact,           ///< measure the distance both ways: result to original, original vertices to result
     QuadricEstimate, ///< accumulated quadric error: fast, but an average that can miss a large local error
-    ExactAndEstimate, ///< estimate, then measure from the result only: keeps fine relief and catches slipped corners
 };
 
 /// Where collapsed vertices may be placed.
@@ -109,7 +108,9 @@ struct RemeshSettings {
     uint32_t maxDerivedOnScreenSize = 4000;
     Real voxelSize = Real(0);           ///< explicit voxel edge length; 0 derives it from the target
     HoleFilling holeFilling = HoleFilling::Medium;
-    Real geometricalAccuracy = Real(1); ///< deviation budget for the final reduction, in voxels × 0.5
+    /// Deviation budget for the final reduction: 0.15 voxels at 1, or 0.5 when `maxTriangleCount` is set. 0 keeps
+    /// the surface as extracted, in which neighbouring triangles may cut each other in narrow corners.
+    Real geometricalAccuracy = Real(1);
     uint32_t maxTriangleCount = 0;      ///< 0 = no target; not reached when that would break the accuracy
     RemeshSide side = RemeshSide::Outside;
     bool preserveMaterials = false;     ///< assign each output triangle the material nearest its centroid
@@ -125,7 +126,8 @@ struct RemeshResult {
 
 /// Rebuilds the surface as a closed proxy in which every edge has exactly two triangles (single vertices
 /// may still join two parts): solid voxelisation of the input, optional
-/// sealing of narrow openings, feature-sensitive dual isosurface extraction, then reduction.
+/// sealing of narrow openings, feature-sensitive dual isosurface extraction, then reduction. Of an open sheet both
+/// sides are rebuilt; they lie almost on each other and may cut each other.
 RemeshResult remesh(const Mesh& input, Mesh& output, const RemeshSettings& settings);
 
 /// Removes parts that cannot be reached from outside. The surface is voxelised with `resolution`
