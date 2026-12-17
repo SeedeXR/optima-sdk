@@ -57,9 +57,11 @@ bool parseJson(const char* text, size_t length, Json& out, std::string& error);
 
 // ---------------------------------------------------------------- mesh files
 
-enum class MeshFormat { Unknown, Obj, Ply, Stl, Glb, Gltf };
+enum class MeshFormat { Unknown, Obj, Ply, Stl, Glb, Gltf, Fbx };
+/// Whether this build reads and writes FBX (CMake: OPTIMA_FBX_SDK).
+bool hasFbx();
 const char* meshFormatName(MeshFormat f);
-/// Format implied by a file extension (".obj", ".ply", ".stl", ".glb", ".gltf").
+/// Format implied by a file extension (".obj", ".ply", ".stl", ".glb", ".gltf", ".fbx").
 MeshFormat meshFormatFromPath(const std::string& path);
 /// Format detected from file content (signatures of glTF binary, PLY, STL), falling back to the
 /// extension hint.
@@ -101,6 +103,7 @@ struct MeshSaveOptions {
     bool binary = true;                   ///< PLY: binary little endian; STL: binary
     std::vector<std::string> materials;   ///< material names written where the format supports them
     std::shared_ptr<const GltfAppearance> appearance;  ///< written to glTF; without textures if the mesh has no UVs
+    std::vector<std::string>* warnings = nullptr;  ///< gets what the format has no place for, if anybody wants to know
     bool writeNormals = true;             ///< omit the "normal" stream when false
     bool writeUvs = true;                 ///< omit the "uv" stream when false
 };

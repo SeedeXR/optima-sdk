@@ -62,6 +62,32 @@ def main():
         assert not m.validate(verbose=False), f"Invalid mesh geometry in {fn}"
         print(f"OK {fn}: verts={len(m.vertices)} polys={len(m.polygons)} uvs={len(m.uv_layers)}")
 
+    # 4. The same through FBX, where this optima was built with it: place, size and materials have to stay
+    if "FBX" in subprocess.check_output([optima_bin, "--version"], text=True):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        bpy.ops.mesh.primitive_monkey_add(location=(1, 2, 3), rotation=(0.3, 0.2, 0.5), scale=(-1, 1, 2))
+        monkey = bpy.context.active_object
+        material = bpy.data.materials.new("Gold")
+        material.use_nodes = True
+        surface = material.node_tree.nodes["Principled BSDF"].inputs
+        surface["Base Color"].default_value = (0.8, 0.5, 0.1, 1)
+        surface["Metallic"].default_value, surface["Roughness"].default_value = 1, 0.25
+        monkey.data.materials.append(material)
+        bpy.context.view_layer.update()
+        corners = lambda o: [f((o.matrix_world @ v.co)[k] for v in o.data.vertices) for f in (min, max) for k in range(3)]
+        expected = corners(monkey)
+        there, back = os.path.join(work, "monkey.fbx"), os.path.join(work, "monkey_back.fbx")
+        bpy.ops.export_scene.fbx(filepath=there)
+        subprocess.check_call([optima_bin, "simplify", there, "-o", back, "--ratio", "1"])
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        bpy.ops.import_scene.fbx(filepath=back)
+        bpy.context.view_layer.update()
+        result = next(o for o in bpy.context.scene.objects if o.type == "MESH")
+        assert all(abs(a - b) < 1e-4 for a, b in zip(expected, corners(result))), "FBX moved or scaled the mesh"
+        surface = result.data.materials[0].node_tree.nodes["Principled BSDF"].inputs
+        assert surface["Metallic"].default_value > 0.99 and abs(surface["Roughness"].default_value - 0.25) < 0.01
+        print(f"OK {os.path.basename(back)}: verts={len(result.data.vertices)} material={result.data.materials[0].name}")
+
     for png in ["suzanne_normal.png", "suzanne_ao.png", "suzanne_height.png"]:
         img = bpy.data.images.load(os.path.join(work, png))
         assert tuple(img.size) == (512, 512), f"Unexpected size for {png}: {img.size}"

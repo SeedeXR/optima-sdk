@@ -81,7 +81,8 @@ machine, the cost of reproducible floating point, and the effect of the allocato
 | Repair | Welding, T-junction and interior removal, orientation, hard-angle normals, validation |
 | Formats | OBJ, PLY, STL, glTF 2.0, GLB; PNG, TGA, BMP |
 
-Materials, textures and images of glTF files are kept as they are. Not supported: FBX, animation and skins, Draco and
+Materials, textures and images of glTF files are kept as they are. FBX works in builds with the
+[FBX SDK of Autodesk](docs/installation.md#fbx), not in the releases. Not supported: animation and skins, Draco and
 meshopt compression.
 
 ### Same input, same bytes

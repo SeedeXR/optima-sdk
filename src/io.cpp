@@ -1,6 +1,7 @@
 // optima - open-source geometry optimisation (reduction, remeshing, baking, LODs).
 // Copyright (c) 2026 Seede XR & Contributors. Licensed under the MIT license (see LICENSE).
 #include "optima/io.h"
+#include "fbx.h"
 #include "optima/optima.h"  // versionString
 
 #include <algorithm>
@@ -467,6 +468,49 @@ bool parseJson(const char* text, size_t length, Json& out, std::string& error) {
 
 // ---------------------------------------------------------------- Format detection
 
+/// Type of an image file, told by its first bytes; nullptr for anything else.
+const char* imageMimeType(const std::vector<uint8_t>& b) {
+    auto starts = [&](size_t at, const char* text, size_t n) { return b.size() >= at + n && std::memcmp(b.data() + at, text, n) == 0; };
+    if (starts(0, "\x89PNG\r\n\x1a\n", 8)) return "image/png";
+    if (starts(0, "\xFF\xD8\xFF", 3)) return "image/jpeg";
+    if (starts(0, "RIFF", 4) && starts(8, "WEBP", 4)) return "image/webp";
+    if (starts(0, "\xABKTX 20\xBB\r\n\x1a\n", 12)) return "image/ktx2";
+    if (starts(4, "ftypavif", 8)) return "image/avif";
+    if (starts(0, "DDS ", 4)) return "image/vnd-ms.dds";
+    return nullptr;
+}
+
+bool appendPart(Mesh& out, Mesh& part) {
+    auto whiten = [](Mesh& m) {
+        auto& values = m.corner[size_t(m.requireAttribute(attr::kColor, 4))].data;
+        std::fill(values.begin(), values.end(), Real(1));
+    };
+    const bool had = out.findAttribute(attr::kColor) >= 0, has = part.findAttribute(attr::kColor) >= 0;
+    if (had && !has) whiten(part);
+    if (!had && has && !out.empty()) whiten(out);
+    return out.append(part);
+}
+
+bool hasFbx() {
+#if OPTIMA_WITH_FBX
+    return true;
+#else
+    return false;
+#endif
+}
+
+#if !OPTIMA_WITH_FBX
+bool loadFbx(const uint8_t*, size_t, const std::string&, Mesh&, MeshLoadInfo&, std::string& error) {
+    error = "this build has no FBX; build optima with -DOPTIMA_FBX_SDK=<folder of the Autodesk FBX SDK>";
+    return false;
+}
+bool saveFbx(const Mesh&, const MeshSaveOptions&, std::vector<uint8_t>&, std::string& error) {
+    MeshLoadInfo none;
+    Mesh mesh;
+    return loadFbx(nullptr, 0, "", mesh, none, error);
+}
+#endif
+
 const char* meshFormatName(MeshFormat f) {
     switch (f) {
         case MeshFormat::Obj: return "OBJ";
@@ -474,6 +518,7 @@ const char* meshFormatName(MeshFormat f) {
         case MeshFormat::Stl: return "STL";
         case MeshFormat::Glb: return "GLB";
         case MeshFormat::Gltf: return "glTF";
+        case MeshFormat::Fbx: return "FBX";
         default: return "Unknown";
     }
 }
@@ -488,6 +533,7 @@ MeshFormat meshFormatFromPath(const std::string& path) {
     if (ext == ".stl") return MeshFormat::Stl;
     if (ext == ".glb") return MeshFormat::Glb;
     if (ext == ".gltf") return MeshFormat::Gltf;
+    if (ext == ".fbx") return MeshFormat::Fbx;
     return MeshFormat::Unknown;
 }
 
@@ -513,6 +559,7 @@ MeshFormat detectMeshFormat(const uint8_t* data, size_t size, const std::string&
         }
     }
     MeshFormat hint = meshFormatFromPath(pathHint);
+    if (data && size >= 18 && std::memcmp(data, "Kaydara FBX Binary", 18) == 0) return MeshFormat::Fbx;
     if (hint != MeshFormat::Unknown) return hint;
     if (data && size >= 5 && std::memcmp(data, "solid", 5) == 0) return MeshFormat::Stl;
     return MeshFormat::Obj;
@@ -1300,18 +1347,6 @@ bool readAccessor(const Json& root, const std::vector<std::vector<uint8_t>>& buf
     return true;
 }
 
-/// Type of an image file, told by its first bytes; nullptr for anything else.
-const char* imageMimeType(const std::vector<uint8_t>& b) {
-    auto starts = [&](size_t at, const char* text, size_t n) { return b.size() >= at + n && std::memcmp(b.data() + at, text, n) == 0; };
-    if (starts(0, "\x89PNG\r\n\x1a\n", 8)) return "image/png";
-    if (starts(0, "\xFF\xD8\xFF", 3)) return "image/jpeg";
-    if (starts(0, "RIFF", 4) && starts(8, "WEBP", 4)) return "image/webp";
-    if (starts(0, "\xABKTX 20\xBB\r\n\x1a\n", 12)) return "image/ktx2";
-    if (starts(4, "ftypavif", 8)) return "image/avif";
-    if (starts(0, "DDS ", 4)) return "image/vnd-ms.dds";
-    return nullptr;
-}
-
 /// Calls `fn(object)` for every object at any depth, except in `extras`, which belong to the application.
 template <class J, class Fn>
 void forEachObject(J& j, const Fn& fn) {
@@ -1645,15 +1680,7 @@ bool loadGltfCommon(const Json& root, std::vector<uint8_t>* glbBin, const std::s
                     dst[3] = (colC == 4) ? Real(colVals[v * colC + 3]) : Real(1);
                 }
             }
-            // Without colours means white, also beside parts that have some; append would fill in black.
-            auto whiten = [](Mesh& m) {
-                auto& values = m.corner[size_t(m.requireAttribute(attr::kColor, 4))].data;
-                std::fill(values.begin(), values.end(), Real(1));
-            };
-            const bool coloured = out.findAttribute(attr::kColor) >= 0;
-            if (coloured && !hasCol) whiten(sub);
-            if (!coloured && hasCol && !out.empty()) whiten(out);
-            if (!out.append(sub)) {
+            if (!appendPart(out, sub)) {
                 error = "incompatible attribute dimensions across glTF primitives";
                 return false;
             }
@@ -2020,6 +2047,7 @@ bool decodeMesh(MeshFormat fmt, const uint8_t* data, size_t size, const MeshLoad
         case MeshFormat::Ply: return loadPly(data, size, out, error);
         case MeshFormat::Stl: return loadStl(data, size, out);
         case MeshFormat::Glb: return loadGlb(data, size, options, out, info, error);
+        case MeshFormat::Fbx: return loadFbx(data, size, options.pathHint, out, info, error);
         case MeshFormat::Gltf: {
             Json root;
             if (!parseJson(reinterpret_cast<const char*>(data), size, root, error)) return false;
@@ -2089,6 +2117,7 @@ bool saveMesh(const Mesh& mesh, const MeshSaveOptions& options, std::vector<uint
         case MeshFormat::Stl: return saveStl(mesh, options, out, error);
         case MeshFormat::Glb: return saveGltfOrGlb(mesh, options, true, out, error);
         case MeshFormat::Gltf: return saveGltfOrGlb(mesh, options, false, out, error);
+        case MeshFormat::Fbx: return saveFbx(mesh, options, out, error);
         default:
             error = "unsupported mesh save format";
             return false;
@@ -2099,7 +2128,7 @@ bool saveMeshFile(const std::string& path, const Mesh& mesh, const MeshSaveOptio
     MeshSaveOptions opts = options;
     if (opts.format == MeshFormat::Unknown) opts.format = meshFormatFromPath(path);
     if (opts.format == MeshFormat::Unknown) {
-        error = "unknown mesh file extension (use .obj, .ply, .stl, .glb or .gltf): " + path;
+        error = "unknown mesh file extension (use .obj, .ply, .stl, .glb, .gltf or .fbx): " + path;
         return false;
     }
     std::vector<uint8_t> buf;

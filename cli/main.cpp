@@ -106,8 +106,9 @@ std::string expectation(char kind, const std::string& value) {
             return value == "none" || value == "low" || value == "medium" || value == "high"
                        ? "" : "none, low, medium or high";
         case 'm':
+            if (optima::meshFormatFromPath(value) == optima::MeshFormat::Fbx && !optima::hasFbx()) return "another format: this build has no FBX (see OPTIMA_FBX_SDK)";
             return optima::meshFormatFromPath(value) != optima::MeshFormat::Unknown
-                       ? "" : "a .obj, .ply, .stl, .glb or .gltf file";
+                       ? "" : "a .obj, .ply, .stl, .glb, .gltf or .fbx file";
         case 'p': return value == "closest" || value == "raycast" ? "" : "closest or raycast";
         case 'g':  // only PNG holds 16 bits
             return expectation('i', value).empty() && std::tolower(static_cast<unsigned char>(value.back())) == 'g' ? "" : "a .png file";
@@ -169,6 +170,22 @@ void noteCards(const optima::SimplifyResult& r) {
     std::cerr << "note: " << r.cardsAfter << " of " << r.cardsBefore << " small open parts (leaves?) are left, enlarged to the area of all\n";
 }
 
+/// Writes a mesh with the materials of the file it was made from. Says what went wrong or got lost.
+bool saveResult(const std::string& path, const optima::Mesh& mesh, const optima::MeshLoadInfo& from) {
+    std::vector<std::string> lost;
+    std::string error;
+    optima::MeshSaveOptions options;
+    options.materials = from.materials;
+    options.appearance = from.appearance;
+    options.warnings = &lost;
+    if (!saveMeshFile(path, mesh, options, error)) {
+        std::cerr << error << "\n";
+        return false;
+    }
+    for (const std::string& note : lost) std::cerr << "note: " << note << "\n";
+    return true;
+}
+
 /// A mesh whose remaining collapses would all fold or pinch it cannot be reduced further.
 void noteMissedTarget(const optima::SimplifyResult& r, uint32_t target) {
     if (target > 0 && !r.deviationStopped && r.trianglesAfter > target + target / 50 + 2) {
@@ -215,7 +232,7 @@ int run(int argc, char** argv) {
     }
 
     if (cmd == "--version") {
-        std::cout << "optima " << versionString() << " (" << optima_pq_implementation() << ")\n";
+        std::cout << "optima " << versionString() << " (" << optima_pq_implementation() << ")" << (hasFbx() ? ", with Autodesk FBX" : "") << "\n";
         return 0;
     }
     if (cmd == "platform") {
@@ -290,8 +307,7 @@ int run(int argc, char** argv) {
         const Index hidden = interior > 0 ? removeInteriorTriangles(m, interior) : 0;
         auto orep = fixOrientation(m);
         computeNormals(m);
-        MeshSaveOptions mso; mso.materials = info.materials; mso.appearance = info.appearance;
-        if (!saveMeshFile(outPath, m, mso, err)) { std::cerr << err << "\n"; return 1; }
+        if (!saveResult(outPath, m, info)) return 1;
         std::cout << "repaired: welded=" << welded << " flipped=" << orep.flippedTriangles
                   << " tris=" << m.triangleCount();
         if (tDist >= Real(0)) std::cout << " splitEdges=" << tj.splitEdges << " skippedEdges=" << tj.skippedEdges;
@@ -303,9 +319,9 @@ int run(int argc, char** argv) {
     auto autoLoadOpts = [&](const std::string& p) {
         MeshLoadOptions lo;
         MeshFormat fmt = meshFormatFromPath(p);
-        // glTF/GLB and STL split shared positions across hard normals/UV seams; welding identical
+        // glTF/GLB, STL and some FBX split shared positions across hard normals/UV seams; welding identical
         // positions restores manifold topology while preserving all per-corner attributes.
-        lo.weldPositions = (fmt == MeshFormat::Glb || fmt == MeshFormat::Gltf || fmt == MeshFormat::Stl);
+        lo.weldPositions = (fmt == MeshFormat::Glb || fmt == MeshFormat::Gltf || fmt == MeshFormat::Stl || fmt == MeshFormat::Fbx);
         return lo;
     };
 
@@ -335,8 +351,7 @@ int run(int argc, char** argv) {
         if (!loadMeshFile(inPath, autoLoadOpts(inPath), m, info, err)) { std::cerr << err << "\n"; return 1; }
         noteWarnings(info);
         auto r = simplify(m, out, ss);
-        MeshSaveOptions mso; mso.materials = info.materials; mso.appearance = info.appearance;
-        if (!saveMeshFile(outPath, out, mso, err)) { std::cerr << err << "\n"; return 1; }
+        if (!saveResult(outPath, out, info)) return 1;
         noteMissedTarget(r, ss.triangleTarget(m));
         noteCards(r);
         if (ss.symmetry.keep && !r.symmetryKept) {
@@ -371,8 +386,7 @@ int run(int argc, char** argv) {
         rs.preserveMaterials = info.materials.size() > 1;
         auto r = remesh(m, out, rs);
         noteLostTextures(info);
-        MeshSaveOptions mso; mso.materials = info.materials; mso.appearance = info.appearance;
-        if (!saveMeshFile(outPath, out, mso, err)) { std::cerr << err << "\n"; return 1; }
+        if (!saveResult(outPath, out, info)) return 1;
         if (rs.maxTriangleCount > 0 && r.trianglesAfterReduction > rs.maxTriangleCount) {
             std::cerr << "note: stopped at " << r.trianglesAfterReduction << " triangles, above the target of "
                       << rs.maxTriangleCount << ", to keep the accuracy; use a smaller --on-screen-size\n";
@@ -404,8 +418,7 @@ int run(int argc, char** argv) {
                       << " atlas; use a larger --size, a smaller --gutter, or repair the mesh first\n";
             return 1;
         }
-        MeshSaveOptions mso; mso.materials = info.materials; mso.appearance = info.appearance;
-        if (!saveMeshFile(outPath, m, mso, err)) { std::cerr << err << "\n"; return 1; }
+        if (!saveResult(outPath, m, info)) return 1;
         std::cout << "atlas: charts=" << r.charts << " fill=" << r.fillRatio
                   << " maxStretch=" << r.maxStretch << " mapped=" << r.mappedTriangles << "/" << m.triangleCount()
                   << " (" << r.seconds << " s)\n";
@@ -511,8 +524,7 @@ int run(int argc, char** argv) {
         auto outs = buildLodChain(m, {}, levels);
         for (size_t i = 0; i < outs.size(); ++i) {
             std::string p = prefix + "_lod" + std::to_string(i) + ext;
-            MeshSaveOptions mso; mso.materials = info.materials; mso.appearance = info.appearance;
-            if (!saveMeshFile(p, outs[i].mesh, mso, err)) { std::cerr << err << "\n"; return 1; }
+            if (!saveResult(p, outs[i].mesh, info)) return 1;
             noteMissedTarget(outs[i].info, uint32_t(double(levels[i].triangleRatio) * m.triangleCount()));
             noteCards(outs[i].info);
             std::cout << p << ": " << outs[i].info.trianglesAfter << " tris (" << outs[i].info.seconds << " s)\n"

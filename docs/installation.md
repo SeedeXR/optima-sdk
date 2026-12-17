@@ -129,7 +129,36 @@ This package contains the executable only, not the library.
 | `OPTIMA_WITH_LEAN` | `AUTO` | Verified heap: `ON`, `OFF`, or when Lean is found |
 | `OPTIMA_BUILD_CLI`, `OPTIMA_BUILD_TESTS`, `OPTIMA_BUILD_BENCHMARKS` | `ON` | What to build |
 | `OPTIMA_FP_CONTRACT` | `OFF` | `ON` is a few percent faster and gives up identical output |
+| `OPTIMA_FBX_SDK` | empty | Folder of the Autodesk FBX SDK, see below |
 | `OPTIMA_SANITIZERS` | `OFF` | `ASAN_UBSAN` or `TSAN` for development |
+
+## FBX
+
+The releases do not read or write FBX, because that needs the FBX SDK of Autodesk, which has a licence of its own and is
+not part of optima. With the SDK installed (2020.3, free of charge from Autodesk), build optima yourself:
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DOPTIMA_FBX_SDK="/Applications/Autodesk/FBX SDK/2020.3.9"
+cmake --build build
+```
+
+All commands then take `.fbx` like any other format: all meshes of the scene in their places, normals, two sets of texture
+coordinates, vertex colours, and materials with colour, roughness, metal, glow, transparency and their images, which are
+kept inside the file. Left out: skeletons, animation, cameras and lights. Of a group of levels of detail, the finest is
+read. FBX has no place for maps of roughness, metal and occlusion: optima writes the averages and says so. Vertex colours
+are passed on unchanged; Blender stores them in sRGB by default and glTF in linear values, so choose **Linear** there when
+they go from one to the other. FBX files contain the time of writing, so that two runs do not give the same bytes. Tested on macOS with files from
+Blender 5.3 and Maya 2027; on Windows and Linux the build is prepared but not tested.
+
+Whoever passes on a program built in this way has to include this notice of Autodesk:
+
+> This software contains Autodesk® FBX® code developed by Autodesk, Inc. Copyright 2019 Autodesk, Inc. All rights,
+> reserved. Such code is provided "as is" and Autodesk, Inc. disclaims any and all warranties, whether express or implied,
+> including without limitation the implied warranties of merchantability, fitness for a particular purpose or
+> non-infringement of third party rights. In no event shall Autodesk, Inc. be liable for any direct, indirect, incidental,
+> special, exemplary, or consequential damages (including, but not limited to, procurement of substitute goods or services;
+> loss of use, data, or profits; or business interruption) however caused and on any theory of liability, whether in
+> contract, strict liability, or tort (including negligence or otherwise) arising in any way out of such code.
 
 ## Troubleshooting
 

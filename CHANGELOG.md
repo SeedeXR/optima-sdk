@@ -6,6 +6,8 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
 
 ### Added
 
+- FBX files, read and written with materials and images, in builds with the FBX SDK of Autodesk (`OPTIMA_FBX_SDK`). The
+  releases do not contain it.
 - `simplify` and `lod` print what changed: distance both ways, shading normals, slip of the texture and the area left
 - **bytes** Leaves and other small open parts (64 or more of at most 8 triangles) are kept or dropped whole, evenly spread,
   and enlarged to the area of all; trunk and branches get their share of the triangles. A tree at 10% used to keep a

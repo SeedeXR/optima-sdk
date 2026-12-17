@@ -69,7 +69,8 @@ None was requested; listed so that the distance to large commercial tools is kno
 - [x] As-rigid-as-possible parameterization (R6, `src/unwrap.cpp`, 2026-12-17)
 - [x] Displacement and opacity bakes, 16-bit PNG (`bake --displacement`, `--opacity`, 2026-12-17)
 - [x] T-junction removal (`repair --t-junctions`, 2026-12-17)
-- [ ] FBX, OpenEXR
+- [x] FBX through the SDK of Autodesk, in builds that have it (`src/fbx.cpp`, 2026-12-17). CI cannot test it
+- [ ] OpenEXR
 - [ ] C, .NET and Python bindings; distributed runs. ~~Plug-ins for content tools.~~ Small helpers for
   Blender, Unity and Unreal exist (`examples/`); full plug-ins do not
 

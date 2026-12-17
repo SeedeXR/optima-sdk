@@ -1,4 +1,5 @@
 // optima - open-source geometry optimisation. Copyright (c) 2026 Seede XR & Contributors. MIT license.
+#include <filesystem>
 #include <clocale>
 #include <cmath>
 #include <cstring>
@@ -511,5 +512,130 @@ OPTIMA_TEST(io, gltf_parts_without_colours_are_white) {
         std::string error;
         CHECK(loadMesh(reinterpret_cast<const uint8_t*>(obj.data()), obj.size(), load, m, info, error));
         CHECK(!info.appearance);
+    }
+}
+
+// FBX through the SDK, in builds that have it. Others say what is missing.
+OPTIMA_TEST(io, fbx_there_and_back) {
+    const uint8_t head[] = "Kaydara FBX Binary  \0\x1a\0 and nothing more";
+    Mesh m;
+    MeshLoadInfo info;
+    std::string error;
+    CHECK(!loadMesh(head, sizeof head, {}, m, info, error));
+    CHECK(error.find("FBX") != std::string::npos);
+    MeshLoadOptions load;
+    load.pathHint = "a.gltf";
+    std::string text = texturedGltf(base64Encode(reinterpret_cast<const uint8_t*>(kPng.data()), kPng.size()), false);
+    text.replace(text.find(R"("baseColorTexture")"), 0, R"("metallicFactor": 0.5, )");
+    CHECK_MSG(loadMesh(reinterpret_cast<const uint8_t*>(text.data()), text.size(), load, m, info, error), error);
+    computeNormals(m);
+    const int colour = m.requireAttribute(attr::kColor, 4);
+    for (size_t i = 0; i < m.corner[size_t(colour)].data.size(); ++i) m.corner[size_t(colour)].data[i] = Real(i % 5) / 4;
+    MeshSaveOptions save;
+    save.format = MeshFormat::Fbx;
+    save.materials = info.materials;
+    save.appearance = info.appearance;
+    std::vector<uint8_t> bytes;
+    if (!hasFbx()) {
+        CHECK(!saveMesh(m, save, bytes, error));
+        CHECK(error.find("OPTIMA_FBX_SDK") != std::string::npos);
+        return;
+    }
+    CHECK_MSG(saveMesh(m, save, bytes, error), error);
+    Mesh back;
+    const std::vector<std::string> names = info.materials;
+    load.pathHint = "somewhere/else.fbx";
+    CHECK_MSG(loadMesh(bytes.data(), bytes.size(), load, back, info, error), error);
+    CHECK(info.warnings.empty());  // the image is inside
+    CHECK_EQ(back.triangleCount(), m.triangleCount());
+    CHECK(info.materials == names);
+    CHECK(back.materials == m.materials);
+    for (Index c = 0; c < m.indices.size(); ++c) CHECK(length(back.positions[back.indices[c]] - m.positions[m.indices[c]]) < Real(1e-6));
+    for (const char* name : {attr::kNormal, attr::kUv, attr::kUv1, attr::kColor}) {
+        const CornerAttribute &was = m.corner[size_t(m.findAttribute(name))], &is = back.corner[size_t(back.findAttribute(name))];
+        CHECK_EQ(was.data.size(), is.data.size());
+        for (size_t i = 0; i < was.data.size(); ++i) CHECK_NEAR(was.data[i], is.data[i], 1e-6);
+    }
+    const Json& leaf = info.appearance->materials.items[0];
+    const Json* surface = leaf.find("pbrMetallicRoughness");
+    CHECK(leaf.getBool("doubleSided", false));
+    CHECK(leaf.getString("alphaMode", "") == "MASK");
+    CHECK_NEAR(surface->getNumber("roughnessFactor", 0), 0.75, 1e-6);
+    CHECK_NEAR(surface->getNumber("metallicFactor", 0), 0.5, 1e-6);
+    const Json* scale = surface->find("baseColorTexture")->find("extensions")->find("KHR_texture_transform")->find("scale");
+    CHECK_EQ(scale->items[1].number, 2.0);
+    CHECK_EQ(info.appearance->images.size(), size_t(1));
+    CHECK(std::string(info.appearance->images[0].bytes->begin(), info.appearance->images[0].bytes->end()) == kPng);
+
+    // Damaged files end in an error, not in a crash.
+    for (size_t length : {size_t(30), bytes.size() / 4, bytes.size() / 2, bytes.size() - 200}) loadMesh(bytes.data(), length, load, back, info, error);
+}
+
+// What an independent review found lost or mixed up without a word.
+OPTIMA_TEST(io, fbx_mixes_nothing_up) {
+    if (!hasFbx()) return;
+    std::string error;
+    auto png = [&](Real red, Real green, Real blue, Real alphaLeft, Real alphaRight) {
+        Image image(8, 8, 4);
+        for (int y = 0; y < 8; ++y) {
+            for (int x = 0; x < 8; ++x) {
+                const Real c[4] = {red, green, blue, x < 4 ? alphaLeft : alphaRight};
+                image.setTexel(x, y, c);
+            }
+        }
+        std::vector<uint8_t> bytes;
+        CHECK(saveImage(image, ImageFormat::PNG, {}, bytes, &error));
+        return std::make_shared<const std::vector<uint8_t>>(std::move(bytes));
+    };
+    auto look = std::make_shared<GltfAppearance>();
+    look->materials = look->textures = look->samplers = Json::array();
+    const std::string names[] = {"a_3.png", "b", "a", "A", "a.jpeg"};  // hard to keep apart
+    for (int i = 0; i < 5; ++i) {
+        GltfAppearance::Image image;
+        image.properties = Json::object();
+        image.properties.set("name", Json::string(names[i]));
+        image.bytes = png(Real(0.2) * Real(i), Real(0.25), Real(0.75), i == 1 ? Real(0.5) : Real(1), i == 2 ? Real(0) : i == 1 ? Real(0.5) : Real(1));
+        look->images.push_back(std::move(image));
+        Json texture = Json::object(), reference = Json::object(), surface = Json::object(), material = Json::object();
+        texture.set("source", Json::number_(i));
+        look->textures.push(std::move(texture));
+        reference.set("index", Json::number_(i));
+        surface.set("baseColorTexture", reference);
+        if (i == 4) surface.set("metallicRoughnessTexture", reference);
+        material.set("pbrMetallicRoughness", std::move(surface));
+        if (i == 1 || i == 2) material.set("alphaMode", Json::string(i == 1 ? "BLEND" : "MASK"));
+        look->materials.push(std::move(material));
+    }
+    Mesh m;
+    for (Index i = 0; i < 5; ++i) {
+        const Index a = m.addVertex({Real(i), 0, 0}), b = m.addVertex({Real(i + 1), 0, 0}), c = m.addVertex({Real(i), 1, 0});
+        m.addTriangle(a, b, c, i);
+    }
+    m.materials.assign({0, 1, 2, 3, 4});
+    m.requireAttribute(attr::kUv, 2);
+    std::vector<std::string> lost;
+    MeshSaveOptions save;
+    save.format = MeshFormat::Fbx;
+    save.appearance = look;
+    save.warnings = &lost;
+    std::vector<uint8_t> bytes;
+    CHECK_MSG(saveMesh(m, save, bytes, error), error);
+    CHECK_EQ(lost.size(), size_t(1));
+    const std::string folder = std::filesystem::current_path().filename().string();
+    CHECK(folder.empty() || std::search(bytes.begin(), bytes.end(), folder.begin(), folder.end()) == bytes.end());  // nobody's business
+
+    Mesh back;
+    MeshLoadInfo info;
+    CHECK_MSG(loadMesh(bytes.data(), bytes.size(), {}, back, info, error), error);
+    CHECK(info.warnings.empty());
+    for (Index t = 0; t < 5; ++t) {
+        const Json& material = info.appearance->materials.items[back.materials[t]];
+        const Json* surface = material.find("pbrMetallicRoughness");
+        const size_t texture = size_t(surface->find("baseColorTexture")->getNumber("index", -1));
+        const size_t image = size_t(info.appearance->textures.items[texture].getNumber("source", -1));
+        CHECK(*info.appearance->images[image].bytes == *look->images[t].bytes);
+        CHECK(material.getString("alphaMode", "OPAQUE") == (t == 1 ? "BLEND" : t == 2 ? "MASK" : "OPAQUE"));
+        CHECK_NEAR(surface->getNumber("metallicFactor", -1), t == 4 ? 0.75 : 1, 0.01);
+        CHECK_NEAR(surface->getNumber("roughnessFactor", -1), t == 4 ? 0.25 : 1, 0.01);
     }
 }

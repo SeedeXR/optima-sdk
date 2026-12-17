@@ -34,12 +34,14 @@ Unreal Engine, and recorded evidence for every performance and correctness claim
 
 - C++20, CMake 3.21 or newer, no third-party libraries in the native build.
 - Lean is pinned in `core/lean-toolchain`; the Lean-linked build supports macOS and Linux only.
-- MIT licence. No third-party vendor code, names or file formats under a restrictive licence.
+- MIT licence. No third-party vendor code or names. One format needs a library with a licence of its own: FBX, which only
+  works when the builder supplies the SDK (`OPTIMA_FBX_SDK`, owner, 2026-12-17). Nothing of it goes into the repository or
+  the releases.
 - Triangles only, 32-bit indices, 32-bit float positions.
 
 ## Not goals
 
-Interactive editing, rendering, animation and skinning, FBX or USD support, GPU execution. Each needs
+Interactive editing, rendering, animation and skinning, USD support, GPU execution. Each needs
 a decision before work starts. See the feature gaps in `todo.md`.
 
 ## How a change is judged

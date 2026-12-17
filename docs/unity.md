@@ -7,7 +7,7 @@ Linux only the path of the executable differs. [Install optima](installation.md)
 |---|---|
 | OBJ | Built in. Use it for static meshes |
 | glTF, GLB | Needs the package `com.unity.cloud.gltfast` (Package Manager, **Add package by name**) |
-| FBX | Not read by optima. Export OBJ or GLB from the modelling tool |
+| FBX | Built in. Needs an optima [built with the FBX SDK](installation.md#fbx). Images are inside the file: select the model, **Materials > Extract Textures** |
 
 ## LOD prefab from the editor
 
