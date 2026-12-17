@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <initializer_list>
 #include <limits>
 #include <unordered_map>
 #include <unordered_set>
@@ -121,7 +122,9 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
     const Index vCount = input.vertexCount();
     const Index tCount = input.triangleCount();
     const Real diag = std::max(input.bounds().diagonal(), Real(1e-12));
-    const Real devLimit = settings.deviationLimit(input);
+    Real devLimit = settings.deviationLimit(input);
+    if (!std::isfinite(devLimit)) devLimit = Real(0);  // an infinite limit is none
+    const double freeDistance2 = 1e-12 * double(diag) * double(diag);
     const uint32_t triTarget = settings.triangleTarget(input);
 
     // Optional BVH on original surface for exact deviation measurement.
@@ -383,6 +386,23 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
         return pen;
     };
 
+    // The error in the quadrics is an average over area, in which a small detail next to a large flat
+    // triangle disappears. This looks at each plane, and at the shortest edge for boundaries and seams.
+    auto leavesSurface = [&](Index u, Index v, Vec3 target, double cost) -> bool {
+        double shortest2 = std::numeric_limits<double>::infinity();
+        for (Index center : {u, v}) {
+            for (Index t : vTris[center]) {
+                if (!tris[t].alive) continue;
+                const Vec3 a = pos[tris[t].v[0]], b = pos[tris[t].v[1]], c = pos[tris[t].v[2]];
+                const double d = double(dot(tris[t].normal, target - a));
+                if (d * d > freeDistance2) return false;
+                shortest2 = std::min({shortest2, double(dot(b - a, b - a)), double(dot(c - b, c - b)), double(dot(a - c, a - c))});
+            }
+        }
+        const bool edgeMatters = vBoundary[u] || vBoundary[v] || vMatSeam[u] || vMatSeam[v];
+        return !edgeMatters || cost <= shortest2 * freeDistance2;
+    };
+
     auto evaluateEdge = [&](EdgeRec& er) -> bool {
         Index u = er.u, v = er.v;
         if (!vAlive[u] || !vAlive[v] || u == v) return false;
@@ -436,7 +456,15 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
             er.cost = bestE;
         }
 
-        er.cost += attrPenalty(u, v, edgeLen2);
+        // A collapse is free when it changes nothing: the target lies within a millionth of the model (the
+        // distance at which vertices count as welded) of every plane around both vertices, no boundary
+        // moves, and no attribute changes. If all of these cost the same, one vertex swallows a flat area
+        // into a fan of slivers, at quadratic cost. So they go by edge length, which coarsens evenly, and
+        // before all others.
+        const double attributes = attrPenalty(u, v, edgeLen2);
+        const bool free = er.cost <= std::min(areaWeightSum[u], areaWeightSum[v]) * freeDistance2 &&
+                          attributes <= 1e-12 * edgeLen2 && leavesSurface(u, v, er.targetPos, er.cost);
+        er.cost = free ? 1e-200 * edgeLen2 : er.cost + attributes;
         // Scale by vertex importance weights (higher weight -> higher cost -> kept longer).
         er.cost *= std::max(vWeight[u], vWeight[v]);
         return true;
@@ -549,35 +577,122 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
         return checkRing(u) && checkRing(v);
     };
 
-    auto measureDeviation = [&](Index u, Index v, Vec3 newPos) -> Real {
+    // Exact mode also measures from the original to the result, or relief that disappears would go
+    // unnoticed: each original vertex is held by the triangle it was last nearest to. A collapse moves
+    // the vertices held around it to the nearest new triangle and is refused when one would be further
+    // away than the limit.
+    const bool twoSided = devLimit > Real(0) && settings.deviationMode == DeviationMode::Exact;
+    std::vector<std::vector<Index>> held(twoSided ? tCount : 0);
+    if (twoSided) {
+        for (Index i = 0; i < vCount; ++i) {
+            if (!vTris[i].empty()) held[vTris[i][0]].push_back(i);
+        }
+    }
+    struct Survivor {
+        Index triangle;
+        Vec3 a, b, c;
+        AABB box;
+    };
+    /// The triangles around a collapse as they will be, and who will hold which original vertex.
+    struct Handover {
+        std::vector<Survivor> survivors;
+        std::vector<std::pair<Index, Index>> holders;  // original vertex, triangle
+    };
+    struct Move {
+        Index u, v;
+        Vec3 target;
+    };
+    // Measures what one collapse, or a symmetric pair applied together, does to the surface.
+    auto measureDeviation = [&](std::initializer_list<Move> moves, Handover& after) -> Real {
+        after.survivors.clear();
+        after.holders.clear();
         if (devLimit <= Real(0)) return Real(0);
-        Real estimate = Real(0);
+        Real deviation = Real(0);
         if (settings.deviationMode != DeviationMode::Exact) {
-            Quadric Q = quad[u] + quad[v];
-            double wSum = std::max(areaWeightSum[u] + areaWeightSum[v], 1e-12);
-            estimate = Real(std::sqrt(std::max(0.0, Q.error(newPos)) / wSum));
+            for (const Move& m : moves) {
+                const Quadric Q = quad[m.u] + quad[m.v];
+                const double wSum = std::max(areaWeightSum[m.u] + areaWeightSum[m.v], 1e-12);
+                deviation = std::max(deviation, Real(std::sqrt(std::max(0.0, Q.error(m.target)) / wSum)));
+            }
         }
         // The estimate is cheap, so it goes first and spares most of the measurements.
-        if (settings.deviationMode != DeviationMode::QuadricEstimate && estimate <= devLimit) {
-            Real d = origQuery.distanceToPoint(newPos, devLimit * Real(1.1));
-            // Also check centroids of modified triangles so large curved spans are caught.
-            auto checkCentroids = [&](Index center) {
+        if (settings.deviationMode == DeviationMode::QuadricEstimate || deviation > devLimit) return deviation;
+
+        std::vector<Index> vanishing;
+        for (const Move& m : moves) {
+            deviation = std::max(deviation, origQuery.distanceToPoint(m.target, devLimit * Real(1.1)));
+            for (Index center : {m.u, m.v}) {
                 for (Index t : vTris[center]) {
                     if (!tris[t].alive) continue;
-                    Index a = tris[t].v[0], b = tris[t].v[1], c = tris[t].v[2];
-                    if ((a == u || b == u || c == u) && (a == v || b == v || c == v)) continue;
-                    Vec3 pa = (a == u || a == v) ? newPos : pos[a];
-                    Vec3 pb = (b == u || b == v) ? newPos : pos[b];
-                    Vec3 pc = (c == u || c == v) ? newPos : pos[c];
-                    Vec3 cen = (pa + pb + pc) * Real(1.0 / 3.0);
-                    d = std::max(d, origQuery.distanceToPoint(cen, devLimit * Real(1.1)));
+                    Survivor n{t, {}, {}, {}, {}};
+                    Vec3* const corner[3] = {&n.a, &n.b, &n.c};
+                    Index end[3];  // the vertex each corner ends up at
+                    for (int k = 0; k < 3; ++k) {
+                        end[k] = tris[t].v[k];
+                        *corner[k] = pos[end[k]];
+                        for (const Move& o : moves) {
+                            if (end[k] != o.u && end[k] != o.v) continue;
+                            end[k] = o.u;
+                            *corner[k] = o.target;
+                        }
+                        n.box.expand(*corner[k]);
+                    }
+                    if (end[0] == end[1] || end[1] == end[2] || end[2] == end[0]) vanishing.push_back(t);
+                    else after.survivors.push_back(n);
                 }
-            };
-            checkCentroids(u);
-            checkCentroids(v);
-            return std::max(d, estimate);
+            }
         }
-        return estimate;
+        if (moves.size() > 1 || twoSided) {  // each triangle once, in the order found
+            std::unordered_set<Index> known;
+            std::erase_if(after.survivors, [&](const Survivor& n) { return !known.insert(n.triangle).second; });
+            std::erase_if(vanishing, [&](Index t) { return !known.insert(t).second; });
+        }
+        // Also check the centroids of modified triangles so large curved spans are caught.
+        for (const Survivor& n : after.survivors) {
+            const Vec3 centroid = (n.a + n.b + n.c) * Real(1.0 / 3.0);
+            deviation = std::max(deviation, origQuery.distanceToPoint(centroid, devLimit * Real(1.1)));
+        }
+        if (!twoSided || deviation > devLimit) return deviation;
+
+        const Real goodEnough = devLimit * devLimit * Real(1e-6);  // squared; no need to look further
+        auto place = [&](Index vertex, size_t first) {
+            const Vec3 p = input.positions[vertex];
+            Real best = std::numeric_limits<Real>::infinity();  // squared
+            Index holder = kInvalidIndex;
+            for (size_t i = 0; i < after.survivors.size(); ++i) {
+                const Survivor& n = after.survivors[i == 0 ? first : (i <= first ? i - 1 : i)];
+                const Vec3 outside{std::max({n.box.mn.x - p.x, Real(0), p.x - n.box.mx.x}),
+                                   std::max({n.box.mn.y - p.y, Real(0), p.y - n.box.mx.y}),
+                                   std::max({n.box.mn.z - p.z, Real(0), p.z - n.box.mx.z})};
+                if (dot(outside, outside) >= best) continue;
+                Real bu, bv, bw;
+                const Real d = closestPointOnTriangle(p, n.a, n.b, n.c, bu, bv, bw);
+                if (d < best) {
+                    best = d;
+                    holder = n.triangle;
+                    if (best <= goodEnough) break;
+                }
+            }
+            deviation = std::max(deviation, std::sqrt(best));
+            after.holders.push_back({vertex, holder});
+            return holder != kInvalidIndex && deviation <= devLimit;
+        };
+        for (size_t i = 0; i < after.survivors.size(); ++i) {
+            for (Index x : held[after.survivors[i].triangle]) {
+                if (!place(x, i)) return deviation;
+            }
+        }
+        for (Index t : vanishing) {
+            for (Index x : held[t]) {
+                if (!place(x, 0)) return deviation;
+            }
+        }
+        return deviation;
+    };
+    auto takeOver = [&](const Handover& after) {
+        if (!twoSided) return;
+        for (const Survivor& n : after.survivors) held[n.triangle].clear();
+        for (const auto& [vertex, triangle] : after.holders) held[triangle].push_back(vertex);
     };
 
     auto applyCollapse = [&](Index u, Index v, Vec3 newPos) {
@@ -691,12 +806,6 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
             continue;
         }
 
-        Real dev = measureDeviation(u, v, targetP);
-        if (hasDevStop && dev > devLimit) {
-            ++res.rejectedByDeviation;
-            continue;
-        }
-
         // Optional symmetric companion collapse.
         Index mu = kInvalidIndex, mv = kInvalidIndex;
         Vec3 mTargetP = targetP;
@@ -704,29 +813,43 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
         if (symAxis >= 0 && mirrorVert[u] != kInvalidIndex && mirrorVert[v] != kInvalidIndex) {
             mu = mirrorVert[u];
             mv = mirrorVert[v];
+            if (mv == v && mu != u) {  // would pull a vertex off the symmetry plane to one side
+                ++res.rejectedByValidity;
+                continue;
+            }
             if (mu == u && mv == v) {
                 // Edge lies on symmetry plane: clamp target onto symmetry plane.
                 targetP[symAxis] = symOffset;
             } else if (mu != mv && vAlive[mu] && vAlive[mv] &&
                        !(mu == v && mv == u) && !vLocked[mv]) {
                 mTargetP[symAxis] = Real(2) * symOffset - targetP[symAxis];
-                if (edgeMap.count(edgeKey(mu, mv)) && checkCollapseValid(mu, mv, mTargetP)) {
-                    Real mDev = measureDeviation(mu, mv, mTargetP);
-                    if (!hasDevStop || mDev <= devLimit) {
-                        doSym = true;
-                        dev = std::max(dev, mDev);
-                    }
-                }
+                doSym = edgeMap.count(edgeKey(mu, mv)) && checkCollapseValid(mu, mv, mTargetP);
             }
+        }
+
+        Handover alone, together;
+        const Real dev = measureDeviation({{u, v, targetP}}, alone);
+        Real pairDev = dev;
+        if (hasDevStop && doSym && dev <= devLimit) {
+            pairDev = measureDeviation({{u, v, targetP}, {mu, mv, mTargetP}}, together);
+        }
+        if (hasDevStop && std::max(dev, pairDev) > devLimit) {  // both or neither, or symmetry is lost
+            ++res.rejectedByDeviation;
+            continue;
         }
 
         applyCollapse(u, v, targetP);
         ++res.collapses;
-        if (dev > res.maxDeviation) res.maxDeviation = dev;
-
         if (doSym && vAlive[mu] && vAlive[mv] && mu != mv && checkCollapseValid(mu, mv, mTargetP)) {
             applyCollapse(mu, mv, mTargetP);
             ++res.collapses;
+            if (hasDevStop) {
+                takeOver(together);
+                res.maxDeviation = std::max(res.maxDeviation, pairDev);
+            }
+        } else {
+            takeOver(alone);
+            res.maxDeviation = std::max(res.maxDeviation, dev);
         }
     }
 

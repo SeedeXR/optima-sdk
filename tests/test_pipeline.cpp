@@ -2,6 +2,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -490,5 +491,222 @@ OPTIMA_TEST(pipeline, interior_removal_keeps_every_triangle_of_a_rough_surface) 
         Mesh m = boxMesh(Real(1.5), lid);
         CHECK(m.append(rough));
         CHECK_EQ(removeInteriorTriangles(m, 64), lid ? rough.triangleCount() : 0u);
+    }
+}
+
+// --max-deviation promises that nothing moves further than the limit. Measured from the result alone,
+// relief that has disappeared goes unnoticed, so this measures from every original vertex.
+OPTIMA_TEST(pipeline, exact_deviation_limit_holds_for_every_original_vertex) {
+    Mesh spike = boxMesh(1, true);  // a thin needle on a plate: the first thing to vanish
+    Mesh needle = boxMesh(1, true);
+    for (Vec3& p : needle.positions) p = Vec3{p.x * Real(0.01), p.y * Real(0.01), Real(1.5) + p.z * Real(0.4)};
+    CHECK(spike.append(needle));
+    for (const Mesh& m : {detailedSphere(60), spike}) {
+        for (Real fraction : {Real(0.001), Real(0.004), Real(0.016)}) {
+            for (bool symmetric : {false, true}) {
+                SimplifySettings ss;
+                ss.useTriangleRatio = false;
+                ss.useMaxDeviation = true;
+                ss.maxDeviation = fraction * m.bounds().diagonal();
+                ss.symmetry.keep = symmetric;
+                Mesh out;
+                const auto r = simplify(m, out, ss);
+                MeshQuery q;
+                q.build(out);
+                Real worst = 0;
+                for (const Vec3& p : m.positions) worst = std::max(worst, q.distanceToPoint(p));
+                CHECK_MSG(worst <= ss.maxDeviation * Real(1.0001),
+                          std::to_string(worst / ss.maxDeviation) + " times the limit " + std::to_string(fraction));
+                CHECK(r.maxDeviation <= ss.maxDeviation);
+                CHECK(worst <= r.maxDeviation * Real(1.0001) + Real(1e-6));
+            }
+        }
+    }
+}
+
+// Flat areas, the bulk of most technical models, must coarsen evenly. Without a preference between
+// equally good collapses they turn into fans of slivers, and the time grows with the square of the size.
+OPTIMA_TEST(pipeline, flat_areas_are_coarsened_into_well_shaped_triangles) {
+    const Index n = 120;
+    Mesh m;
+    for (Index y = 0; y <= n; ++y) {
+        for (Index x = 0; x <= n; ++x) m.addVertex({Real(x), Real(y), 0});
+    }
+    for (Index y = 0; y < n; ++y) {
+        for (Index x = 0; x < n; ++x) {
+            const Index a = y * (n + 1) + x;
+            m.addTriangle(a, a + 1, a + n + 2);
+            m.addTriangle(a, a + n + 2, a + n + 1);
+        }
+    }
+    SimplifySettings ss;
+    ss.triangleRatio = Real(0.02);
+    Mesh out;
+    simplify(m, out, ss);
+    CHECK_NEAR(out.surfaceArea(), n * n, 1.0);
+    std::vector<int> fan(out.vertexCount(), 0);
+    Index slivers = 0;
+    for (Index t = 0; t < out.triangleCount(); ++t) {
+        Vec3 p[3];
+        for (Index k = 0; k < 3; ++k) {
+            p[k] = out.positions[out.indices[t * 3 + k]];
+            ++fan[out.indices[t * 3 + k]];
+        }
+        const Real longest = std::max({distance(p[0], p[1]), distance(p[1], p[2]), distance(p[2], p[0])});
+        slivers += triangleArea(p[0], p[1], p[2]) < Real(0.05) * longest * longest;  // flatter than about 6 degrees
+    }
+    CHECK(slivers * 50 < out.triangleCount());
+    CHECK(*std::max_element(fan.begin(), fan.end()) <= 16);
+}
+
+// A wall with a finely tessellated knob on it. Removing triangles from the flat wall is free, so all of
+// the knob has to be there for as long as the wall has triangles to give.
+OPTIMA_TEST(pipeline, free_triangles_go_before_the_smallest_detail) {
+    for (Real unit : {Real(1), Real(1000)}) {  // metres, millimetres
+        Mesh m;
+        const Index n = 40;
+        for (Index y = 0; y <= n; ++y) {
+            for (Index x = 0; x <= n; ++x) m.addVertex({Real(x) * unit, Real(y) * unit, 0});
+        }
+        for (Index y = 0; y < n; ++y) {
+            for (Index x = 0; x < n; ++x) {
+                const Index a = y * (n + 1) + x;
+                m.addTriangle(a, a + 1, a + n + 2);
+                m.addTriangle(a, a + n + 2, a + n + 1);
+            }
+        }
+        Mesh knob = detailedSphere(16);
+        for (Vec3& p : knob.positions) p = (p * Real(0.05) + Vec3{10, 10, Real(0.1)}) * unit;
+        CHECK(m.append(knob));
+        SimplifySettings ss;
+        ss.useTriangleRatio = false;
+        ss.useTriangleCount = true;
+        ss.triangleCount = knob.triangleCount() + 200;
+        Mesh out;
+        simplify(m, out, ss);
+        MeshQuery q;
+        q.build(out);
+        Real worst = 0;
+        for (const Vec3& p : knob.positions) worst = std::max(worst, q.distanceToPoint(p));
+        CHECK_MSG(worst < Real(1e-4) * unit, "knob moved by " + std::to_string(worst / unit));
+    }
+}
+
+OPTIMA_TEST(pipeline, huge_deviation_limits_are_harmless) {
+    const Mesh m = detailedSphere(20);
+    for (Real limit : {Real(1e20), std::numeric_limits<Real>::infinity()}) {
+        SimplifySettings ss;
+        ss.triangleRatio = Real(0.2);
+        ss.useMaxDeviation = true;
+        ss.maxDeviation = limit;
+        Mesh out;
+        CHECK(simplify(m, out, ss).trianglesAfter <= ss.triangleTarget(m));
+    }
+}
+
+OPTIMA_TEST(pipeline, a_deviation_limit_holds_with_symmetry) {
+    Mesh m;  // a relief that is exactly symmetric about x = 0
+    const Index n = 40;
+    for (Index y = 0; y <= n; ++y) {
+        for (Index x = 0; x <= n; ++x) {
+            const double fx = double(x) - n / 2, z = 1.2 * fp::sin(fx * fx * 0.09) * fp::cos(y * 0.5);
+            m.addVertex({Real(fx), Real(y), Real(z)});
+        }
+    }
+    for (Index y = 0; y < n; ++y) {
+        for (Index x = 0; x < n; ++x) {
+            const Index a = y * (n + 1) + x, b = a + 1, c = a + n + 2, d = a + n + 1;
+            if (x < n / 2) { m.addTriangle(a, b, c); m.addTriangle(a, c, d); }
+            else { m.addTriangle(a, b, d); m.addTriangle(b, c, d); }
+        }
+    }
+    for (Real limit : {Real(0.02), Real(0.05), Real(0.15)}) {
+        SimplifySettings ss;
+        ss.useTriangleRatio = false;
+        ss.useMaxDeviation = true;
+        ss.maxDeviation = limit;
+        ss.symmetry.keep = true;
+        ss.symmetry.autoDetect = false;
+        ss.symmetry.axis = 0;
+        Mesh out;
+        const auto r = simplify(m, out, ss);
+        CHECK(r.trianglesAfter < m.triangleCount());
+        MeshQuery q;
+        q.build(out);
+        for (const Vec3& p : m.positions) CHECK(q.distanceToPoint(p) <= limit * Real(1.0001));
+        size_t lonely = 0;
+        for (const Vec3& p : out.positions) {
+            Real best = 1e9f;
+            for (const Vec3& q : out.positions) best = std::min(best, distance(q, Vec3{-p.x, p.y, p.z}));
+            lonely += best > Real(0.01);
+        }
+        CHECK_MSG(lonely * 200 < out.vertexCount(), std::to_string(lonely) + " of " + std::to_string(out.vertexCount()) + " vertices without partner at limit " + std::to_string(limit));
+    }
+}
+
+// The same two tests of what counts as free: a bump that is part of the panel, and colours on a panel
+// whose size is given in a small unit.
+OPTIMA_TEST(pipeline, detail_attached_to_a_flat_area_is_not_free) {
+    const Index n = 40;
+    SimplifySettings ss;
+    Mesh out;
+    for (Real w : {Real(0.0005), Real(0.00015), Real(0.00005)}) {
+        Mesh bump;
+        for (Index y = 0; y <= n; ++y) {
+            for (Index x = 0; x <= n; ++x) bump.addVertex({Real(x) / n, Real(y) / n, 0});
+        }
+        auto quad = [&](Index a, Index b, Index c, Index d) { bump.addTriangle(a, b, c); bump.addTriangle(a, c, d); };
+        const Index hole = (n / 2) * (n + 1) + n / 2;  // one cell holds a pyramid as high as it is wide
+        for (Index y = 0; y < n; ++y) {
+            for (Index x = 0; x < n; ++x) {
+                const Index a = y * (n + 1) + x;
+                if (a != hole) quad(a, a + 1, a + n + 2, a + n + 1);
+            }
+        }
+        const Vec3 c = bump.positions[hole] + Vec3{Real(0.5) / n, Real(0.5) / n, 0};
+        const Index r0 = bump.addVertex(c + Vec3{-w, -w, 0});
+        bump.addVertex(c + Vec3{w, -w, 0});
+        bump.addVertex(c + Vec3{w, w, 0});
+        bump.addVertex(c + Vec3{-w, w, 0});
+        const Index tip = bump.addVertex(c + Vec3{0, 0, 2 * w});
+        const Index ring[4] = {hole, hole + 1, hole + n + 2, hole + n + 1};
+        for (Index k = 0; k < 4; ++k) {
+            const Index next = (k + 1) % 4;
+            quad(ring[k], ring[next], r0 + next, r0 + k);
+            bump.addTriangle(r0 + k, r0 + next, tip);
+        }
+        ss.triangleRatio = Real(0.02);
+        simplify(bump, out, ss);
+        MeshQuery q;
+        q.build(out);
+        for (Index k = 0; k < 4; ++k) {  // points on the sloping walls and the tip
+            const Vec3 wall = (bump.positions[r0 + k] + bump.positions[r0 + (k + 1) % 4] + bump.positions[tip]) / Real(3);
+            CHECK_MSG(q.distanceToPoint(wall) < Real(0.02) * w, "wall moved by " + std::to_string(q.distanceToPoint(wall) / w));
+        }
+        CHECK(q.distanceToPoint(bump.positions[tip]) < Real(0.02) * w);
+    }
+
+    for (Real unit : {Real(1), Real(10000)}) {  // the result must not depend on the unit
+        Mesh panel;
+        for (Index y = 0; y <= n; ++y) {
+            for (Index x = 0; x <= n; ++x) panel.addVertex(Vec3{Real(x) / n, Real(y) / n, 0} * unit);
+        }
+        for (Index y = 0; y < n; ++y) {
+            for (Index x = 0; x < n; ++x) {
+                const Index a = y * (n + 1) + x;
+                panel.addTriangle(a, a + 1, a + n + 2);
+                panel.addTriangle(a, a + n + 2, a + n + 1);
+            }
+        }
+        const int ci = panel.requireAttribute(attr::kColor, 4);
+        for (Index k = 0; k < panel.triangleCount() * 3; ++k) {  // a soft round spot on a plain ground
+            const Vec3 p = panel.positions[panel.indices[k]] / unit - Vec3{Real(0.5), Real(0.5), 0};
+            panel.corner[size_t(ci)].at(k / 3, k % 3)[0] = std::max(Real(0), Real(1) - Real(8) * length(p)) * Real(0.1);
+        }
+        ss.triangleRatio = Real(0.15);
+        simplify(panel, out, ss);
+        Index inSpot = 0;
+        for (const Vec3& p : out.positions) inSpot += length(p / unit - Vec3{Real(0.5), Real(0.5), 0}) < Real(0.125);
+        CHECK_MSG(inSpot >= 60, std::to_string(inSpot) + " of 81 vertices left in the spot, unit " + std::to_string(unit));
     }
 }

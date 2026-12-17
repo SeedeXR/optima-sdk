@@ -19,6 +19,8 @@ that depends on the changed code was run again.
 | The remesher numbers vertices in a fixed order | It relied on the evaluation order of function arguments, which GCC reverses on x86_64: 84 triangles there, 94 elsewhere | Remeshing with GCC on x86_64 |
 | The simplifier checks that a recycled edge id still belongs to the vertex that lists it | It merged vertices that were not neighbours: a closed sphere of 49,728 triangles came back with Euler number -2 at 5%, and a mesh of 1,007,616 stopped at 44,579 instead of 10,076. Now 2, and the target is met. On three assets the largest distance to the original falls by 23 to 45% at 5%; the mean changes by -9 to +10% depending on the ratio | Every simplification, and remesh, LODs and bakes made from one |
 | The remesher keeps flat sides on voxel planes, and checks the measured as well as the estimated deviation | 70 of 200 plain boxes came back hollow, and 46 of 200 with a corner cut off. Now none | Remeshing |
+| The exact deviation limit is measured both ways | An original vertex could end up 7.5 times further away than `--max-deviation` allowed. Now never above the limit in the test | Simplification with an exact deviation limit |
+| Collapses that change nothing go first, by edge length | Flat areas became fans of slivers: 36% of triangles under 5 degrees, and 12 s for 80,000 triangles. Now 0% and 0.1 s; three detailed assets keep their exact output | Meshes with flat areas |
 | Decoders check counts, offsets, indices and positions | Mutation fuzzing under ASan and UBSan crashed the PLY reader and made the PNG reader allocate 64 GB | None for valid files |
 
 | Repeated | Result |
@@ -78,7 +80,7 @@ differential fuzzing, and brute-force oracles:
 
 ## 2. Build, test, and sanitizer matrix
 
-The test suite had **30 tests in 8 suites** when the matrix below was recorded. It now has 48 in 9
+The test suite had **30 tests in 8 suites** when the matrix below was recorded. It now has 54 in 9
 suites, plus the end-to-end test of the executable ([`tests/README.md`](../tests/README.md)):
 
 | Suite | Tests |

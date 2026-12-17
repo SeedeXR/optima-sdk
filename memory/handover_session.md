@@ -33,6 +33,7 @@ decisions with reasons, findings, open, next.
 | 02:48:36 | `repair --t-junctions` and `--remove-interior`, off by default, byte-neutral for everything else |
 | 03:11:37 | Hollow remeshed models fixed (found while reviewing interior removal) |
 | 03:39:52 | Interior removal decides per connected part: by distance alone it deleted visible triangles in narrow pits |
+| 06:48:18 | Exact deviation limit holds both ways; flat areas coarsen evenly and over 100 times faster |
 
 **Decisions**
 
@@ -48,6 +49,7 @@ decisions with reasons, findings, open, next.
 | The clip has no generator script in the repository | Owner's request: a simple clip, not a demo project | |
 | Interior removal keeps or removes whole connected parts | No band of voxels was wide enough: at 6 voxels 1,165 visible triangles of a rough sphere still went | A wider band, proposed by the research session |
 | The remesher requires the measured and the estimated deviation to hold | Fixes the cut corners and keeps fine relief, as the owner asked | Measuring alone: far lighter, but flattens ripples |
+| Free collapses (below a millionth of the model) go first, by edge length; all others keep their old order | Flat areas coarsen evenly and fast, detail is never traded for them, and detailed models keep their bytes | A limit on fans: more slivers, missed targets. A small length term on every edge: flattened a knob before the wall around it |
 
 **Origin of the two repairs.** Written from a behaviour-level specification supplied by the research
 session, which studied an existing commercial tool, and from our own design: candidates sorted along the

@@ -34,6 +34,14 @@ glTF and GLB, and a priority queue verified in Lean 4.
 - **bytes** The simplifier reused edge ids that other vertices still listed, so it could merge vertices
   that are not neighbours and lose valid edges. Closed meshes could change topology, and detailed meshes
   stopped far above low targets.
+- **bytes** `--max-deviation` (exact mode) now also holds from the original to the result. It was measured
+  from the result only, so vanished relief went unnoticed: up to 7.5 times the limit in the test. Results
+  keep more triangles where that relief is.
+- **bytes** Simplifying flat areas took time growing faster than the square of their size and made fans of slivers. They now
+  coarsen evenly: 80,000 flat triangles take 0.1 s instead of 12 s, and no sliver under 5 degrees remains
+  (36% before).
+- **bytes** `--symmetry` no longer pulls vertices on the mirror plane to one side, and a deviation limit is
+  measured for both halves together.
 - **bytes** Remeshing at default settings cut corners off a quarter of plain boxes, because its error
   check was an average. It now measures the distance as well and takes up to twice as long.
 - **bytes** Remeshing could lose a flat side that fell exactly on a voxel plane and return a hollow

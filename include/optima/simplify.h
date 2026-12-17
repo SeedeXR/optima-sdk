@@ -15,7 +15,7 @@ enum class StopCondition { Any, All };
 
 /// How the deviation stop target is evaluated.
 enum class DeviationMode {
-    Exact,           ///< measure true point-to-surface distance with a BVH (slower, accurate)
+    Exact,           ///< measure the distance both ways: result to original, original vertices to result
     QuadricEstimate, ///< accumulated quadric error: fast, but an average that can miss a large local error
     ExactAndEstimate, ///< both must hold: the estimate keeps fine relief, the measurement catches local errors
 };

@@ -44,13 +44,14 @@ reading and writing the files; best of five runs.
 
 | Command | Time | Peak memory |
 |---|---:|---:|
-| `simplify` to 25% (261,631 triangles) | 4.52 s | 876 MiB |
-| `simplify` to 10% (104,653 triangles) | 5.67 s | 861 MiB |
-| `lod`, three levels: 50%, 25%, 10% | 11.53 s | 891 MiB |
-| `remesh` at 200 pixels | 1.26 s | 424 MiB |
-| `atlas` of the 10% mesh | 0.07 s | 87 MiB |
-| `bake --normal`, 2048 x 2048 | 1.15 s | 500 MiB |
-| `bake --ao`, 1024 x 1024, 32 rays per texel | 1.81 s | 402 MiB |
+| `simplify` to 25% (261,631 triangles) | 4.36 s | 876 MiB |
+| `simplify` to 10% (104,653 triangles) | 5.75 s | 861 MiB |
+| `lod`, three levels: 50%, 25%, 10% | 11.43 s | 931 MiB |
+| `remesh` at 200 pixels | 1.55 s | 432 MiB |
+| `simplify` a flat mesh of 980,000 triangles to 1% | 3.13 s | not measured |
+| `atlas` of the 10% mesh | 0.06 s | 87 MiB |
+| `bake --normal`, 2048 x 2048 | 1.16 s | 501 MiB |
+| `bake --ao`, 1024 x 1024, 32 rays per texel | 1.80 s | 403 MiB |
 
 Inside the engine, without files:
 
