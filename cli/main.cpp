@@ -46,6 +46,7 @@ void printHelp() {
         << "             --preserve               Preserve existing UV islands\n"
         << "  bake     <high> <low> [opts]        Bake maps from high-res onto low-res UVs\n"
         << "             --size <n>               Texture resolution (default 512)\n"
+        << "             -o <out>                 Write <low> with all materials of <high> combined into one set of textures\n"
         << "             --normal <out.png>       Bake tangent-space normal map\n"
         << "             --flip-green             Green points down (DirectX, Unreal Engine)\n"
         << "             --displacement <out.png> Bake the distance to the high mesh, 16-bit grey\n"
@@ -78,7 +79,7 @@ const Command kCommands[] = {
                     "--original-verts:- --symmetry:- --no-boundary:- --no-cards:-"},
     {"remesh", 1, "-o:m --output:m --on-screen-size:n --voxel-size:z --hole-filling:h --max-triangles:N"},
     {"atlas", 1, "-o:m --output:m --size:n --gutter:N --preserve:-"},
-    {"bake", 2, "--size:n --normal:i --flip-green:- --displacement:g --displacement-scale:f --opacity:i --projection:p --ao:i --ao-rays:n --color-in:s --color-out:i"},
+    {"bake", 2, "-o:m --output:m --size:n --normal:i --flip-green:- --displacement:g --displacement-scale:f --opacity:i --projection:p --ao:i --ao-rays:n --color-in:s --color-out:i"},
     {"lod", 1, "--ratios:R --prefix:s --ext:m"},
     {"pipeline", 1, ""},
 };
@@ -201,7 +202,7 @@ void noteWarnings(const optima::MeshLoadInfo& info) {
 /// New texture coordinates, or none: the images made for the old ones cannot come along.
 void noteLostTextures(optima::MeshLoadInfo& info) {
     if (info.appearance && info.appearance->removeTextures()) {
-        std::cerr << "note: the textures do not fit the new surface and are left out; transfer them with bake\n";
+        std::cerr << "note: the textures do not fit the new surface and are left out; put them back with: bake <original> <this result> -o <out>\n";
     }
 }
 
@@ -434,7 +435,8 @@ int run(int argc, char** argv) {
         BakeSettings bs;
         for (int i = 4; i < argc; ++i) {
             std::string a = argv[i];
-            if (a == "--size") size = uint32_t(std::atoi(getArg(i).c_str()));
+            if (a == "-o" || a == "--output") outPath = getArg(i);
+            else if (a == "--size") size = uint32_t(std::atoi(getArg(i).c_str()));
             else if (a == "--normal") normalOut = getArg(i);
             else if (a == "--flip-green") bs.flipGreen = true;
             else if (a == "--displacement") displacementOut = getArg(i);
@@ -494,6 +496,18 @@ int run(int argc, char** argv) {
                 !saveImageFile(colorOut, dstTex, {}, &err)) {
                 std::cerr << "color bake failed: " << err << "\n"; return 1;
             }
+        }
+        if (!outPath.empty()) {
+            if (!hi.appearance) { std::cerr << "bake: " << inPath << " has no materials to combine\n"; return 1; }
+            const MeshFormat format = meshFormatFromPath(outPath);
+            if (format != MeshFormat::Glb && format != MeshFormat::Gltf && format != MeshFormat::Fbx) {
+                std::cerr << "bake: -o needs a .glb, .gltf or .fbx file; the others have no place for textures\n";
+                return 1;
+            }
+            MeshLoadInfo combined;
+            if (!bakeMaterials(high, *hi.appearance, q, map, bs, low, combined, err)) { std::cerr << "bake: " << err << "\n"; return 1; }
+            noteWarnings(combined);
+            if (!saveResult(outPath, low, combined)) return 1;
         }
         std::cout << "baked: mappedTexels=" << map.mappedCount() << "/" << (size_t(size) * size) << "\n";
         return 0;

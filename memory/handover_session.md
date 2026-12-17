@@ -35,6 +35,7 @@ Items in `todo.md` are approved, including those that change output bytes; each 
 | 20:22:01 | R3: the native queue saves about a sixth of the time on large models on macOS, little on Linux, and keeps the order of the proved one, also among equal keys; a test now checks that order. Standard headers: MSVC brings none along by accident, so check each `std::` name for its header before a push |
 | 21:13:09 | R4: occlusion rays on nodes of four boxes, made for that bake only, so that no other output and no other memory changes. `raycast` with a limit misses a flat surface exactly at the limit; left as it is, `OcclusionQuery` counts it |
 | 22:30:43 | JPEG reader (`src/jpeg.cpp`), needed before materials can be combined: most textures are JPEG. Compared with `djpeg -dct int`: 798 files identical here and 4,332 of 4,384 in the review; the other 52 have no fine passes, and djpeg smooths those |
+| 23:29:01 | Materials combine into one set of textures. Compared in Blender with ten materials, also after reduction and remeshing: the difference is below the noise of the renderer. Blender clears an image when its colour space changes after the pixels were set: a first test with black textures proved nothing |
 
 ---
 

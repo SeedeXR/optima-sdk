@@ -25,6 +25,7 @@ The tested package is in `dist/`. Then:
 optima simplify high.glb -o low.glb --ratio 0.1                       # a tenth of the triangles
 optima atlas low.glb -o low_uv.glb --size 2048                        # new UVs
 optima bake high.glb low_uv.glb --size 2048 --normal n.png --ao ao.png  # the lost detail as textures
+optima bake high.glb low_uv.glb --size 2048 -o low_textured.glb       # all its materials as one
 optima lod high.glb --ratios 0.5,0.25,0.1 --prefix high               # a chain of LODs
 optima remesh scan.glb -o proxy.glb --on-screen-size 128              # one closed proxy surface
 optima pipeline examples/pipeline_suzanne.json                        # several steps from a file
@@ -77,6 +78,7 @@ machine, the cost of reproducible floating point, and the effect of the allocato
 | Simplification | Quadric error metrics in double precision, optimal or original vertex placement, textures, colours and normals that stay in place, protected boundaries, UV seams and materials, locks and weights, symmetry, exact deviation limits, LOD chains |
 | Remeshing | Voxel-based closed surfaces with hole filling and feature projection |
 | UV atlases | New charts that are large, barely stretched and never cover themselves, or existing islands packed again |
+| Materials | Kept as they are, or combined into one set of textures for new UVs |
 | Baking | Normal, ambient-occlusion, colour and vertex-colour maps; closest-point or ray-cast projection |
 | Repair | Welding, T-junction and interior removal, orientation, hard-angle normals, validation |
 | Formats | OBJ, PLY, STL, glTF 2.0, GLB; PNG, TGA, BMP, and JPEG for reading |

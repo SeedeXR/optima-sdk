@@ -3,8 +3,10 @@
 #include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <limits>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -2581,4 +2583,414 @@ OPTIMA_TEST(pipeline, remeshing_still_fills_gaps_between_open_parts) {
     Mesh far;  // coordinates so large that the rim of the grid is rounded away
     plate(far, {Real(3e6), Real(3e6), Real(3e6)}, {1, 0, 0}, {0, 1, 0}, 4);
     remesh(far, out, {});
+}
+
+// Two quads, each with a material of its own, on one new set of images: every number has to arrive in the right place.
+OPTIMA_TEST(pipeline, materials_combine_into_one_set_of_images) {
+    std::string error;
+    auto encoded = [&](uint32_t size, const auto& colourAt) {
+        Image image(size, size, 4);
+        for (uint32_t y = 0; y < size; ++y) {
+            for (uint32_t x = 0; x < size; ++x) {
+                const std::array<Real, 4> c = colourAt(x, y);
+                image.setTexel(int(x), int(y), c.data());
+            }
+        }
+        GltfAppearance::Image kept;
+        kept.properties = Json::object();
+        std::vector<uint8_t> bytes;
+        CHECK(saveImage(image, ImageFormat::PNG, {}, bytes, &error));
+        kept.bytes = std::make_shared<const std::vector<uint8_t>>(std::move(bytes));
+        return kept;
+    };
+    GltfAppearance look;
+    // 0: left half red, right half green, upper half of each brighter. 1: roughness 0.4, metal 0.8, occlusion 0.6.
+    // 2: a normal that leans to the right and up. 3: black and white by turns, texel by texel.
+    look.images.push_back(encoded(64, [](uint32_t x, uint32_t y) { const Real v = y < 32 ? Real(1) : Real(0.4); return std::array<Real, 4>{x < 32 ? v : Real(0), x < 32 ? Real(0) : v, 0, 1}; }));
+    look.images.push_back(encoded(4, [](uint32_t, uint32_t) { return std::array<Real, 4>{Real(0.6), Real(0.4), Real(0.8), 1}; }));
+    look.images.push_back(encoded(4, [](uint32_t, uint32_t) { return std::array<Real, 4>{Real(0.8), Real(0.7), Real(0.95), 1}; }));
+    look.images.push_back(encoded(256, [](uint32_t x, uint32_t y) { const Real v = Real((x + y) % 2); return std::array<Real, 4>{v, v, v, 1}; }));
+    const std::string document = R"({"textures": [{"source": 0}, {"source": 1}, {"source": 2}, {"source": 3}], "materials": [
+      {"pbrMetallicRoughness": {"baseColorTexture": {"index": 0, "extensions": {"KHR_texture_transform": {"offset": [0.5, 0]}}}, "baseColorFactor": [1, 0.5, 1, 1],
+        "metallicRoughnessTexture": {"index": 1}, "metallicFactor": 0.5, "roughnessFactor": 1}, "occlusionTexture": {"index": 1, "strength": 0.5},
+        "normalTexture": {"index": 2}, "extensions": {"KHR_materials_clearcoat": {"clearcoatFactor": 1}}},
+      {"pbrMetallicRoughness": {"baseColorTexture": {"index": 3}, "metallicFactor": 0, "roughnessFactor": 0.9}, "emissiveFactor": [1, 0.5, 0],
+        "extensions": {"KHR_materials_emissive_strength": {"emissiveStrength": 3}}}]})";
+    Json root;
+    CHECK(parseJson(document.data(), document.size(), root, error));
+    look.materials = *root.find("materials");
+    look.textures = *root.find("textures");
+    look.samplers = Json::array();
+
+    Mesh source;
+    auto quad = [](Mesh& m, Real x, Vec2 from, Vec2 to, Index material) {
+        const int uv = m.requireAttribute(attr::kUv, 2);
+        const Index a = m.addVertex({x, 0, 0}), b = m.addVertex({x + 1, 0, 0}), c = m.addVertex({x + 1, 1, 0}), d = m.addVertex({x, 1, 0});
+        const Vec2 corner[6] = {{from.x, to.y}, {to.x, to.y}, {to.x, from.y}, {from.x, to.y}, {to.x, from.y}, {from.x, from.y}};  // V points down
+        m.addTriangle(a, b, c, material);
+        m.addTriangle(a, c, d, material);
+        for (Index k = 0; k < 6; ++k) {
+            Real* to2 = m.corner[size_t(uv)].at(m.triangleCount() - 2 + k / 3, k % 3);
+            to2[0] = corner[k].x;
+            to2[1] = corner[k].y;
+        }
+    };
+    quad(source, 0, {0, 0}, {1, 1}, 0);
+    quad(source, 2, {0, 0}, {1, 1}, 1);
+    source.materials = {0, 0, 1, 1};
+    computeNormals(source);
+    Mesh processed;  // the same surface; the first quad is turned by a quarter in the new image
+    quad(processed, 0, {Real(0.05), Real(0.05)}, {Real(0.45), Real(0.45)}, 0);
+    quad(processed, 2, {Real(0.55), Real(0.05)}, {Real(0.95), Real(0.45)}, 1);
+    processed.materials = {0, 0, 1, 1};
+    CornerAttribute& uv = processed.corner[size_t(processed.findAttribute(attr::kUv))];
+    for (Index t = 0; t < 2; ++t) {
+        for (Index k = 0; k < 3; ++k) {
+            Real* p = uv.at(t, k);
+            const Real x = p[0];
+            p[0] = p[1];
+            p[1] = Real(0.5) - x;
+        }
+    }
+    computeNormals(processed);
+
+    MeshQuery query;
+    query.build(source);
+    MappingImage map(128, 128);
+    buildMappingImage(processed, source, query, {}, map);
+    MeshLoadInfo result;
+    CHECK_MSG(bakeMaterials(source, look, query, map, {}, processed, result, error), error);
+    CHECK_EQ(result.materials.size(), size_t(1));
+    CHECK(processed.materials == std::vector<Index>(4, 0));
+    CHECK_EQ(result.warnings.size(), size_t(1));
+    CHECK(result.warnings[0].find("KHR_materials_clearcoat") != std::string::npos);
+    const Json& material = result.appearance->materials.items[0];
+    const Json* surface = material.find("pbrMetallicRoughness");
+    auto imageOf = [&](const Json* reference) {
+        Image image;
+        CHECK(reference);
+        const Json& texture = result.appearance->textures.items[size_t(reference->getNumber("index", -1))];
+        const auto& bytes = *result.appearance->images[size_t(texture.getNumber("source", -1))].bytes;
+        CHECK(loadImage(bytes.data(), bytes.size(), image, {}, &error));
+        return image;
+    };
+    const Image colour = imageOf(surface->find("baseColorTexture")), rough = imageOf(surface->find("metallicRoughnessTexture")), normal = imageOf(material.find("normalTexture")),
+                glow = imageOf(material.find("emissiveTexture"));
+    CHECK(surface->find("metallicRoughnessTexture")->getNumber("index", -1) == material.find("occlusionTexture")->getNumber("index", -2));
+    CHECK_EQ(material.find("extensions")->find("KHR_materials_emissive_strength")->getNumber("emissiveStrength", 0), 3.0);
+    // Where a point of the surface lies in the new images.
+    auto texelAt = [&](const Image& image, Real x, Real y) {
+        const bool first = x < Real(1.5);
+        Vec2 p{Real(0.05) + Real(0.4) * (first ? x : x - 2) + (first ? Real(0) : Real(0.5)), Real(0.45) - Real(0.4) * y};
+        if (first) p = {p.y, Real(0.5) - p.x};
+        std::array<Real, 4> c{};
+        image.texelClamped(int(p.x * 128), int(p.y * 128), c.data());
+        return c;
+    };
+    auto near = [&](const std::array<Real, 4>& c, Real r, Real g, Real b) { return std::fabs(c[0] - r) < Real(0.012) && std::fabs(c[1] - g) < Real(0.012) && std::fabs(c[2] - b) < Real(0.012); };
+    // The offset of half an image swaps red and green; half of the green light is a value of 0.735 in sRGB.
+    CHECK(near(texelAt(colour, Real(0.25), Real(0.75)), 0, Real(0.735), 0));
+    CHECK(near(texelAt(colour, Real(0.75), Real(0.75)), 1, 0, 0));
+    CHECK(near(texelAt(colour, Real(0.75), Real(0.25)), Real(0.4), 0, 0));
+    CHECK(near(texelAt(rough, Real(0.5), Real(0.5)), Real(0.8), Real(0.4), Real(0.4)));
+    CHECK(near(texelAt(rough, Real(2.5), Real(0.5)), 1, Real(0.9), 0));
+    // Five texels of the pattern in one: half of the light, not black or white by chance.
+    for (Real x : {Real(2.2), Real(2.37), Real(2.61), Real(2.8)}) CHECK(near(texelAt(colour, x, Real(0.4)), Real(0.735), Real(0.735), Real(0.735)));
+    CHECK(near(texelAt(glow, Real(2.5), Real(0.5)), 1, Real(0.735), 0));
+    CHECK(near(texelAt(glow, Real(0.5), Real(0.5)), 0, 0, 0));
+    // The normal leans to +X and +Y on the surface. In the image the surface lies turned: +X of the surface is up there, +Y left.
+    const std::array<Real, 4> n = texelAt(normal, Real(0.5), Real(0.5));
+    const Vec3 lean = normalize(Vec3{Real(0.6), Real(0.4), Real(0.9)});
+    CHECK(near(n, Real(0.5) - lean.y / 2, Real(0.5) + lean.x / 2, Real(0.5) + lean.z / 2));
+    CHECK(near(texelAt(normal, Real(2.5), Real(0.5)), Real(0.5), Real(0.5), 1));
+
+    // Cut-out and transparent parts stay apart, and are cut at a half. What cannot be read is an error that names it.
+    look.materials.items[0].set("alphaMode", Json::string("MASK"));
+    look.materials.items[0].set("alphaCutoff", Json::number_(0.25));
+    look.materials.items[1].set("alphaMode", Json::string("BLEND"));
+    CHECK_MSG(bakeMaterials(source, look, query, map, {}, processed, result, error), error);
+    CHECK_EQ(result.materials.size(), size_t(2));
+    CHECK(processed.materials[0] == processed.materials[1] && processed.materials[0] != processed.materials[2]);
+    CHECK(result.appearance->materials.items[processed.materials[0]].getString("alphaMode", "") == "MASK");
+    CHECK(result.appearance->materials.items[processed.materials[2]].getString("alphaMode", "") == "BLEND");
+    // The shape that a reduction took away comes back as normals, also without a normal map. Nothing lost, no image.
+    Mesh ball = makeDenseSphere(32, 64), low;
+    computeNormals(ball);
+    if (const int colours = ball.findAttribute(attr::kColor); colours >= 0) ball.corner.erase(ball.corner.begin() + colours);
+    AtlasSettings charts;
+    charts.mode = ChartMode::Regenerate;
+    generateAtlas(ball, charts);
+    SimplifySettings ss;
+    ss.triangleRatio = Real(0.05);
+    simplify(ball, low, ss);
+    GltfAppearance plain;
+    plain.materials = Json::array();
+    plain.materials.push(Json::object());
+    query.build(ball);
+    for (Mesh* to : {&ball, &low}) {
+        buildMappingImage(*to, ball, query, {}, map);
+        Mesh copy = *to;
+        if (to == &low) copy.corner.erase(copy.corner.begin() + copy.findAttribute(attr::kNormal));
+        CHECK_MSG(bakeMaterials(ball, plain, query, map, {}, copy, result, error), error);
+        CHECK_EQ(result.appearance->images.size(), to == &low ? size_t(1) : size_t(0));
+        CHECK((result.appearance->materials.items[0].find("normalTexture") != nullptr) == (to == &low));
+    }
+    query.build(source);
+    buildMappingImage(processed, source, query, {}, map);
+
+    const uint8_t webp[] = "RIFF    WEBPVP8 ";
+    look.images[3].bytes = std::make_shared<const std::vector<uint8_t>>(webp, webp + sizeof webp);
+    CHECK(!bakeMaterials(source, look, query, map, {}, processed, result, error));
+    CHECK(error.find("image 3") != std::string::npos);
+}
+
+namespace {
+/// A square of `n` x `n` quads in the plane z with "uv" over the whole image and "uv1" turned by a quarter, V downwards.
+Mesh texturedSquare(int n, Real z, bool facingUp) {
+    Mesh m;
+    const int uv = m.requireAttribute(attr::kUv, 2), uv1 = m.requireAttribute(attr::kUv1, 2);
+    for (int y = 0; y <= n; ++y) for (int x = 0; x <= n; ++x) m.addVertex({Real(x) / Real(n), Real(y) / Real(n), z});
+    for (int y = 0; y < n; ++y) {
+        for (int x = 0; x < n; ++x) {
+            const Index a = Index(y * (n + 1) + x), b = a + 1, c = b + Index(n) + 1, d = a + Index(n) + 1;
+            for (const std::array<Index, 3>& t : {std::array<Index, 3>{a, b, c}, {a, c, d}}) {
+                const Index id = m.addTriangle(t[0], facingUp ? t[1] : t[2], facingUp ? t[2] : t[1]);
+                for (Index k = 0; k < 3; ++k) {
+                    const Vec3 at = m.positions[m.indices[id * 3 + k]];
+                    Real *p = m.corner[size_t(uv)].at(id, k), *q = m.corner[size_t(uv1)].at(id, k);
+                    p[0] = at.x;
+                    p[1] = 1 - at.y;
+                    q[0] = at.y;
+                    q[1] = at.x;
+                }
+            }
+        }
+    }
+    computeNormals(m);
+    return m;
+}
+
+GltfAppearance::Image picture(uint32_t size, const std::function<std::array<Real, 4>(Real, Real)>& colourAt) {
+    Image image(size, size, 4);
+    for (uint32_t y = 0; y < size; ++y) {
+        for (uint32_t x = 0; x < size; ++x) image.setTexel(int(x), int(y), colourAt((Real(x) + Real(0.5)) / Real(size), (Real(y) + Real(0.5)) / Real(size)).data());
+    }
+    GltfAppearance::Image kept;
+    kept.properties = Json::object();
+    std::vector<uint8_t> bytes;
+    CHECK(saveImage(image, ImageFormat::PNG, {}, bytes, nullptr));
+    kept.bytes = std::make_shared<const std::vector<uint8_t>>(std::move(bytes));
+    return kept;
+}
+
+GltfAppearance lookFrom(const std::string& document, std::vector<GltfAppearance::Image> images) {
+    Json root;
+    std::string error;
+    CHECK_MSG(parseJson(document.data(), document.size(), root, error), error);
+    GltfAppearance look;
+    look.materials = *root.find("materials");
+    look.textures = root.find("textures") ? *root.find("textures") : Json::array();
+    look.samplers = root.find("samplers") ? *root.find("samplers") : Json::array();
+    look.images = std::move(images);
+    return look;
+}
+
+/// The image of the combined materials that `reference` names, or an empty one.
+Image combinedImage(const MeshLoadInfo& result, const Json* reference) {
+    Image image;
+    if (!reference) return image;
+    const Json& texture = result.appearance->textures.items[size_t(reference->getNumber("index", 0))];
+    const auto& bytes = *result.appearance->images[size_t(texture.getNumber("source", 0))].bytes;
+    CHECK(loadImage(bytes.data(), bytes.size(), image, {}, nullptr));
+    return image;
+}
+
+MeshLoadInfo combine(const Mesh& source, const GltfAppearance& look, Mesh& processed, uint32_t size) {
+    MeshQuery query;
+    query.build(source);
+    MappingImage map(size, size);
+    buildMappingImage(processed, source, query, {}, map);
+    MeshLoadInfo result;
+    std::string error;
+    CHECK_MSG(bakeMaterials(source, look, query, map, {}, processed, result, error), error);
+    return result;
+}
+}  // namespace
+
+// Roughness and metal are gradients over the image, so that each texel tells which place was read.
+OPTIMA_TEST(pipeline, combined_materials_read_textures_as_gltf_says) {
+    const GltfAppearance::Image gradient = picture(256, [](Real u, Real v) { return std::array<Real, 4>{0, u, v, 1}; });
+    auto repeat = [](Real x) { return x - std::floor(x); };
+    auto mirror = [](Real x) { x -= 2 * std::floor(x / 2); return x < 1 ? x : 2 - x; };
+    auto clamp = [](Real x) { return std::clamp(x, Real(0), Real(1)); };
+    const Real c = fp::cos(Real(0.5)), s = fp::sin(Real(0.5));
+    struct Case {
+        const char *reference, *sampler;
+        std::function<Vec2(Real, Real)> expected;
+    };
+    const Case cases[] = {
+        {R"("index": 0)", "", [&](Real u, Real v) { return Vec2{u, v}; }},
+        {R"("index": 0, "texCoord": 1)", "", [&](Real u, Real v) { return Vec2{1 - v, u}; }},
+        {R"("index": 0, "extensions": {"KHR_texture_transform": {"texCoord": 1}})", "", [&](Real u, Real v) { return Vec2{1 - v, u}; }},
+        {R"("index": 0, "extensions": {"KHR_texture_transform": {"scale": [2, -3], "offset": [0.25, 0.1]}})", "", [&](Real u, Real v) { return Vec2{repeat(2 * u + Real(0.25)), repeat(-3 * v + Real(0.1))}; }},
+        {R"("index": 0, "extensions": {"KHR_texture_transform": {"rotation": 0.5, "scale": [1, 2]}})", "", [&](Real u, Real v) { return Vec2{repeat(c * u + s * 2 * v), repeat(-s * u + c * 2 * v)}; }},
+        {R"("index": 0, "extensions": {"KHR_texture_transform": {"scale": [3, 3], "offset": [-1, -1]}})", R"("wrapS": 33648, "wrapT": 33071)", [&](Real u, Real v) { return Vec2{mirror(3 * u - 1), clamp(3 * v - 1)}; }},
+        {R"("index": 0, "extensions": {"KHR_texture_transform": {"scale": [3, 3], "offset": [-1, -1]}})", R"("wrapS": 33071, "wrapT": 33648)", [&](Real u, Real v) { return Vec2{clamp(3 * u - 1), mirror(3 * v - 1)}; }},
+        {R"("index": 0)", R"("wrapS": 1e30, "wrapT": -5)", [&](Real u, Real v) { return Vec2{u, v}; }},
+    };
+    const Mesh source = texturedSquare(4, 0, true);
+    for (const Case& one : cases) {
+        Mesh processed = texturedSquare(1, 0, true);
+        const MeshLoadInfo result = combine(source, lookFrom(std::string(R"({"materials": [{"pbrMetallicRoughness": {"metallicRoughnessTexture": {)") + one.reference +
+                                                             R"(}}}], "textures": [{"source": 0, "sampler": 0}], "samplers": [{)" + one.sampler + "}]}", {gradient}), processed, 128);
+        const Image image = combinedImage(result, result.appearance->materials.items[0].find("pbrMetallicRoughness")->find("metallicRoughnessTexture"));
+        CHECK(!image.empty());
+        int wrong = 0, looked = 0;
+        for (int y = 2; y < 126; y += 3) {
+            for (int x = 2; x < 126; x += 3) {
+                const Vec2 want = one.expected((Real(x) + Real(0.5)) / 128, (Real(y) + Real(0.5)) / 128);
+                auto begins = [](Real at) { return at > 0 && at < 1 && std::min(at, 1 - at) < Real(0.04); };  // again; clamped it is 0 or 1
+                if (begins(want.x) || begins(want.y)) continue;
+                Real texel[4];
+                image.texelClamped(x, y, texel);
+                ++looked;
+                wrong += std::fabs(texel[1] - want.x) > Real(0.012) || std::fabs(texel[2] - want.y) > Real(0.012);
+            }
+        }
+        CHECK(looked > 250);
+        CHECK_EQ(wrong, 0);
+    }
+
+    // Fine stripes, much denser across than along: grey, and the long way still sharp.
+    const GltfAppearance::Image stripes = picture(256, [](Real u, Real v) { return std::array<Real, 4>{0, int(u * 256) % 2 ? Real(1) : Real(0), v < Real(0.5) ? Real(0) : Real(1), 1}; });
+    Mesh processed = texturedSquare(1, 0, true);
+    MeshLoadInfo result = combine(source, lookFrom(R"({"materials": [{"pbrMetallicRoughness": {"metallicRoughnessTexture": {"index": 0, "extensions": {"KHR_texture_transform": {"scale": [8, 1]}}}}}],
+        "textures": [{"source": 0}]})", {stripes}), processed, 128);
+    const Image fine = combinedImage(result, result.appearance->materials.items[0].find("pbrMetallicRoughness")->find("metallicRoughnessTexture"));
+    for (int x = 4; x < 124; x += 7) {
+        Real above[4], below[4];
+        fine.texelClamped(x, 61, above);
+        fine.texelClamped(x, 66, below);
+        CHECK_NEAR(above[1], 0.5, 0.03);
+        CHECK(above[2] < Real(0.02) && below[2] > Real(0.98));
+    }
+}
+
+// What a texel covers is averaged, however much it is, and of a cut-out only what can be seen.
+OPTIMA_TEST(pipeline, combined_materials_average_what_a_texel_covers) {
+    const Mesh source = texturedSquare(2, 0, true);
+    const GltfAppearance::Image checks = picture(256, [](Real u, Real v) { const Real c = (int(u * 32) + int(v * 32)) % 2 ? Real(1) : Real(0); return std::array<Real, 4>{0, c, c, 1}; });
+    const GltfAppearance::Image leaves = picture(256, [](Real u, Real) { return int(u * 256) % 2 ? std::array<Real, 4>{0, 1, 0, 1} : std::array<Real, 4>{1, 0, 0, 0}; });
+    for (const char* mode : {"MASK", "OPAQUE"}) {
+        Mesh processed = texturedSquare(1, 0, true);
+        const MeshLoadInfo result = combine(source, lookFrom(std::string(R"({"materials": [{"alphaMode": ")") + mode + R"(", "pbrMetallicRoughness": {"baseColorTexture": {"index": 1},
+            "metallicRoughnessTexture": {"index": 0, "extensions": {"KHR_texture_transform": {"scale": [48, 48], "offset": [0.011, 0.017]}}}}}], "textures": [{"source": 0}, {"source": 1}]})", {checks, leaves}), processed, 64);
+        const Json* surface = result.appearance->materials.items[0].find("pbrMetallicRoughness");
+        const Image rough = combinedImage(result, surface->find("metallicRoughnessTexture")), colour = combinedImage(result, surface->find("baseColorTexture"));
+        for (int at = 3; at < 61; at += 6) {
+            Real texel[4];
+            rough.texelClamped(at, 64 - at, texel);
+            CHECK_NEAR(texel[1], 0.5, 0.03);
+            colour.texelClamped(at, 20, texel);
+            if (std::string(mode) == "MASK") CHECK(texel[0] < Real(0.05) && texel[1] > Real(0.99) && std::fabs(texel[3] - Real(0.5)) < Real(0.02));
+            else CHECK(std::fabs(texel[0] - Real(0.735)) < Real(0.02) && std::fabs(texel[1] - Real(0.735)) < Real(0.02) && texel[3] == 1);
+        }
+    }
+}
+
+// Viewers blend the directions of a normal map over the edges of a smooth surface. The bake has to do the same on both
+// surfaces: from a coarse pipe, whose texture is shifted at each edge in another way, to itself nothing may change.
+OPTIMA_TEST(pipeline, normal_maps_have_no_facets) {
+    Mesh pipe;
+    const int uv = pipe.requireAttribute(attr::kUv, 2), normal = pipe.requireAttribute(attr::kNormal, 3);
+    const Real shift[] = {0, Real(0.12), Real(-0.04), Real(0.1)};  // along the pipe, at each edge: this turns the direction of U
+    for (int i = 0; i < 3; ++i) {
+        const int corner[6][2] = {{i, 0}, {i + 1, 0}, {i + 1, 1}, {i, 0}, {i + 1, 1}, {i, 1}};
+        for (int k = 0; k < 6; ++k) {
+            const Real a = Real(0.5235988) * Real(corner[k][0]);
+            const Vec3 out{fp::cos(a), fp::sin(a), 0};
+            const Index v = pipe.addVertex(out + Vec3(0, 0, Real(corner[k][1])));
+            if (k % 3 == 2) pipe.addTriangle(v - 2, v - 1, v);
+            const Index t = v / 3;
+            for (auto& attribute : pipe.corner) attribute.data.resize(size_t(t + 1) * 3 * attribute.dim, Real(0));
+            std::copy_n(&out.x, 3, pipe.corner[size_t(normal)].at(t, v % 3));
+            Real* q = pipe.corner[size_t(uv)].at(t, v % 3);
+            q[1] = Real(0.8) - Real(0.6) * Real(corner[k][1]) + shift[corner[k][0]];
+            q[0] = Real(0.1) + Real(0.25) * Real(corner[k][0]);
+        }
+    }
+    const GltfAppearance look = lookFrom(R"({"materials": [{"normalTexture": {"index": 0}}], "textures": [{"source": 0}]})", {picture(8, [](Real, Real) { return std::array<Real, 4>{Real(0.75), Real(0.6), Real(0.9), 1}; })});
+    const Vec3 lean = normalize(Vec3{Real(0.5), Real(0.2), Real(0.8)});
+    Mesh same = pipe;
+    MeshQuery query;
+    query.build(pipe);
+    MappingImage map(128, 128);
+    buildMappingImage(same, pipe, query, {}, map);
+    const MeshLoadInfo result = combine(pipe, look, same, 128);
+    const Image image = combinedImage(result, result.appearance->materials.items[0].find("normalTexture"));
+    Real most = 0;
+    for (uint32_t y = 0; y < 128; ++y) {
+        for (uint32_t x = 0; x < 128; ++x) {
+            if (!map.mapped(x, y)) continue;
+            Real texel[4];
+            image.texelClamped(int(x), int(y), texel);
+            most = std::max({most, std::fabs(texel[0] * 2 - 1 - lean.x), std::fabs(texel[1] * 2 - 1 - lean.y)});
+        }
+    }
+    CHECK(most < Real(0.02));
+}
+
+OPTIMA_TEST(pipeline, combined_materials_keep_sides_colours_and_strengths) {
+    auto texelOf = [](const Image& image, int x, int y) {
+        std::array<Real, 4> c{};
+        image.texelClamped(x, y, c.data());
+        return c;
+    };
+    // The vertex colours of the source go into the image and those of the result go; the cut at a quarter becomes one at a half.
+    Mesh source = texturedSquare(2, 0, true);
+    const int colours = source.requireAttribute(attr::kColor, 4);
+    for (size_t i = 0; i < source.corner[size_t(colours)].data.size(); ++i) source.corner[size_t(colours)].data[i] = std::array<Real, 4>{1, Real(0.5), 0, Real(0.8)}[i % 4];
+    Mesh processed = texturedSquare(1, 0, true);
+    for (Real& v : processed.corner[size_t(processed.requireAttribute(attr::kColor, 4))].data) v = Real(0.3);
+    MeshLoadInfo result = combine(source, lookFrom(R"({"materials": [{"alphaMode": "MASK", "alphaCutoff": 0.25, "doubleSided": true, "emissiveFactor": [1e999, 0, 0],
+        "pbrMetallicRoughness": {"baseColorFactor": [0.5, 1, 1, 0.25], "roughnessFactor": "rough"}, "extensions": {"KHR_materials_unlit": {}}}]})", {}), processed, 32);
+    const Json& cut = result.appearance->materials.items[0];
+    CHECK(processed.findAttribute(attr::kColor) < 0);
+    CHECK(cut.getBool("doubleSided", false) && cut.getString("alphaMode", "") == "MASK");
+    CHECK(cut.find("extensions")->find("KHR_materials_unlit") != nullptr);
+    CHECK(cut.dump().find("null") == std::string::npos);  // infinity has no place in JSON
+    const std::array<Real, 4> tinted = texelOf(combinedImage(result, cut.find("pbrMetallicRoughness")->find("baseColorTexture")), 16, 16);
+    CHECK(std::fabs(tinted[0] - Real(0.735)) < Real(0.01) && std::fabs(tinted[1] - Real(0.735)) < Real(0.01) && tinted[2] == 0);
+    CHECK_NEAR(tinted[3], 0.4, 0.01);
+
+    // Two sheets back to back, and one at a small distance: each keeps its own material, also where the other is as near.
+    for (Real gap : {Real(0), Real(0.002)}) {
+        Mesh both = texturedSquare(3, 0, true);
+        both.materials.assign(both.triangleCount(), 0);
+        Mesh under = texturedSquare(3, -gap, false);
+        under.materials.assign(under.triangleCount(), 1);
+        both.append(under);
+        Mesh target = texturedSquare(1, 0, true), back = texturedSquare(1, -gap, false);
+        for (Mesh* m : {&target, &back}) {
+            CornerAttribute& uv = m->corner[size_t(m->findAttribute(attr::kUv))];
+            for (size_t i = 0; i < uv.data.size(); i += 2) uv.data[i] = uv.data[i] * Real(0.45) + (m == &back ? Real(0.5) : Real(0));
+        }
+        target.append(back);
+        result = combine(both, lookFrom(R"({"materials": [{"pbrMetallicRoughness": {"baseColorFactor": [1, 0, 0, 1]}}, {"alphaMode": "BLEND", "pbrMetallicRoughness": {"baseColorFactor": [0, 0, 1, 0.5]}}]})", {}), target, 64);
+        const Image image = combinedImage(result, result.appearance->materials.items[0].find("pbrMetallicRoughness")->find("baseColorTexture"));
+        for (int y = 4; y < 60; y += 5) CHECK(texelOf(image, 14, y)[0] > Real(0.99) && texelOf(image, 46, y)[2] > Real(0.99));
+        CHECK(target.materials[0] == target.materials[1] && target.materials[2] == target.materials[3] && target.materials[0] != target.materials[2]);
+    }
+
+    // A normal map of half strength, on an image that is mirrored; and the back of a two-sided sheet, which is not black.
+    const GltfAppearance::Image leaning = picture(8, [](Real, Real) { return std::array<Real, 4>{Real(0.8), Real(0.7), Real(0.9), 1}; });
+    const GltfAppearance look = lookFrom(R"({"materials": [{"doubleSided": true, "normalTexture": {"index": 0, "scale": 0.5, "extensions": {"KHR_texture_transform": {"scale": [-1, 1]}}}}], "textures": [{"source": 0}]})", {leaning});
+    const Vec3 want = normalize(Vec3{Real(-0.3), Real(0.2), Real(0.8)});
+    for (bool front : {true, false}) {
+        Mesh sheet = texturedSquare(1, 0, front);
+        result = combine(texturedSquare(2, 0, true), look, sheet, 32);
+        const std::array<Real, 4> n = texelOf(combinedImage(result, result.appearance->materials.items[0].find("normalTexture")), 16, 16);
+        CHECK_NEAR(n[2] * 2 - 1, want.z, 0.02);
+        if (front) CHECK(std::fabs(n[0] * 2 - 1 - want.x) < Real(0.02) && std::fabs(n[1] * 2 - 1 - want.y) < Real(0.02));
+    }
 }

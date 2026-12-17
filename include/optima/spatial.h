@@ -28,8 +28,9 @@ public:
     std::vector<Index> leafLayout() const;
 
     /// Closest point on the surface to `p`. Returns the distance (or `maxDistance` when nothing is
-    /// nearer) and fills the triangle id and barycentric coordinates of the closest point.
-    Real closestPoint(Vec3 p, Index& triangle, Real& u, Real& v, Real maxDistance) const;
+    /// nearer) and fills the triangle id and barycentric coordinates of the closest point. With `facing`,
+    /// only triangles whose normal points that way count.
+    Real closestPoint(Vec3 p, Index& triangle, Real& u, Real& v, Real maxDistance, const Vec3* facing = nullptr) const;
     Real distanceToPoint(Vec3 p, Real maxDistance = std::numeric_limits<Real>::infinity()) const {
         Index t;
         Real u, v;

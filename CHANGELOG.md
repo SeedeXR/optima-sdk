@@ -6,12 +6,17 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
 
 ### Added
 
+- `bake <high> <low> -o <out>` combines all materials of a model into one set of textures for the UVs of another: colour,
+  roughness, metal, occlusion, normals and glow, from tiled, turned and second-set textures of any size (`bakeMaterials`).
+  A model with ten materials needs three draw calls instead of ten, or one if nothing in it is cut out or transparent.
 - JPEG images can be read, baseline and progressive, with the pixels of the reference decoder (`bake --color-in`, `loadImage`).
   Not CMYK, 12 bits, or arithmetic coding. Progressive files without their fine passes are read without the smoothing
   that the reference decoder adds.
 
 ### Changed
 
+- **bytes** Normal maps use directions that are blended over the edges, as engines do, so coarse models show no facets.
+  All bakes prefer a surface that faces the same way when both sides of a thin wall are near.
 - **bytes** `remesh` treats cloth, leaves, bowls and other open parts that enclose nothing and stand alone on their own
   surface instead of in voxels, and gives them a back joined along the border. The two sides no longer cut each other (a
   cloth had 2,010 cuts in 1,328 triangles), and borders are up to ten times closer to the original. Parts whose gaps and

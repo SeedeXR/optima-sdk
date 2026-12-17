@@ -1,0 +1,577 @@
+// optima - open-source geometry optimisation (reduction, remeshing, baking, LODs).
+// Copyright (c) 2026 Seede XR & Contributors. Licensed under the MIT license (see LICENSE).
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdlib>
+#include <limits>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+#include "optima/bake.h"
+#include "optima/fpmath.h"
+#include "optima/platform.h"
+#include "raster.h"
+#include "srgb.h"
+
+namespace optima {
+
+namespace {
+
+using Colour = std::array<Real, 4>;
+
+enum class Use { Data, Colour, ColourWithAlpha };  // what the numbers of an image mean
+
+/// An image and its halves, quarters and so on. Where many texels of the source fall into one of the result, a smaller one
+/// is read, or the result would flicker. Averages are taken in linear light, of what can be seen.
+class Pyramid {
+public:
+    Pyramid(Image image, Use use) : image_(std::move(image)), use_(use) {
+        for (size_t i = 0; i < 256; ++i) light_[i] = use == Use::Data ? Real(i) / Real(255) : srgbToLinear(Real(i) / Real(255));
+        uint32_t w = image_.width, h = image_.height;
+        while (w > 1 || h > 1) {
+            const uint32_t nw = std::max(1u, w / 2), nh = std::max(1u, h / 2);
+            Level next{nw, nh, std::vector<Colour>(size_t(nw) * nh)};
+            const size_t from = levels_.size();
+            platform::ThreadPool pool(platform::hardwareThreads());
+            pool.parallelFor(nh, 16, [&](uint64_t begin, uint64_t end) {
+                for (uint32_t y = uint32_t(begin); y < end; ++y) {
+                    for (uint32_t x = 0; x < nw; ++x) {
+                        const uint32_t x0 = uint32_t(uint64_t(x) * w / nw), x1 = uint32_t((uint64_t(x + 1) * w + nw - 1) / nw);
+                        const uint32_t y0 = uint32_t(uint64_t(y) * h / nh), y1 = uint32_t((uint64_t(y + 1) * h + nh - 1) / nh);
+                        Average sum(use_);
+                        for (uint32_t v = y0; v < y1; ++v) for (uint32_t u = x0; u < x1; ++u) sum.add(texel(from, u, v), Real(1));
+                        next.texels[size_t(y) * nw + x] = sum.result();
+                    }
+                }
+            });
+            levels_.push_back(std::move(next));
+            w = nw;
+            h = nh;
+        }
+    }
+
+    uint32_t width() const { return image_.width; }
+    uint32_t height() const { return image_.height; }
+
+    /// `wrap`: the numbers of glTF for repeat, mirror and clamp, in both directions. `texels` is how many texels of the image
+    /// one of the result covers.
+    Colour sample(Vec2 uv, const int (&wrap)[2], Real texels) const {
+        size_t level = 0;
+        while (texels > Real(4) && level < levels_.size()) {
+            texels /= Real(4);
+            ++level;
+        }
+        const Real more = level < levels_.size() ? std::clamp((texels - Real(1)) / Real(3), Real(0), Real(1)) : Real(0);
+        const Colour near = bilinear(level, uv, wrap);
+        if (more <= Real(0)) return near;
+        const Colour far = bilinear(level + 1, uv, wrap);
+        Colour c;
+        for (size_t k = 0; k < 4; ++k) c[k] = near[k] + (far[k] - near[k]) * more;
+        return c;
+    }
+
+private:
+    struct Level {
+        uint32_t width, height;
+        std::vector<Colour> texels;
+    };
+
+    /// Colours count by their opacity where there is one: what surrounds a leaf in its picture is no part of it.
+    struct Average {
+        explicit Average(Use use) : byAlpha(use == Use::ColourWithAlpha) {}
+        void add(const Colour& c, Real share) {
+            const Real seen = byAlpha ? share * (c[3] + Real(1e-4)) : share;
+            for (size_t k = 0; k < 3; ++k) sum[k] += c[k] * seen;
+            sum[3] += c[3] * share;
+            weight += seen;
+            shares += share;
+        }
+        Colour result() const { return {sum[0] / weight, sum[1] / weight, sum[2] / weight, sum[3] / shares}; }
+        bool byAlpha;
+        Colour sum{};
+        Real weight = 0, shares = 0;
+    };
+
+    /// Level 0 is the image as it was read, so that large textures do not take four times the memory.
+    Colour texel(size_t level, uint32_t x, uint32_t y) const {
+        if (level > 0) {
+            const Level& l = levels_[level - 1];
+            return l.texels[size_t(y) * l.width + x];
+        }
+        Colour c;
+        if (image_.type == Image::SampleType::UInt8) {
+            const uint8_t* p = &image_.bytes[(size_t(y) * image_.width + x) * 4];
+            for (size_t k = 0; k < 3; ++k) c[k] = light_[p[k]];
+            c[3] = Real(p[3]) / Real(255);
+        } else {
+            image_.texelClamped(int(x), int(y), c.data());
+            if (use_ != Use::Data) for (size_t k = 0; k < 3; ++k) c[k] = srgbToLinear(c[k]);
+        }
+        return c;
+    }
+
+    static uint32_t wrapped(int64_t i, int64_t size, int wrap) {
+        if (wrap == 33071) return uint32_t(std::clamp<int64_t>(i, 0, size - 1));  // clamp
+        const int64_t period = wrap == 33648 ? 2 * size : size;                   // mirror or repeat
+        i %= period;
+        if (i < 0) i += period;
+        return uint32_t(i < size ? i : period - 1 - i);
+    }
+
+    Colour bilinear(size_t level, Vec2 uv, const int (&wrap)[2]) const {
+        const uint32_t w = level > 0 ? levels_[level - 1].width : image_.width, h = level > 0 ? levels_[level - 1].height : image_.height;
+        const double x = double(uv.x) * w - 0.5, y = double(uv.y) * h - 0.5;
+        if (!(std::fabs(x) < 1e15 && std::fabs(y) < 1e15)) return texel(level, 0, 0);
+        const int64_t x0 = int64_t(std::floor(x)), y0 = int64_t(std::floor(y));
+        const Real tx = Real(x - double(x0)), ty = Real(y - double(y0));
+        Average sum(use_);
+        for (int64_t j : {0, 1}) {
+            for (int64_t i : {0, 1}) {
+                const Real share = (i ? tx : Real(1) - tx) * (j ? ty : Real(1) - ty);
+                sum.add(texel(level, wrapped(x0 + i, w, wrap[0]), wrapped(y0 + j, h, wrap[1])), share);
+            }
+        }
+        return sum.result();
+    }
+
+    Image image_;  ///< four channels
+    Use use_;
+    std::array<Real, 256> light_{};
+    std::vector<Level> levels_;
+};
+
+struct Texture {
+    const Pyramid* image = nullptr;
+    int attribute = -1;  ///< of the source: its texture coordinates
+    int wrap[2] = {10497, 10497};
+    Vec2 across{1, 0}, down{0, 1}, offset{0, 0};  ///< KHR_texture_transform
+
+    /// The colour that one texel of the result shows, which covers `size` squared of the surface around the texel's point in
+    /// triangle `t`. On the image that is an ellipse: read along its length, in the level of its width.
+    Colour read(const Mesh& source, const MappingImage& mapping, uint32_t x, uint32_t y, Index t, double size) const;
+
+    Vec2 at(const Real* uv) const { return {across.x * uv[0] + across.y * uv[1] + offset.x, down.x * uv[0] + down.y * uv[1] + offset.y}; }
+};
+
+Colour Texture::read(const Mesh& source, const MappingImage& mapping, uint32_t x, uint32_t y, Index t, double size) const {
+    Real uv[2];
+    mapping.sampleSource(source, attribute, x, y, uv);
+    const Vec2 middle = at(uv);
+    const CornerAttribute& uvs = source.corner[size_t(attribute)];
+    const Index* c = &source.indices[size_t(t) * 3];
+    const Vec3 p = source.positions[c[0]], e1 = source.positions[c[1]] - p, e2 = source.positions[c[2]] - p;
+    const Vec2 q = at(uvs.at(t, 0)), q1 = at(uvs.at(t, 1)), q2 = at(uvs.at(t, 2));
+    const double w = image->width(), h = image->height(), length1 = std::sqrt(double(dot(e1, e1)));
+    const double along = length1 > 0 ? double(dot(e1, e2)) / length1 : 0, across = std::sqrt(std::max(0.0, double(dot(e2, e2)) - along * along));
+    if (!(length1 > 0 && across > 0 && size > 0)) return image->sample(middle, wrap, 1);
+    // Steps in the image for steps of `size` on the surface, along the first edge and square to it.
+    const double u1 = (double(q1.x) - q.x) * w * size / length1, v1 = (double(q1.y) - q.y) * h * size / length1;
+    const double u2 = ((double(q2.x) - q.x) * w * size - u1 * along) / across, v2 = ((double(q2.y) - q.y) * h * size - v1 * along) / across;
+    const double a = u1 * u1 + u2 * u2, b = u1 * v1 + u2 * v2, d = v1 * v1 + v2 * v2;
+    const double mean = (a + d) / 2, apart = std::sqrt((a - d) * (a - d) / 4 + b * b), longest = mean + apart, shortest = std::max(mean - apart, 1.0);
+    if (!(longest < 1e12)) return image->sample(middle, wrap, Real(1e12));
+    if (longest <= 2 * shortest) return image->sample(middle, wrap, Real(std::fabs(u1 * v2 - u2 * v1)));
+    const int count = int(std::ceil(std::min(16.0, std::sqrt(longest / shortest))));
+    double du = b, dv = longest - a;  // the direction of the length
+    if (std::fabs(b) < 1e-9 * longest) {
+        du = a >= d ? 1 : 0;
+        dv = 1 - du;
+    }
+    const double scale = std::sqrt(longest / (du * du + dv * dv));
+    Colour sum{};
+    for (int i = 0; i < count; ++i) {
+        const double f = ((i + 0.5) / count - 0.5) * scale;
+        const Colour one = image->sample({Real(middle.x + f * du / w), Real(middle.y + f * dv / h)}, wrap, Real(std::max(shortest, longest / (count * count))));
+        for (size_t k = 0; k < 4; ++k) sum[k] += one[k] / Real(count);
+    }
+    return sum;
+}
+
+struct Material {
+    Colour colour{1, 1, 1, 1};
+    Real metal = 1, rough = 1, normalScale = 1, occlusionStrength = 1, cutoff = Real(0.5);
+    std::array<Real, 3> glow{0, 0, 0};
+    Texture colourMap, surfaceMap, normalMap, occlusionMap, glowMap;
+    std::string mode = "OPAQUE";
+    bool doubleSided = false, unlit = false;
+};
+
+double numberOr(const Json* j, const char* name, double otherwise) { return j ? j->getNumber(name, otherwise) : otherwise; }
+
+/// What a file says, within what makes sense: it can also say infinity.
+Real factor(const Json* j, const char* name, double otherwise, double most = 1) {
+    const double v = numberOr(j, name, otherwise);
+    return Real(v >= 0 ? std::min(v, most) : v < 0 ? 0 : otherwise);
+}
+
+template <size_t n>
+void readNumbers(const Json* j, const char* name, std::array<Real, n>& to) {
+    const Json* list = j ? j->find(name) : nullptr;
+    if (list && list->items.size() == n) for (size_t k = 0; k < n; ++k) to[k] = Real(std::clamp(list->items[k].number, -1e6, 1e6));
+}
+
+class LookReader {
+public:
+    LookReader(const GltfAppearance& look, const Mesh& source) : look_(look), source_(source) {}
+    std::string error;
+    std::set<std::string> lost;  ///< extensions that the result cannot show
+
+    bool read(size_t id, Material& m) {
+        static const Json none = Json::object();
+        const Json& from = id < look_.materials.items.size() ? look_.materials.items[id] : none;
+        const Json* surface = from.find("pbrMetallicRoughness");
+        m.mode = from.getString("alphaMode", m.mode);
+        m.cutoff = factor(&from, "alphaCutoff", 0.5, 1e6);
+        m.doubleSided = from.getBool("doubleSided", false);
+        readNumbers(surface, "baseColorFactor", m.colour);
+        m.metal = factor(surface, "metallicFactor", 1);
+        m.rough = factor(surface, "roughnessFactor", 1);
+        readNumbers(&from, "emissiveFactor", m.glow);
+        const char* colourName = "baseColorTexture";
+        if (const Json* extensions = from.find("extensions")) {
+            for (const auto& [name, values] : extensions->members) {
+                if (name == "KHR_materials_emissive_strength") {
+                    for (Real& g : m.glow) g *= factor(&values, "emissiveStrength", 1, 1e6);
+                } else if (name == "KHR_materials_unlit") {
+                    m.unlit = true;
+                } else if (name == "KHR_materials_pbrSpecularGlossiness" && !surface) {  // older files: not metal, as rough as it is not glossy
+                    surface = &values;
+                    colourName = "diffuseTexture";
+                    readNumbers(surface, "diffuseFactor", m.colour);
+                    m.metal = 0;
+                    m.rough = Real(1) - factor(surface, "glossinessFactor", 1);
+                    lost.insert(name + " (its colours are kept)");
+                } else {
+                    lost.insert(name);
+                }
+            }
+        }
+        m.normalScale = Real(std::clamp(numberOr(from.find("normalTexture"), "scale", 1), -1e3, 1e3));
+        m.occlusionStrength = factor(from.find("occlusionTexture"), "strength", 1);
+        return readTexture(surface, colourName, m.mode == "OPAQUE" ? Use::Colour : Use::ColourWithAlpha, m.colourMap) &&
+               readTexture(surface, "metallicRoughnessTexture", Use::Data, m.surfaceMap) && readTexture(&from, "normalTexture", Use::Data, m.normalMap) &&
+               readTexture(&from, "occlusionTexture", Use::Data, m.occlusionMap) && readTexture(&from, "emissiveTexture", Use::Colour, m.glowMap);
+    }
+
+private:
+    static size_t index(const Json* j, const char* name) {
+        const double v = numberOr(j, name, -1);
+        return v >= 0 && v < 1e9 ? size_t(v) : size_t(-1);
+    }
+
+    static int wrapOf(const Json& j, const char* name) {
+        const double v = j.getNumber(name, 10497);
+        return v == 33071 ? 33071 : v == 33648 ? 33648 : 10497;
+    }
+
+    bool readTexture(const Json* from, const char* name, Use use, Texture& to) {
+        const Json* reference = from ? from->find(name) : nullptr;
+        const size_t at = index(reference, "index");
+        if (!reference || at >= look_.textures.items.size()) return true;
+        const Json& texture = look_.textures.items[at];
+        size_t image = index(&texture, "source");
+        if (image >= look_.images.size()) {  // only as another format
+            if (const Json* extensions = texture.find("extensions")) {
+                for (const auto& e : extensions->members) image = std::min(image, index(&e.second, "source"));
+            }
+        }
+        if (image >= look_.images.size() || !look_.images[image].bytes) return true;
+
+        double set = reference->getNumber("texCoord", 0);
+        const Json* extensions = reference->find("extensions");
+        if (const Json* transform = extensions ? extensions->find("KHR_texture_transform") : nullptr) {
+            set = transform->getNumber("texCoord", set);
+            std::array<Real, 2> scale{1, 1}, offset{0, 0};
+            readNumbers(transform, "scale", scale);
+            readNumbers(transform, "offset", offset);
+            const Real angle = Real(transform->getNumber("rotation", 0)), c = fp::cos(angle), s = fp::sin(angle);
+            to.across = {c * scale[0], s * scale[1]};
+            to.down = {-s * scale[0], c * scale[1]};
+            to.offset = {offset[0], offset[1]};
+        }
+        to.attribute = source_.findAttribute(set == 1 ? attr::kUv1 : attr::kUv);
+        if (to.attribute < 0 || source_.corner[size_t(to.attribute)].dim != 2) return true;
+        if (const size_t sampler = index(&texture, "sampler"); sampler < look_.samplers.items.size()) {
+            to.wrap[0] = wrapOf(look_.samplers.items[sampler], "wrapS");
+            to.wrap[1] = wrapOf(look_.samplers.items[sampler], "wrapT");
+        }
+
+        std::unique_ptr<Pyramid>& kept = pyramids_[{image, use}];
+        if (!kept) {
+            const std::vector<uint8_t>& bytes = *look_.images[image].bytes;
+            Image decoded;
+            std::string why;
+            if (!loadImage(bytes.data(), bytes.size(), decoded, {}, &why)) {
+                static const std::string unnamed;
+                error = "image " + std::to_string(image) + " (" + look_.images[image].properties.getString("name", unnamed) + "): " + why + "; only PNG, JPEG, TGA and BMP can be combined";
+                return false;
+            }
+            kept = std::make_unique<Pyramid>(std::move(decoded), use);
+        }
+        to.image = kept.get();
+        return true;
+    }
+
+    const GltfAppearance& look_;
+    const Mesh& source_;
+    std::map<std::pair<size_t, Use>, std::unique_ptr<Pyramid>> pyramids_;
+};
+
+double areaOf(const Mesh& m, Index t) {
+    return double(triangleArea(m.positions[m.indices[size_t(t) * 3]], m.positions[m.indices[size_t(t) * 3 + 1]], m.positions[m.indices[size_t(t) * 3 + 2]]));
+}
+
+double areaOf(Vec2 a, Vec2 b, Vec2 c) { return 0.5 * std::fabs((double(b.x) - a.x) * (double(c.y) - a.y) - (double(c.x) - a.x) * (double(b.y) - a.y)); }
+
+Vec2 cornerOf(const Mesh& m, int attribute, Index t, int k) {
+    const Real* p = m.corner[size_t(attribute)].at(t, uint32_t(k));
+    return {p[0], p[1]};
+}
+
+Json numbers(std::initializer_list<Real> values) {
+    Json list = Json::array();
+    for (Real v : values) list.push(Json::number_(double(v)));
+    return list;
+}
+
+}  // namespace
+
+bool bakeMaterials(const Mesh& source, const GltfAppearance& look, const MeshQuery& sourceQuery, const MappingImage& mapping, const BakeSettings& settings,
+                   Mesh& processed, MeshLoadInfo& result, std::string& error) {
+    result = {};
+    const int newUv = processed.findAttribute(attr::kUv);
+    if (source.empty() || processed.empty() || newUv < 0 || processed.corner[size_t(newUv)].dim != 2 || mapping.mappedCount() == 0) {
+        error = "there is nothing to bake, or no texture coordinates to bake it to";
+        return false;
+    }
+
+    // What the source uses, and nothing else: an unused material may have images that cannot be read.
+    const bool sourceHas = source.materials.size() == source.triangleCount();
+    auto materialOf = [&](Index t) { return sourceHas ? source.materials[t] : Index(0); };
+    std::map<Index, Material> materials;
+    LookReader reader(look, source);
+    for (Index t = 0; t < source.triangleCount(); ++t) {
+        const auto [at, fresh] = materials.try_emplace(materialOf(t));
+        if (fresh && !reader.read(at->first, at->second)) {
+            error = reader.error;
+            return false;
+        }
+    }
+    const bool unlit = std::all_of(materials.begin(), materials.end(), [](const auto& m) { return m.second.unlit; });
+    if (!unlit && std::any_of(materials.begin(), materials.end(), [](const auto& m) { return m.second.unlit; })) reader.lost.insert("KHR_materials_unlit");
+    for (const std::string& name : reader.lost) result.warnings.push_back("the combined materials do not have " + name);
+
+    // Opaque, cut out and transparent parts are drawn in different ways, so they stay apart. They share the images.
+    using Group = std::tuple<std::string, bool>;
+    std::map<Group, Index> groups;
+    for (const auto& m : materials) groups.emplace(Group{m.second.mode, m.second.doubleSided}, 0);
+    for (auto& [group, number] : groups) {
+        number = Index(result.materials.size());
+        const auto& [mode, doubleSided] = group;
+        result.materials.push_back(std::string("combined") + (mode == "MASK" ? "_cut" : mode == "BLEND" ? "_transparent" : "") + (groups.size() > 1 && doubleSided ? "_two_sided" : ""));
+    }
+    std::vector<Index> target(size_t(mapping.width) * mapping.height, kInvalidIndex);  // triangle of `processed` at each texel
+    forEachAtlasTexel(processed, mapping.width, mapping.height, [&](uint32_t x, uint32_t y, Index t, Real, Real) { target[size_t(y) * mapping.width + x] = t; });
+    std::vector<uint32_t> votes(size_t(processed.triangleCount()) * groups.size(), 0);
+    for (size_t i = 0; i < target.size(); ++i) {
+        if (target[i] == kInvalidIndex || mapping.triangle[i] == kInvalidIndex) continue;
+        const Material& m = materials.at(materialOf(mapping.triangle[i]));
+        ++votes[size_t(target[i]) * groups.size() + groups.at({m.mode, m.doubleSided})];
+    }
+    std::vector<Index> groupOf(processed.triangleCount());
+    for (Index t = 0; t < processed.triangleCount(); ++t) {
+        const auto from = votes.begin() + std::ptrdiff_t(size_t(t) * groups.size()), most = std::max_element(from, from + std::ptrdiff_t(groups.size()));
+        groupOf[t] = Index(most - from);
+        if (*most > 0) continue;  // else too small for a texel
+        const Index* c = &processed.indices[size_t(t) * 3];
+        Index hit = kInvalidIndex;
+        Real u, v;
+        sourceQuery.closestPoint((processed.positions[c[0]] + processed.positions[c[1]] + processed.positions[c[2]]) * Real(1.0 / 3.0), hit, u, v, std::numeric_limits<Real>::infinity());
+        const Material& m = hit == kInvalidIndex ? materials.begin()->second : materials.at(materialOf(hit));
+        groupOf[t] = groups.at({m.mode, m.doubleSided});
+    }
+
+    // Which images are needed, and the brightest glow: an image ends at 1.
+    if (const int own = processed.findAttribute(attr::kColor); own >= 0) processed.corner.erase(processed.corner.begin() + own);
+    const int colours = source.findAttribute(attr::kColor);
+    const Material& first = materials.begin()->second;
+    bool colourVaries = colours >= 0, surfaceVaries = false, hasOcclusion = false, glowVaries = false;
+    Real brightest = 0;
+    for (const auto& [id, m] : materials) {
+        colourVaries = colourVaries || m.colourMap.image || m.colour != first.colour || (m.mode == "MASK" && m.cutoff != Real(0.5));
+        surfaceVaries = surfaceVaries || m.surfaceMap.image || m.metal != first.metal || m.rough != first.rough;
+        hasOcclusion = hasOcclusion || m.occlusionMap.image;
+        glowVaries = glowVaries || (m.glowMap.image && m.glow != std::array<Real, 3>{0, 0, 0}) || m.glow != first.glow;
+        brightest = std::max({brightest, m.glow[0], m.glow[1], m.glow[2]});
+    }
+    surfaceVaries = surfaceVaries || hasOcclusion;
+
+    const int uvNow = processed.findAttribute(attr::kUv);
+    std::vector<double> sizes(processed.triangleCount(), 0);  // the side of a texel on the surface
+    for (Index t = 0; t < processed.triangleCount(); ++t) {
+        const double texels = areaOf(cornerOf(processed, uvNow, t, 0), cornerOf(processed, uvNow, t, 1), cornerOf(processed, uvNow, t, 2)) * mapping.width * mapping.height;
+        sizes[t] = texels > 0 ? std::sqrt(areaOf(processed, t) / texels) : 0;
+    }
+
+    Image colourImage, surfaceImage, glowImage;
+    if (colourVaries) colourImage = Image(mapping.width, mapping.height, 4);
+    if (surfaceVaries) surfaceImage = Image(mapping.width, mapping.height, 4);
+    if (glowVaries) glowImage = Image(mapping.width, mapping.height, 4);
+    std::vector<Vec3> normals(size_t(mapping.width) * mapping.height);
+    std::map<const Material*, std::vector<Vec3>> tangents;
+    for (const auto& [id, m] : materials) {
+        if (!m.normalMap.image) continue;
+        tangents[&m] = smoothTangents(source, [&, number = id, &map = m.normalMap](Index t, Vec2 (&q)[3]) {
+            if (materialOf(t) != number) return false;
+            for (uint32_t k = 0; k < 3; ++k) q[k] = map.at(source.corner[size_t(map.attribute)].at(t, k));
+            return true;
+        });
+    }
+    const int sourceNormals = source.findAttribute(attr::kNormal);
+    platform::ThreadPool pool(platform::hardwareThreads());
+    pool.parallelFor(mapping.height, 8, [&](uint64_t begin, uint64_t end) {
+        for (uint32_t y = uint32_t(begin); y < end; ++y) {
+            for (uint32_t x = 0; x < mapping.width; ++x) {
+                if (!mapping.mapped(x, y)) continue;
+                const Index t = mapping.triangle[size_t(y) * mapping.width + x];
+                const Material& m = materials.find(materialOf(t))->second;
+                const Index shown = target[size_t(y) * mapping.width + x];
+                const double size = shown == kInvalidIndex ? 0 : sizes[shown];
+                auto valueOf = [&](const Texture& from) { return from.image ? from.read(source, mapping, x, y, t, size) : Colour{1, 1, 1, 1}; };
+                if (colourVaries) {
+                    Colour c = valueOf(m.colourMap);
+                    for (size_t k = 0; k < 4; ++k) c[k] *= m.colour[k];
+                    if (colours >= 0) {
+                        Real tint[4] = {1, 1, 1, 1};
+                        mapping.sampleSource(source, colours, x, y, tint);
+                        for (size_t k = 0; k < 4; ++k) c[k] *= tint[k];
+                    }
+                    if (m.mode == "OPAQUE") c[3] = 1;
+                    if (m.mode == "MASK") c[3] = m.cutoff > Real(0) ? std::min(Real(1), c[3] * Real(0.5) / m.cutoff) : Real(1);  // all cut at a half
+                    for (size_t k = 0; k < 3; ++k) c[k] = linearToSRGB(c[k]);
+                    colourImage.setTexel(int(x), int(y), c.data());
+                }
+                if (surfaceVaries) {
+                    const Colour s = valueOf(m.surfaceMap);
+                    const Real open = valueOf(m.occlusionMap)[0];
+                    const Real c[4] = {Real(1) + m.occlusionStrength * (open - Real(1)), s[1] * m.rough, s[2] * m.metal, 1};
+                    surfaceImage.setTexel(int(x), int(y), c);
+                }
+                if (glowVaries) {
+                    Colour g = valueOf(m.glowMap);
+                    for (size_t k = 0; k < 3; ++k) g[k] = linearToSRGB(g[k] * m.glow[k] / brightest);
+                    g[3] = 1;
+                    glowImage.setTexel(int(x), int(y), g.data());
+                }
+                const Vec3 a = source.positions[source.indices[size_t(t) * 3]], b = source.positions[source.indices[size_t(t) * 3 + 1]], c = source.positions[source.indices[size_t(t) * 3 + 2]];
+                Vec3 n = normalize(triangleNormal(a, b, c));
+                if (sourceNormals >= 0 && source.corner[size_t(sourceNormals)].dim == 3) {
+                    Real given[3];
+                    mapping.sampleSource(source, sourceNormals, x, y, given);
+                    const Vec3 unit = normalize(Vec3{given[0], given[1], given[2]});
+                    if (dot(unit, unit) > Real(0.5)) n = unit;
+                }
+                Vec3 along, down;
+                const Texture& from = m.normalMap;
+                if (from.image && triangleTangentFrame(a, b, c, from.at(source.corner[size_t(from.attribute)].at(t, 0)), from.at(source.corner[size_t(from.attribute)].at(t, 1)), from.at(source.corner[size_t(from.attribute)].at(t, 2)), along, down)) {
+                    const Colour s = valueOf(from);
+                    if (const std::vector<Vec3>& own = tangents.at(&m); !own.empty()) {
+                        const Real *at = &mapping.bary[(size_t(y) * mapping.width + x) * 2];
+                        const Vec3 mixed = own[size_t(t) * 3] * (Real(1) - at[0] - at[1]) + own[size_t(t) * 3 + 1] * at[0] + own[size_t(t) * 3 + 2] * at[1];
+                        if (dot(mixed, mixed) > Real(1e-6)) along = mixed;
+                    }
+                    along = normalize(along - n * dot(n, along));
+                    Vec3 up = cross(n, along);
+                    if (dot(up, down) > Real(0)) up = -up;  // green points up in the image, V down
+                    const Vec3 bent = along * ((s[0] * Real(2) - Real(1)) * m.normalScale) + up * ((s[1] * Real(2) - Real(1)) * m.normalScale) + n * (s[2] * Real(2) - Real(1));
+                    const Vec3 unit = normalize(bent);
+                    if (dot(unit, unit) > Real(0.5)) n = unit;
+                }
+                normals[size_t(y) * mapping.width + x] = n;
+            }
+        }
+    });
+
+    auto out = std::make_shared<GltfAppearance>();
+    out->materials = out->textures = out->samplers = Json::array();
+    auto add = [&](const char* name, Image& image, bool alpha) {  // returns a reference to the new texture
+        if (settings.dilation > 0) dilateImage(image, mapping, settings.dilation);
+        if (settings.fill != FillMode::None) fillUnmapped(image, mapping, settings.fill);
+        std::vector<uint8_t> bytes;
+        ImageSaveOptions save;
+        save.forceChannels = alpha ? 4 : 3;
+        if (!saveImage(image, ImageFormat::PNG, save, bytes, &error)) return Json();
+        GltfAppearance::Image kept;
+        kept.properties = Json::object();
+        kept.properties.set("name", Json::string(name));
+        kept.bytes = std::make_shared<const std::vector<uint8_t>>(std::move(bytes));
+        out->images.push_back(std::move(kept));
+        Json texture = Json::object(), reference = Json::object();
+        reference.set("index", Json::number_(double(out->textures.items.size())));
+        texture.set("source", Json::number_(double(out->images.size() - 1)));
+        out->textures.push(std::move(texture));
+        return reference;
+    };
+    const bool anyAlpha = std::any_of(materials.begin(), materials.end(), [](const auto& m) { return m.second.mode != "OPAQUE"; });
+    const Json colourMap = colourVaries ? add("baseColor", colourImage, anyAlpha) : Json();
+    const Json surfaceMap = surfaceVaries ? add("occlusionRoughnessMetallic", surfaceImage, false) : Json();
+    const Json glowMap = glowVaries ? add("emissive", glowImage, false) : Json();
+    // The normals always, as they also hold the shape that a reduction took away; but not when they say nothing.
+    Image normalImage;
+    BakeSettings upwards = settings;
+    upwards.flipGreen = false;
+    if (!bakeNormals(source, processed, mapping, upwards, normalImage, &normals)) {
+        error = "the normal map cannot be baked";
+        return false;
+    }
+    bool hasNormals = false;
+    for (size_t i = 0; i < normalImage.texelCount() && !hasNormals; ++i) {
+        hasNormals = mapping.triangle[i] != kInvalidIndex && (std::abs(normalImage.bytes[i * 4] - 128) > 2 || std::abs(normalImage.bytes[i * 4 + 1] - 128) > 2);
+    }
+    const Json normalMap = hasNormals ? add("normal", normalImage, false) : Json();
+    if ((colourVaries && colourMap.isNull()) || (surfaceVaries && surfaceMap.isNull()) || (glowVaries && glowMap.isNull()) || (hasNormals && normalMap.isNull())) return false;
+
+    for (const auto& [group, number] : groups) {
+        Json material = Json::object(), surfaceOf = Json::object();
+        material.set("name", Json::string(result.materials[number]));
+        if (colourVaries) surfaceOf.set("baseColorTexture", colourMap);
+        else surfaceOf.set("baseColorFactor", numbers({first.colour[0], first.colour[1], first.colour[2], first.colour[3]}));
+        if (surfaceVaries) surfaceOf.set("metallicRoughnessTexture", surfaceMap);
+        surfaceOf.set("metallicFactor", Json::number_(surfaceVaries ? 1.0 : double(first.metal)));
+        surfaceOf.set("roughnessFactor", Json::number_(surfaceVaries ? 1.0 : double(first.rough)));
+        material.set("pbrMetallicRoughness", std::move(surfaceOf));
+        if (hasNormals) material.set("normalTexture", normalMap);
+        if (hasOcclusion) material.set("occlusionTexture", surfaceMap);
+        Json extensions = Json::object();
+        if (unlit) extensions.set("KHR_materials_unlit", Json::object());
+        if (brightest > Real(0)) {
+            const Real top = std::max(brightest, Real(1));
+            if (glowVaries) {
+                material.set("emissiveTexture", glowMap);
+                material.set("emissiveFactor", numbers({brightest / top, brightest / top, brightest / top}));
+            } else {
+                material.set("emissiveFactor", numbers({first.glow[0] / top, first.glow[1] / top, first.glow[2] / top}));
+            }
+            if (top > Real(1)) {
+                Json strength = Json::object();
+                strength.set("emissiveStrength", Json::number_(double(top)));
+                extensions.set("KHR_materials_emissive_strength", std::move(strength));
+            }
+        }
+        if (!extensions.members.empty()) material.set("extensions", std::move(extensions));
+        if (std::get<0>(group) != "OPAQUE") material.set("alphaMode", Json::string(std::get<0>(group)));
+        if (std::get<1>(group)) material.set("doubleSided", Json::boolean_(true));
+        out->materials.push(std::move(material));
+    }
+    processed.materials = std::move(groupOf);
+    result.appearance = std::move(out);
+    return true;
+}
+
+}  // namespace optima

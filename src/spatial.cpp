@@ -320,7 +320,7 @@ std::vector<Index> MeshQuery::leafLayout() const {
     return out;
 }
 
-Real MeshQuery::closestPoint(Vec3 p, Index& triangle, Real& u, Real& v, Real maxDistance) const {
+Real MeshQuery::closestPoint(Vec3 p, Index& triangle, Real& u, Real& v, Real maxDistance, const Vec3* facing) const {
     triangle = kInvalidIndex;
     u = Real(0);
     v = Real(0);
@@ -334,6 +334,7 @@ Real MeshQuery::closestPoint(Vec3 p, Index& triangle, Real& u, Real& v, Real max
         const Index count = counts_[leaf];
         for (Index i = 0; i < count; ++i) {
             const Index t = triangles_[start + i];
+            if (facing && !(dot(cross(b_[t] - a_[t], c_[t] - a_[t]), *facing) > Real(0))) continue;
             Real wa, ub, vc;
             Real d2 = closestPointOnTriangle(p, a_[t], b_[t], c_[t], wa, ub, vc);
             // Exact ties go to the lowest triangle index, not to whichever leaf the traversal met first.

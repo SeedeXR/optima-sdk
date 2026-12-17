@@ -42,6 +42,9 @@ optima atlas low.glb -o low_uv.glb --size 2048
 optima bake high.glb low_uv.glb --size 2048 --normal normal.png --ao ao.png
 ```
 
+To keep the materials and textures of the original as well, add `-o low_textured.glb`: all of them are combined into one set of
+textures for the new UVs, inside the file. Use that file instead of `low_uv.glb`, and skip step 4.
+
 3. **File > Import > glTF 2.0**, `low_uv.glb`.
 4. In the shader editor add an **Image Texture** with `normal.png`, set its **Color Space** to
    **Non-Color**, and connect it through a **Normal Map** node to the **Normal** input.

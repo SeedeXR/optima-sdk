@@ -51,6 +51,9 @@ optima atlas low.glb -o low_uv.glb --size 2048
 optima bake high.glb low_uv.glb --size 2048 --normal normal.png --flip-green --ao ao.png
 ```
 
+To keep the materials and textures of the original as well, add `-o low_textured.glb`: all of them are combined into one set of
+textures for the new UVs, inside the file. Use that file instead of `low_uv.glb`; the importer makes the material and its textures.
+
 1. Drag `low_uv.glb`, `normal.png` and `ao.png` into the Content Browser.
 2. Open the normal map: **Compression Settings** must be **Normalmap** and **sRGB** off.
 3. For the occlusion map use **Masks** and switch **sRGB** off.

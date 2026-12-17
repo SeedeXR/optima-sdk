@@ -40,6 +40,7 @@ in the files named on the command line.
 | `flat_map.h` | internal | Hash map in one array for the simplifier | |
 | `bake.cpp` | `bake.h` | Texel mapping, normal, AO and colour bakes, LOD chains | spatial, image, simplify |
 | `image.cpp` | `image.h` | PNG, TGA, BMP, deflate and inflate | - |
+| `materials.cpp` | `bake.h` | All materials of a source as one set of images for new UVs | mesh, spatial, image, io |
 | `jpeg.cpp` | `image.h` | Reads JPEG, baseline and progressive, in whole numbers only | - |
 | `fbx.cpp` | `fbx.h` (internal) | FBX through the Autodesk SDK, only with `OPTIMA_FBX_SDK`; a message otherwise | mesh, io, image |
 | `io.cpp` | `io.h` | JSON, OBJ, PLY, STL, glTF, GLB | mesh |

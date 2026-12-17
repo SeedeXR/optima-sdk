@@ -103,8 +103,15 @@ struct BakeSettings {
 bool bakeColor(const Mesh& source, const Image& texture, const MappingImage& mapping, const BakeSettings& settings,
                Image& out);
 /// Tangent-space normal map of the source surface, expressed in the processed mesh's tangent frames.
+/// `sourceNormals`, one for each texel, take the place of those of the source.
 bool bakeNormals(const Mesh& source, const Mesh& processed, const MappingImage& mapping,
-                 const BakeSettings& settings, Image& out);
+                 const BakeSettings& settings, Image& out, const std::vector<Vec3>* sourceNormals = nullptr);
+/// One set of images for the "uv" of `processed` from all materials of the source: colour, roughness, metal, occlusion,
+/// normals and glow. `processed` gets new material numbers: one material, or one each for opaque, cut-out and transparent,
+/// one-sided and two-sided parts, which share the images. Its vertex colours go, those of the source are in the images. `result` gets the materials, and warnings about what they cannot
+/// show. Needs images that `loadImage` reads.
+bool bakeMaterials(const Mesh& source, const GltfAppearance& look, const MeshQuery& sourceQuery, const MappingImage& mapping,
+                   const BakeSettings& settings, Mesh& processed, MeshLoadInfo& result, std::string& error);
 /// Distance from the processed surface to the source along the processed normal, outwards positive, as a
 /// 16-bit grey image: 0.5 + 0.5 * distance / scale. A `scale` of 0 is set to the largest distance found.
 /// The image means nothing without its scale. Project with ProjectionMode::Raycast for exact results.

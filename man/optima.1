@@ -47,6 +47,7 @@
 .Nm
 .Cm bake
 .Ar high low
+.Op Fl o Ar out
 .Op Fl -size Ar n
 .Op Fl -normal Ar image
 .Op Fl -flip-green
@@ -264,6 +265,19 @@ Write an ambient-occlusion map, one grey channel.
 .It Fl -ao-rays Ar n
 Rays per texel.
 The default is 32.
+.It Fl o Ar out , Fl -output Ar out
+Write
+.Ar low
+with the look of
+.Ar high :
+one set of textures for its UVs from all materials, with colour, roughness, metal,
+occlusion, normals and glow.
+Textures of
+.Ar high
+may be tiled, turned and of any size, and have to be PNG, JPEG, TGA or BMP.
+Opaque, cut-out and transparent parts, and one-sided and two-sided ones, keep a material
+each and share the images; everything else becomes one material.
+Extensions such as clear coat are left out, with a note.
 .It Fl -color-in Ar image , Fl -color-out Ar image
 Resample a colour texture of
 .Ar high
