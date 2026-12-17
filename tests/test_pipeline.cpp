@@ -1006,6 +1006,55 @@ OPTIMA_TEST(pipeline, the_mirror_plane_of_flat_and_wide_models_is_found) {
     }
 }
 
+// Exported spheres split their vertices along the texture seam and divide every quad the same way. About the
+// plane of the seam they are symmetric, if each copy finds the one on its own side.
+OPTIMA_TEST(pipeline, symmetry_copes_with_split_seams_and_equal_diagonals) {
+    const int rings = 48, around = 64;
+    Mesh m;
+    for (int r = 0; r <= rings; ++r) {
+        for (int s = 0; s <= around; ++s) {  // the last column repeats the first
+            const double t = 3.14159265358979 * r / rings, a = 6.283185307179586 * s / around, bump = 1 + 0.1 * fp::cos(4 * a) * fp::sin(3 * t);
+            m.addVertex({Real(bump * fp::sin(t) * fp::cos(a)), Real(fp::cos(t)), Real(bump * fp::sin(t) * fp::sin(a))});
+        }
+    }
+    for (int r = 0; r < rings; ++r) {
+        for (int s = 0; s < around; ++s) {
+            const Index a = Index(r * (around + 1) + s), b = a + 1, c = b + around + 1, d = c - 1;
+            if (r > 0) m.addTriangle(a, b, c);
+            if (r + 1 < rings) m.addTriangle(a, c, d);
+        }
+    }
+    m.compact();
+    for (Real ratio : {Real(0.5), Real(0.25)}) {
+        SimplifySettings ss;
+        ss.triangleRatio = ratio;
+        ss.symmetry.keep = true;
+        Mesh out;
+        CHECK(simplify(m, out, ss).symmetryKept);
+        size_t best = out.vertexCount();
+        for (int axis = 0; axis < 3; ++axis) {
+            Mesh turned = out;
+            for (Vec3& p : turned.positions) std::swap(p[0], p[axis]);
+            best = std::min(best, verticesWithoutPartner(turned, Real(1e-4)));
+        }
+        CHECK_EQ(best, size_t(0));
+    }
+}
+
+// A tolerance wider than the spacing of the vertices still pairs each with its own mirror image.
+OPTIMA_TEST(pipeline, symmetry_with_a_wide_tolerance_pairs_the_nearest) {
+    const Mesh m = symmetricRelief(60, 18, true, [](double, double) { return 0.0; });
+    SimplifySettings ss;
+    ss.triangleRatio = Real(0.5);
+    ss.symmetry.keep = true;
+    ss.symmetry.autoDetect = false;
+    ss.symmetry.axis = 0;
+    ss.symmetry.tolerance = Real(0.01);
+    Mesh out;
+    CHECK(simplify(m, out, ss).symmetryKept);
+    CHECK_EQ(verticesWithoutPartner(out, Real(1e-3)), size_t(0));
+}
+
 // Flat areas cost nothing, so a pair that has to wait there must not be divided before others with a cost.
 OPTIMA_TEST(pipeline, symmetric_models_with_flat_areas_stay_symmetric) {
     auto halfFlat = [](double x, double y) { return y > 15 ? waves(x, y) : 0.0; };
@@ -1493,6 +1542,18 @@ OPTIMA_TEST(pipeline, locked_vertices_survive_every_reduction) {
     size_t lost = 0, runs = 0;
     for (uint32_t seed = 0; seed < 120; ++seed) {
         Mesh m = seed % 3 == 0 ? makeDenseSphere(6, 8, Real(1)) : symmetricRelief(3 + int(seed % 4), 5 + int(seed % 5), seed % 2 == 0, waves);
+        if (seed % 6 == 4) {  // split along x = 0, as by a texture seam
+            std::vector<Index> copy(m.vertexCount(), kInvalidIndex);
+            for (Index t = 0; t < m.triangleCount(); ++t) {
+                Index* c = &m.indices[size_t(t) * 3];
+                if (m.positions[c[0]].x + m.positions[c[1]].x + m.positions[c[2]].x < 0) continue;
+                for (int k = 0; k < 3; ++k) {
+                    if (m.positions[c[k]].x != 0) continue;
+                    if (copy[c[k]] == kInvalidIndex) copy[c[k]] = m.addVertex(m.positions[c[k]]);
+                    c[k] = copy[c[k]];
+                }
+            }
+        }
         if (seed % 3 == 2) {  // loose flakes next to the rest
             for (Index k = 0; k < 4; ++k) {
                 const Index a = m.addVertex({Real(20 + k), 0, 0}), b = m.addVertex({Real(20 + k), 1, 0});

@@ -106,8 +106,16 @@ Quadric mirrored(const Quadric& q, int axis, double offset) {
 /// Finds the axis-aligned plane about which most vertices have a partner.
 class MirrorFinder {
 public:
-    MirrorFinder(const std::vector<Vec3>& positions, Real tolerance)
-        : pos_(positions), tolerance_(tolerance), perCell_(1.0 / double(std::max(tolerance, Real(1e-9)))) {
+    MirrorFinder(const Mesh& mesh, Real tolerance)
+        : pos_(mesh.positions), around_(pos_.size()), tolerance_(tolerance), perCell_(1.0 / double(std::max(tolerance, Real(1e-9)))) {
+        for (size_t c = 0; c < mesh.indices.size(); ++c) {
+            const size_t t = c / 3 * 3;
+            const Index v = mesh.indices[c], x = mesh.indices[t + (c + 1) % 3], y = mesh.indices[t + (c + 2) % 3];
+            if (std::max({v, x, y}) >= pos_.size()) continue;
+            const Vec3 a = normalize(pos_[x] - pos_[v]), b = normalize(pos_[y] - pos_[v]);
+            const Real sum = length(a + b);
+            if (sum > Real(1e-6)) around_[v] = around_[v] + (a + b) * (length(a - b) / sum);
+        }
         grid_.reserve(pos_.size());
         for (Index i = 0; i < pos_.size(); ++i) grid_[cellOf(pos_[i])].push_back(i);
     }
@@ -121,16 +129,23 @@ public:
             Vec3 m = pos_[i];
             m[axis] = Real(2) * offset - m[axis];
             const Cell c = cellOf(m);
+            // The nearest one. Along a seam, several lie at one place: then the one with its surface on the mirrored
+            // side. A hundredth of the tolerance in place outweighs any difference in side.
+            Vec3 side = around_[i];
+            side[axis] = -side[axis];
             Index best = kInvalidIndex;
-            Real nearest = tolerance_ * tolerance_;
+            Real nearest = std::numeric_limits<Real>::infinity();
             for (int dz = -1; dz <= 1; ++dz) {
                 for (int dy = -1; dy <= 1; ++dy) {
                     for (int dx = -1; dx <= 1; ++dx) {
                         const auto it = grid_.find(Cell{c.x + dx, c.y + dy, c.z + dz});
                         if (it == grid_.end()) continue;
                         for (Index j : it->second) {
-                            const Vec3 d = pos_[j] - m;
-                            if (dot(d, d) <= nearest) { nearest = dot(d, d); best = j; }
+                            const Vec3 d = pos_[j] - m, e = around_[j] - side;
+                            const Real score = Real(1000) * length(d) / tolerance_ + dot(e, e);
+                            if (dot(d, d) > tolerance_ * tolerance_ || score >= nearest) continue;
+                            nearest = score;
+                            best = j;
                         }
                     }
                 }
@@ -155,7 +170,7 @@ public:
         for (int a = 0; a < 3; ++a) {
             planes.push_back({a, centre[a], count(a, centre[a], stride)});
             if (planes.back().matched > 0 && count(a, centre[a], stride, nullptr, true) * stride >= pos_.size() &&
-                count(a, centre[a], 1, &partner, true) == pos_.size()) {
+                count(a, centre[a], 1, &partner, true) == pos_.size() && mutual(partner) == pos_.size()) {
                 axis = a;
                 offset = centre[a];
                 return pos_.size();
@@ -170,7 +185,8 @@ public:
         size_t most = 0;
         std::vector<Index> candidate;
         for (const Plane& p : planes) {
-            const size_t matched = count(p.axis, p.offset, 1, &candidate);
+            if (count(p.axis, p.offset, 1, &candidate) < pos_.size() / 2) continue;
+            const size_t matched = mutual(candidate);  // a seam on one side has two vertices for one on the other
             if (matched <= most) continue;
             most = matched;
             axis = p.axis;
@@ -181,6 +197,11 @@ public:
     }
 
 private:
+    static size_t mutual(const std::vector<Index>& partner) {
+        size_t n = 0;
+        for (Index i = 0; i < partner.size(); ++i) n += partner[i] != kInvalidIndex && partner[partner[i]] == i;
+        return n;
+    }
     struct Cell {
         int64_t x, y, z;
         bool operator==(const Cell& o) const { return x == o.x && y == o.y && z == o.z; }
@@ -191,6 +212,9 @@ private:
         }
     };
     const std::vector<Vec3>& pos_;
+    // On which side of each vertex the surface lies: all directions in its triangles, added up. The same for any
+    // way to divide a flat polygon into triangles; about zero except at borders, seams and tips.
+    std::vector<Vec3> around_;
     Real tolerance_;
     double perCell_;
     std::unordered_map<Cell, std::vector<Index>, CellHash> grid_;  // looked up, never iterated
@@ -413,11 +437,12 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
     std::vector<uint8_t> userLocks;
     std::vector<Index> mirrorVert(vCount, kInvalidIndex);
     int symAxis = -1;
-    Real symOffset = Real(0);
+    Real symOffset = Real(0), symTolerance = Real(0);
     if (settings.symmetry.keep) {
-        const MirrorFinder finder(pos, std::max(settings.symmetry.tolerance, Real(1e-6)) * diag);
+        symTolerance = std::max(settings.symmetry.tolerance, Real(1e-6)) * diag;
+        const MirrorFinder finder(input, symTolerance);
         if (settings.symmetry.autoDetect || settings.symmetry.axis < 0 || settings.symmetry.axis > 2) {
-            if (finder.find(input.bounds().center(), symAxis, symOffset, mirrorVert) < vCount / 2) {
+            if (finder.find(input.bounds().center(), symAxis, symOffset, mirrorVert) == 0) {
                 symAxis = -1;
                 mirrorVert.assign(vCount, kInvalidIndex);
             }
@@ -436,15 +461,16 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
             else if (vLocked[i]) vLocked[m] = 1;
         }
     }
-    // Where every triangle has its mirror image, a one-sided change would be the visible flaw: there, a pair is
+    // Where every vertex has its mirror image, a one-sided change would be the visible flaw: there, a pair is
     // only divided when the others would move the surface by about 3% of the model, which costs whole limbs.
     bool fullySymmetric = symAxis >= 0;
-    for (Index t = 0; t < tCount && fullySymmetric; ++t) {
-        if (!tris[t].alive) continue;
-        const Index a = mirrorVert[tris[t].v[0]], b = mirrorVert[tris[t].v[1]], c = mirrorVert[tris[t].v[2]];
-        fullySymmetric = a != kInvalidIndex && b != kInvalidIndex && c != kInvalidIndex && liveTriSet.count(makeTriKey(a, b, c));
-    }
+    for (Index i = 0; i < vCount && fullySymmetric; ++i) fullySymmetric = mirrorVert[i] != kInvalidIndex || vTris[i].empty();
     auto onPlane = [&](Index i) { return symAxis >= 0 && mirrorVert[i] == i; };
+    std::vector<uint8_t> inPlane(symAxis >= 0 ? vCount : 0, 0);  // these stay in the mirror plane, also where a seam runs along it
+    for (Index i = 0; i < inPlane.size(); ++i) {
+        const Index m = mirrorVert[i];
+        inPlane[i] = m != kInvalidIndex && (m == i || std::fabs(pos[i][symAxis] - symOffset) <= symTolerance);
+    }
 
     // Edge registry + Lean-verified PriorityQueue with reusable edge IDs.
     std::vector<EdgeRec> edges;
@@ -560,10 +586,14 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
                 Q += mirrored(quad[mu] + quad[mv], symAxis, double(symOffset));
                 share = 0.5;
             }
-            toPlane = crossing || onPlane(u) || onPlane(v);
-            if (settings.placement == Placement::OriginalVertices && onPlane(u) != onPlane(v)) {
-                keepFirst = onPlane(u);
-                keepSecond = onPlane(v);
+            toPlane = crossing || inPlane[u] || inPlane[v];
+            if (inPlane[u] != inPlane[v]) {  // the one in the plane stays there
+                if (vLocked[inPlane[u] ? v : u]) {
+                    if (mu != kInvalidIndex) return false;
+                } else if (settings.placement == Placement::OriginalVertices) {
+                    keepFirst = inPlane[u];
+                    keepSecond = inPlane[v];
+                }
             }
         }
         auto errorAt = [&](Vec3 p) { return share * std::max(0.0, Q.error(p)); };
@@ -1109,12 +1139,17 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
 
         if (symAxis >= 0) {  // before the edges around u get their new cost
             if (mirrorVert[u] == v) mirrorVert[u] = u;
+            if ((inPlane[v] && mirrorVert[v] != kInvalidIndex) || mirrorVert[u] == u) inPlane[u] = 1;
+            if (paired && inPlane[partner.v]) inPlane[partner.u] = 1;
             allPaired = allPaired && mirrorVert[v] != kInvalidIndex && !er.unpairs;
         }
         const Index others[2] = {symAxis >= 0 ? mirrorVert[u] : kInvalidIndex, symAxis >= 0 && !paired ? mirrorVert[v] : kInvalidIndex};
         if (er.unpairs) {
             for (Index x : {u, v}) {
-                if (mirrorVert[x] != kInvalidIndex && mirrorVert[x] != x) mirrorVert[x] = mirrorVert[mirrorVert[x]] = kInvalidIndex;
+                const Index m = mirrorVert[x];
+                if (m == kInvalidIndex || m == x) continue;
+                mirrorVert[x] = mirrorVert[m] = kInvalidIndex;
+                inPlane[x] = inPlane[m] = 0;
             }
         }
         applyCollapse(u, v, move.target);

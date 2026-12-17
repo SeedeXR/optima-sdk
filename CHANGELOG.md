@@ -25,6 +25,7 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
 - **bytes** Ray projection (pipelines: `"projection": "raycast"`) takes the nearest surface along the normal that
   faces the same way. It took the first one met from outside, which could be another layer.
 - **bytes** `--symmetry` finds the mirror plane also when a part or a bump on one side moves the bounding box.
+  It prefers the plane in which a texture seam lies, and pairs the split vertices along it side by side.
 
 ### Fixed
 
