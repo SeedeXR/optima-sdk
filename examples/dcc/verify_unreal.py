@@ -35,7 +35,9 @@ def import_first(tools, path):
     imported = list(task.imported_object_paths)
     if not imported:
         raise RuntimeError("no objects imported")
-    return unreal.load_asset(imported[0])
+    assets = [unreal.load_asset(p) for p in imported]
+    meshes = [a for a in assets if isinstance(a, unreal.StaticMesh)]  # a glTF file brings its materials and textures too
+    return meshes[0] if meshes else assets[0]
 
 
 def main():
