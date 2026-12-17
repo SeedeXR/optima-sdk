@@ -685,3 +685,50 @@ OPTIMA_TEST(spatial, rays_through_corners_hit_and_rays_beside_miss) {
     CHECK_MSG(slipped == 0, std::to_string(slipped) + " rays slipped through a corner");
     CHECK_MSG(invented < 20, std::to_string(invented) + " rays hit what they pass beside");
 }
+
+// The occlusion bake asks only whether something is in the way. The short answer has to be that of the full search, also for
+// rays in the plane of a side and through corners. A ray that ends exactly at a surface meets it.
+OPTIMA_TEST(spatial, occlusion_answers_as_the_nearest_hit_does) {
+    Random rng(4711);
+    auto real = [&] { return Real(rng.below(1u << 20)) / Real(1u << 20); };
+    for (Index triangles : {0u, 1u, 4u, 5u, 9u, 60u, 3000u}) {
+        for (bool whole : {false, true}) {  // on whole numbers, where boxes end at rays, or anywhere
+            Mesh m;
+            for (Index t = 0; t < triangles; ++t) {
+                const Vec3 at{real() * 8, real() * 8, real() * 8};
+                for (int k = 0; k < 3; ++k) {
+                    Vec3 p = at + Vec3{real() * 2, real() * 2, real() * 2};
+                    if (whole) p = {std::floor(p.x), std::floor(p.y), std::floor(p.z)};
+                    m.addVertex(p);
+                }
+                m.addTriangle(t * 3, t * 3 + 1, t * 3 + 2);
+            }
+            MeshQuery query;
+            query.build(m);
+            const OcclusionQuery anything(query);
+            int met = 0;
+            for (int i = 0; i < 3000; ++i) {
+                Vec3 from{real() * 12 - 2, real() * 12 - 2, real() * 12 - 2}, dir{real() - Real(0.5), real() - Real(0.5), real() - Real(0.5)};
+                if (i % 3 == 0) {  // along an axis, also backwards and with a negative zero
+                    from = {std::floor(from.x), std::floor(from.y), std::floor(from.z)};
+                    dir = Vec3(i % 2 ? Real(0) : Real(-0.0));
+                    dir[i / 3 % 3] = i % 4 < 2 ? Real(1) : Real(-1);
+                } else if (i % 3 == 1 && triangles > 0) {  // through a corner, which is one of its box as well
+                    dir = m.positions[rng.below(triangles * 3)] - from;
+                }
+                SurfaceHit free;
+                const bool hit = query.raycast(from, dir, free);
+                CHECK_EQ(anything.occluded(from, dir), hit);
+                met += hit;
+                if (hit) CHECK(anything.occluded(from, dir, free.t));
+                for (Real limit : {Real(0.37), Real(3.1), hit ? free.t * Real(0.999) : Real(1.3), hit ? free.t * Real(1.001) : Real(2.3)}) {
+                    SurfaceHit near;
+                    near.t = limit;
+                    if (hit && limit == free.t) continue;  // begins at the surface: see above
+                    CHECK_EQ(anything.occluded(from, dir, limit), query.raycast(from, dir, near));
+                }
+            }
+            if (triangles > 50) CHECK(met > 100 && met < 2900);  // both answers occur
+        }
+    }
+}

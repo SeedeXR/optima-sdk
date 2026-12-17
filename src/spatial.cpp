@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <numeric>
 
@@ -37,6 +38,15 @@ inline Real boxDistanceSq(Vec3 p, const AABB& b) {
     return dx * dx + dy * dy + dz * dz;
 }
 
+constexpr Real kBoxRounding = Real(1) + Real(4) * std::numeric_limits<Real>::epsilon();  // of both products in the test
+
+/// Positive infinity also for -0: the box test is written so that 0 * infinity, a ray in the plane of a side, keeps the
+/// box. Negative infinity would reject it.
+inline Vec3 inverseDirection(Vec3 dir) {
+    auto inverse = [](Real d) { return std::fabs(d) > Real(1e-30) ? Real(1) / d : std::numeric_limits<Real>::infinity(); };
+    return {inverse(dir.x), inverse(dir.y), inverse(dir.z)};
+}
+
 inline bool intersectRayBox(Vec3 origin, Vec3 invDir, const AABB& b, Real maxT, Real& tNear) {
     Real tmin = Real(0);
     Real tmax = maxT;
@@ -45,7 +55,7 @@ inline bool intersectRayBox(Vec3 origin, Vec3 invDir, const AABB& b, Real maxT, 
         Real t1 = (b.mx[ax] - origin[ax]) * invDir[ax];
         if (t0 > t1) std::swap(t0, t1);
         tmin = std::max(tmin, t0);
-        tmax = std::min(tmax, t1 * (Real(1) + Real(4) * std::numeric_limits<Real>::epsilon()));  // rounding of both products
+        tmax = std::min(tmax, t1 * kBoxRounding);
         if (tmin > tmax) return false;
     }
     tNear = tmin;
@@ -406,10 +416,7 @@ bool MeshQuery::raycast(Vec3 origin, Vec3 dir, SurfaceHit& hit, bool cullBackfac
         return found;
     }
 
-    // Positive infinity also for -0: the box test is written so that 0 * infinity, a ray in the plane of a
-    // side, keeps the box. Negative infinity would reject it.
-    auto inverse = [](Real d) { return std::fabs(d) > Real(1e-30) ? Real(1) / d : std::numeric_limits<Real>::infinity(); };
-    const Vec3 invDir{inverse(dir.x), inverse(dir.y), inverse(dir.z)};
+    const Vec3 invDir = inverseDirection(dir);
 
     struct StackItem {
         Index node;
@@ -494,6 +501,115 @@ bool MeshQuery::triangleOverlapsBox(Vec3 a, Vec3 b, Vec3 c, const AABB& box) {
         if (!testAxis({-e.y, e.x, 0})) return false;
     }
     return true;
+}
+
+namespace {
+
+// Four numbers at once. GCC and Clang make single instructions of the first form, on ARM and x86 alike, and do not find
+// them by themselves. The second does the same one by one.
+#if defined(__GNUC__)
+typedef Real Four __attribute__((vector_size(16)));
+inline Four lower(Four a, Four b) { return b < a ? b : a; }
+inline Four higher(Four a, Four b) { return a < b ? b : a; }
+#else
+struct Four { Real v[4]; };
+template <class Fn>
+inline Four each(Fn fn) { return {{fn(0), fn(1), fn(2), fn(3)}}; }
+inline Four operator-(Four a, Four b) { return each([&](int k) { return a.v[k] - b.v[k]; }); }
+inline Four operator*(Four a, Four b) { return each([&](int k) { return a.v[k] * b.v[k]; }); }
+inline Four lower(Four a, Four b) { return each([&](int k) { return b.v[k] < a.v[k] ? b.v[k] : a.v[k]; }); }
+inline Four higher(Four a, Four b) { return each([&](int k) { return a.v[k] < b.v[k] ? b.v[k] : a.v[k]; }); }
+#endif
+inline Four load(const Real (&from)[4]) {
+    Four f;
+    std::memcpy(&f, from, sizeof f);
+    return f;
+}
+inline Four all(Real x) { return load({x, x, x, x}); }
+
+}  // namespace
+
+// Takes every other level out of the binary tree: the children of a node are its grandchildren there, and leaves that come
+// sooner.
+OcclusionQuery::OcclusionQuery(const MeshQuery& query) : query_(query) {
+    if (query.empty()) return;
+    std::vector<Index> from{0};  // the node of the binary tree that each one here is made from
+    from.reserve(query.bounds_.size() / 3 + 1);
+    nodes_.reserve(query.bounds_.size() / 3 + 1);
+    for (size_t at = 0; at < from.size(); ++at) {
+        Node node{};
+        std::fill_n(node.child, 4, kInvalidIndex);
+        size_t n = 0;
+        auto take = [&](const AABB& box, Index child) {
+            for (int axis = 0; axis < 3; ++axis) {
+                node.mn[axis][n] = box.mn[axis];
+                node.mx[axis][n] = box.mx[axis];
+            }
+            node.child[n++] = child;
+        };
+        if (query.bounds_.empty()) {  // a single leaf
+            constexpr Real everywhere = std::numeric_limits<Real>::infinity();
+            AABB box;
+            box.mn = Vec3(-everywhere);
+            box.mx = Vec3(everywhere);
+            take(box, kLeafBit);
+        } else {
+            for (size_t slot : {size_t(from[at]) * 2, size_t(from[at]) * 2 + 1}) {
+                const Index child = query.children_[slot];
+                if (child == kInvalidIndex) continue;
+                if (child & kLeafBit) {
+                    take(query.bounds_[slot], child);
+                    continue;
+                }
+                for (size_t below : {size_t(child) * 2, size_t(child) * 2 + 1}) {
+                    if (query.children_[below] != kInvalidIndex) take(query.bounds_[below], query.children_[below]);
+                }
+            }
+        }
+        for (size_t k = 0; k < n; ++k) {
+            if (node.child[k] & kLeafBit) continue;
+            from.push_back(node.child[k]);
+            node.child[k] = Index(from.size() - 1);
+        }
+        nodes_.push_back(node);
+    }
+}
+
+bool OcclusionQuery::occluded(Vec3 origin, Vec3 dir, Real maxT) const {
+    if (nodes_.empty()) return false;
+    const Vec3 inverse = inverseDirection(dir);
+    const Four most = all(maxT * kBoxRounding);  // a box is not to be lost when the ray ends at what it contains
+    Index stack[128];  // three more for each of at most 16 levels
+    int sp = 0;
+    stack[sp++] = 0;
+    while (sp > 0) {
+        const Index at = stack[--sp];
+        if (at & kLeafBit) {
+            const Index start = query_.starts_[at & ~kLeafBit], count = query_.counts_[at & ~kLeafBit];
+            for (Index i = start; i < start + count; ++i) {
+                const Index t = query_.triangles_[i];
+                Real rt, ru, rv;
+                if (intersectRayTriangle(origin, dir, query_.a_[t], query_.b_[t], query_.c_[t], rt, ru, rv) && rt <= maxT) return true;
+            }
+            continue;
+        }
+        // The same test as for one box in intersectRayBox.
+        const Node& node = nodes_[at];
+        Four enter = all(0), leave = most;
+        for (int axis = 0; axis < 3; ++axis) {
+            const Four o = all(origin[axis]), d = all(inverse[axis]);
+            const Four t0 = (load(node.mn[axis]) - o) * d, t1 = (load(node.mx[axis]) - o) * d;
+            enter = higher(enter, lower(t0, t1));
+            leave = lower(leave, higher(t1, t0) * all(kBoxRounding));
+        }
+        Real in[4], out[4];
+        std::memcpy(in, &enter, sizeof in);
+        std::memcpy(out, &leave, sizeof out);
+        for (size_t k = 0; k < 4 && node.child[k] != kInvalidIndex; ++k) {
+            if (in[k] <= out[k]) stack[sp++] = node.child[k];
+        }
+    }
+    return false;
 }
 
 Real sampledHausdorff(const Mesh& from, const MeshQuery& to, Real maxDistance) {

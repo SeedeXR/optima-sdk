@@ -648,6 +648,7 @@ bool bakeAmbientOcclusion(const Mesh& source, const MeshQuery& sourceQuery, cons
     out.sRGB = settings.outputSRGB;
 
     platform::ThreadPool pool(platform::hardwareThreads());
+    const OcclusionQuery anything(sourceQuery);
     pool.parallelFor(mapping.height, 8, [&](uint64_t yBegin, uint64_t yEnd) {
         constexpr Real kTwoPi = Real(6.28318530717958647692);
         constexpr Real kGolden = Real(2.39996322972865332223);
@@ -687,9 +688,7 @@ bool bakeAmbientOcclusion(const Mesh& source, const MeshQuery& sourceQuery, cons
                     Real ly = r * fp::sin(phi);
                     Real lz = std::sqrt(std::max(Real(0), Real(1) - r2));
                     Vec3 dir = T * lx + B * ly + N * lz;
-                    SurfaceHit hit;
-                    hit.t = rayLen;
-                    if (sourceQuery.raycast(orig, dir, hit, false)) ++occluded;
+                    occluded += anything.occluded(orig, dir, rayLen);
                 }
                 Real ao = Real(1) - Real(occluded) / Real(rays);
                 Real v = settings.outputSRGB ? linearToSRGB(ao) : ao;

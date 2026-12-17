@@ -81,7 +81,7 @@ None was requested; listed so that the distance to large commercial tools is kno
 | ~~R1~~ | ~~Arena allocation for the simplifier, on Linux~~ | Done as flat tables, see D1 |
 | ~~R2~~ | ~~Refuse an atlas that cannot hold its charts~~ | Done (D2) |
 | ~~R3~~ | ~~4-ary cache-line heap~~ | Done 2026-12-17 in another way. Four children would order equal keys differently from the proved heap, and both must give the same file. The binary heap keeps its order but carries entries instead of swapping, with the keys by themselves, no branch for the smaller child, and prefetching: a million triangles to 10% take about a sixth less time on an Apple M4, 2 to 4% less with GCC on Linux |
-| R4 | SIMD 4-wide BVH | Estimate: 2.0-3.2x on ray casts and AO |
+| ~~R4~~ | ~~SIMD 4-wide BVH~~ | Done 2026-12-17 for occlusion rays (`OcclusionQuery`): four boxes at once, no intrinsics, a third to almost half less time. Not for nearest points and nearest hits: no gain was measured there, and equally near triangles would be chosen in another order |
 | R5 | Parallel independent-set edge collapses | Estimate: 3-5x on meshes of several million triangles |
 | ~~R6~~ | ~~As-rigid-as-possible UV relaxation~~ | Done 2026-12-17. Charts are relaxed (local/global), split while they flip or cover themselves, and joined with neighbours. 7 to 13 times fewer charts, about half the seams, a third of the mean stretch or less |
 | ~~R9~~ | ~~Make the quadric deviation estimate conservative~~ | Done differently, 2026-12-17: the estimate is an average and cannot be a bound. The remesher now also measures (`DeviationMode::ExactAndEstimate`). Measuring alone also fixed it and gave 6 to 14 times fewer triangles, but 12 to 36% more mean error: rejected, because relief goes first |

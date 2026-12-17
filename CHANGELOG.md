@@ -15,6 +15,8 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
   A cloth of a million triangles takes 7 s instead of 1 s at 200 pixels, and half as long as before at 800.
 - The native priority queue is faster, with the same order among equal costs. Reducing a million triangles to 10% takes
   about a sixth less time on an Apple M4 and 2 to 4% less with GCC on Linux; small models take as long as before.
+- Ambient-occlusion bakes take a third to almost half less time, without the files, and give the same images
+  (`OcclusionQuery`).
 
 ## 0.2.0 (2026-12-17)
 
