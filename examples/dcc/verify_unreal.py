@@ -21,7 +21,7 @@ import unreal
 
 WORK = os.environ.get("OPTIMA_DCC_WORK", os.getcwd())
 MESHES = ["suzanne_25.obj", "suzanne_lod1.glb", "suzanne_remesh.glb", "suzanne_lod1_atlas.glb"]
-TEXTURES = ["suzanne_normal.png", "suzanne_ao.png"]
+TEXTURES = ["suzanne_normal.png", "suzanne_ao.png", "suzanne_height.png"]
 
 
 def import_first(tools, path):

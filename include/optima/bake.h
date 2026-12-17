@@ -105,6 +105,16 @@ bool bakeColor(const Mesh& source, const Image& texture, const MappingImage& map
 /// Tangent-space normal map of the source surface, expressed in the processed mesh's tangent frames.
 bool bakeNormals(const Mesh& source, const Mesh& processed, const MappingImage& mapping,
                  const BakeSettings& settings, Image& out);
+/// Distance from the processed surface to the source along the processed normal, outwards positive, as a
+/// 16-bit grey image: 0.5 + 0.5 * distance / scale. A `scale` of 0 is set to the largest distance found.
+/// The image means nothing without its scale. Project with ProjectionMode::Raycast for exact results.
+bool bakeDisplacement(const Mesh& source, const Mesh& processed, const MappingImage& mapping, const BakeSettings& settings,
+                      Real& scale, Image& out);
+/// Opacity of everything within `searchDistance` (0 = 5% of the diagonal) of the processed surface along
+/// its normal, all layers composited: 1 = opaque, 8-bit grey. `texture` gives the opacity of the source
+/// in its last channel (its only one for a grey image); without one the source is opaque.
+bool bakeOpacity(const Mesh& source, const Image* texture, const MeshQuery& sourceQuery, const Mesh& processed,
+                 uint32_t width, uint32_t height, Real searchDistance, const BakeSettings& settings, Image& out);
 /// Ambient occlusion by cosine-weighted hemisphere ray casting against the source surface.
 bool bakeAmbientOcclusion(const Mesh& source, const MeshQuery& sourceQuery, const MappingImage& mapping,
                           uint32_t rays, Real maxDistance, const BakeSettings& settings, Image& out);

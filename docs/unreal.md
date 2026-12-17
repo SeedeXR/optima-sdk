@@ -58,6 +58,10 @@ optima bake high.glb low_uv.glb --size 2048 --normal normal.png --flip-green --a
 `--flip-green` matters: Unreal expects green pointing down. For a map made without it, set **Flip Green
 Channel** in the texture's settings.
 
+For real relief, add `--displacement height.png --projection raycast`. The command prints the scale: the distance at full
+white. Import the map with **Compression Settings** **Grayscale** or **Displacementmap** and **sRGB** off, and use
+`(value - 0.5) * 2 * scale` as the displacement along the normal.
+
 ## Good to know
 
 | Observation | Explanation |

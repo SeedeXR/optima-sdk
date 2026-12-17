@@ -1154,6 +1154,24 @@ Mat4 nodeLocalMatrix(const Json& node) {
     return M;
 }
 
+/// File name in a glTF URI: "my%20mesh.bin" is "my mesh.bin". False for a malformed escape.
+bool decodeUri(const std::string& uri, std::string& path) {
+    path.clear();
+    for (size_t i = 0; i < uri.size(); ++i) {
+        if (uri[i] != '%') { path.push_back(uri[i]); continue; }
+        unsigned value = 0;
+        for (int k = 0; k < 2; ++k) {
+            const char c = ++i < uri.size() ? uri[i] : '\0';
+            const int digit = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+            if (digit < 0) return false;
+            value = value * 16 + unsigned(digit);
+        }
+        if (value == 0) return false;  // would cut the path short
+        path.push_back(char(value));
+    }
+    return true;
+}
+
 /// JSON number as an array index, -1 when it is not one.
 int gltfIndex(double v) { return v >= 0 && v <= 2147483647.0 ? int(v) : -1; }
 
@@ -1257,8 +1275,12 @@ bool loadGltfCommon(const Json& root, const std::vector<uint8_t>* glbBin, const 
                     return false;
                 }
             } else if (!uri.empty()) {
-                std::string fErr;
-                if (!readFile(dir + uri, bytes, fErr)) {
+                std::string fErr, name;
+                if (!decodeUri(uri, name)) {
+                    error = "malformed glTF buffer name: " + uri;
+                    return false;
+                }
+                if (!readFile(dir + name, bytes, fErr)) {
                     error = "failed loading glTF buffer '" + uri + "': " + fErr;
                     return false;
                 }

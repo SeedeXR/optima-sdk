@@ -49,6 +49,10 @@
 .Op Fl -size Ar n
 .Op Fl -normal Ar image
 .Op Fl -flip-green
+.Op Fl -displacement Ar image
+.Op Fl -displacement-scale Ar d
+.Op Fl -opacity Ar image
+.Op Fl -projection Ar mode
 .Op Fl -ao Ar image
 .Op Fl -ao-rays Ar n
 .Op Fl -color-in Ar image Fl -color-out Ar image
@@ -212,8 +216,41 @@ Write a tangent-space normal map with green pointing up, the convention of
 OpenGL, glTF, Blender and Unity.
 .It Fl -flip-green
 Write it with green pointing down, the convention of DirectX and Unreal Engine.
+.It Fl -displacement Ar image
+Write the distance from
+.Ar low
+to
+.Ar high
+along the normal as a 16-bit grey
+.Pa .png :
+middle grey is no distance, white is outwards.
+The distance at full white, the scale, is printed; give it to the tool that uses
+the map.
+Use
+.Fl -projection Cm raycast
+for exact results.
+.It Fl -displacement-scale Ar d
+Set the scale instead of using the largest distance found, for example to share
+one scale between several maps.
+.It Fl -opacity Ar image
+Write how much the layers of
+.Ar high
+cover each point of
+.Ar low ,
+seen along the normal: white is opaque.
+Layers within 5% of the size of
+.Ar high
+count.
+The alpha of
+.Fl -color-in ,
+or the image itself when it is grey, gives the opacity of each layer; without it
+they are solid.
+.It Fl -projection Cm closest | raycast
+How a texel finds its place on
+.Ar high :
+the nearest point (default), or along the normal.
 .It Fl -ao Ar image
-Write an ambient-occlusion map.
+Write an ambient-occlusion map, one grey channel.
 .It Fl -ao-rays Ar n
 Rays per texel.
 The default is 32.
@@ -222,7 +259,6 @@ Resample a colour texture of
 .Ar high
 into the UV layout of
 .Ar low .
-Both options are required.
 .El
 .It Cm lod Ar mesh
 Write a chain of reductions, each made from the original, to
@@ -383,6 +419,10 @@ true,
 32,
 .Cm aoDistance
 0 (unlimited),
+.Cm displacementOutput ,
+.Cm displacementScale
+0 (measured and reported),
+.Cm opacityOutput ,
 .Cm colorInput ,
 .Cm colorOutput
 .It Cm lod

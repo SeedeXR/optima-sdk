@@ -71,7 +71,7 @@ None was requested; listed so that the distance to large commercial tools is kno
 - [x] Removal of enclosed triangles (`repair --remove-interior`, 2026-12-17)
 - [ ] View-based hidden-triangle removal, occlusion meshes, billboards, impostors
 - [ ] As-rigid-as-possible parameterization (see R6)
-- [ ] Displacement and opacity bakes, 16-bit PNG
+- [x] Displacement and opacity bakes, 16-bit PNG (`bake --displacement`, `--opacity`, 2026-12-17)
 - [x] T-junction removal (`repair --t-junctions`, 2026-12-17)
 - [ ] FBX, OpenEXR
 - [ ] C, .NET and Python bindings; distributed runs. ~~Plug-ins for content tools.~~ Small helpers for
@@ -90,14 +90,17 @@ None was requested; listed so that the distance to large commercial tools is kno
 | ~~R9~~ | ~~Make the quadric deviation estimate conservative~~ | Done differently, 2026-12-17: the estimate is an average and cannot be a bound. The remesher now also measures (`DeviationMode::ExactAndEstimate`). Measuring alone also fixed it and gave 6 to 14 times fewer triangles, but 12 to 36% more mean error: rejected, because relief goes first |
 | ~~R10~~ | ~~Remeshed output is not always manifold~~ | Done 2026-12-17 for edges. The pass that filled pinches chose an already solid voxel in half of the cases. Filling the right one closed narrow gaps, so touching parts now get separate vertices instead. Single vertices may still join two sheets |
 | ~~R11~~ | ~~Exact symmetry~~ | Done 2026-12-17. Both halves are one change, judged together on the triangles around them; plane, locks and placement are part of the cost. When a model is not symmetric enough for the requested count, the count goes first and `symmetryKept` is false |
+| R12 | Charts that overlap themselves | Measured 2026-12-17: 0.01 to 0.4% of the covered texels belong to two surfaces, because a curled chart folds over when it is projected. Every bake is wrong there. Part of R6 |
+| R13 | Symmetry plane by voting | Detection uses the centre of the bounding box, so one separate part or a bump on one side turns symmetry off for the whole model (measured 2026-12-17: 8 of 1,689 vertices are enough; `symmetryKept` and a note report it) |
+| R14 | Watertight rays | A slanted ray aimed exactly at a vertex can miss all triangles around it by rounding in the barycentric test. Seen on a synthetic grid, no hole seen in 200 bakes |
 | R7 | Floating-point interval proofs in Lean 4 | Research item |
 | ~~R8~~ | ~~Reach very low ratios on detailed meshes~~ | Done 2026-12-17. The cause was a defect, not a limit: recycled edge ids (`CHANGELOG.md`) |
 
 ## 6. Small items
 
 - [x] ~~C1, C2, C3: corrections in the research notes.~~ Those files are not part of this repository.
-- [ ] **C4** glTF buffer names with percent-encoded characters (`my%20mesh.bin`) are not decoded.
-- [ ] **C5** PNG files are written in RGBA even when the content is grey (AO maps).
+- [x] **C4** glTF buffer names with percent-encoded characters (2026-12-17).
+- [x] **C5** AO, displacement and opacity maps are written as grey PNG (2026-12-17).
 
 ## 7. Closed, so that nobody does it twice
 

@@ -214,6 +214,7 @@ PipelineRunResult runPipeline(const Json& spec, const std::string& baseDir) {
                     Real maxDist = Real(st.getNumber("aoDistance", 0.0));
                     if (bakeAmbientOcclusion(original, origQuery, map, rays, maxDist, bs, img)) {
                         ImageSaveOptions iso;
+                        iso.forceChannels = 1;
                         std::string ierr;
                         if (!saveImageFile(aoOut, img, iso, &ierr)) {
                             res.error = ierr;
@@ -222,7 +223,41 @@ PipelineRunResult runPipeline(const Json& spec, const std::string& baseDir) {
                         sr.set("aoOutput", Json::string(aoOut));
                     }
                 }
+                const std::string displacementOut = resolvePath(baseDir, st.getString("displacementOutput", empty));
+                if (!displacementOut.empty()) {
+                    if (!displacementOut.ends_with(".png") && !displacementOut.ends_with(".PNG")) {
+                        res.error = "bake: displacementOutput must be a .png file, the only format with 16 bits here";
+                        return res;
+                    }
+                    Image img;
+                    ImageSaveOptions iso;
+                    iso.forceChannels = 1;
+                    Real scale = Real(st.getNumber("displacementScale", 0.0));
+                    if (!bakeDisplacement(original, current, map, bs, scale, img)) {
+                        res.error = "bake: the displacement needs a mesh with UVs; add an atlas stage";
+                        return res;
+                    }
+                    if (!saveImageFile(displacementOut, img, iso, &res.error)) return res;
+                    sr.set("displacementOutput", Json::string(displacementOut));
+                    sr.set("displacementScale", Json::number_(double(scale)));
+                }
                 std::string colorIn = resolvePath(baseDir, st.getString("colorInput", empty));
+                const std::string opacityOut = resolvePath(baseDir, st.getString("opacityOutput", empty));
+                if (!opacityOut.empty()) {
+                    Image img, alpha;
+                    ImageSaveOptions iso;
+                    iso.forceChannels = 1;
+                    ImageLoadOptions asStored;
+                    asStored.forceChannels = 0;  // a grey image is the opacity itself
+                    if (!colorIn.empty() && !loadImageFile(colorIn, alpha, asStored, &res.error)) return res;
+                    if (!bakeOpacity(original, colorIn.empty() ? nullptr : &alpha, origQuery, current, w, h,
+                                     ms.searchDistance, bs, img)) {
+                        res.error = "bake: the opacity needs a mesh with UVs; add an atlas stage";
+                        return res;
+                    }
+                    if (!saveImageFile(opacityOut, img, iso, &res.error)) return res;
+                    sr.set("opacityOutput", Json::string(opacityOut));
+                }
                 std::string colorOut = resolvePath(baseDir, st.getString("colorOutput", empty));
                 if (!colorIn.empty() && !colorOut.empty()) {
                     Image srcTex, dstTex;

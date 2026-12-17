@@ -49,6 +49,19 @@ optima bake high.glb low_uv.glb --size 2048 --normal normal.png --ao ao.png
 OBJ works too. Blender's and optima's normal maps both have green pointing up, so do not use
 `--flip-green`.
 
+## Displacement instead of a normal map
+
+A displacement map moves real geometry, so silhouettes and close-ups keep the relief.
+
+```bash
+optima bake high.glb low_uv.glb --size 2048 --displacement height.png --projection raycast
+# displacement: scale=0.0275219 (black -0.0275219, white 0.0275219)
+```
+
+Subdivide the low mesh (**Subdivision Surface**, **Simple**), add a **Displace** modifier with `height.png` as an image
+texture in **Non-Color**, coordinates **UV**, **Midlevel** 0.5 and **Strength** twice the printed scale. On a head of
+251,904 triangles reduced to 3%, this brought the mean distance to the original from 0.00158 to 0.00008.
+
 ## Batch processing
 
 ```bash

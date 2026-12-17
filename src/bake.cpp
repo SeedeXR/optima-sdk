@@ -129,6 +129,57 @@ bool pointInTriUv(Vec2 p, Vec2 uv0, Vec2 uv1, Vec2 uv2, Real& u, Real& v) {
     return false;
 }
 
+/// The "normal" attribute inside triangle `t` at barycentric (u, v), or `flat` where there is none.
+Vec3 normalAt(const Mesh& mesh, int normalIndex, Index t, Real u, Real v, Vec3 flat) {
+    if (normalIndex < 0 || mesh.corner[size_t(normalIndex)].dim != 3) return flat;
+    const CornerAttribute& a = mesh.corner[size_t(normalIndex)];
+    const Real* n0 = a.at(t, 0);
+    const Real* n1 = a.at(t, 1);
+    const Real* n2 = a.at(t, 2);
+    const Real w = Real(1) - u - v;
+    const Vec3 n{w * n0[0] + u * n1[0] + v * n2[0], w * n0[1] + u * n1[1] + v * n2[1], w * n0[2] + u * n1[2] + v * n2[2]};
+    return dot(n, n) > Real(1e-12) ? normalize(n) : flat;
+}
+
+/// Distance to move past a surface so that a ray does not meet it again: small next to the model, but not
+/// lost in the precision of its coordinates.
+Real stepPast(const Mesh& mesh) {
+    const AABB b = mesh.bounds();
+    Real largest = Real(0);
+    for (int k = 0; k < 3; ++k) largest = std::max({largest, std::fabs(b.mn[k]), std::fabs(b.mx[k])});
+    return std::max(Real(1e-5) * b.diagonal(), Real(4) * std::numeric_limits<Real>::epsilon() * largest);
+}
+
+/// Calls `fn(x, y, triangle, u, v)` for every texel whose centre lies in a triangle of the atlas of
+/// `mesh`. Bands of rows run in parallel, so `fn` may write to its own texel only.
+template <class Fn>
+void forEachAtlasTexel(const Mesh& mesh, uint32_t width, uint32_t height, Fn&& fn) {
+    std::vector<ProcTriUv> tris;
+    buildUvRasterList(mesh, width, height, tris);
+    const uint32_t bandH = 16, numBands = (height + bandH - 1) / bandH;
+    std::vector<std::vector<size_t>> bands(numBands);
+    for (size_t i = 0; i < tris.size(); ++i) {
+        for (uint32_t b = uint32_t(tris[i].minY) / bandH; b <= uint32_t(tris[i].maxY) / bandH && b < numBands; ++b) {
+            bands[b].push_back(i);
+        }
+    }
+    platform::ThreadPool pool(platform::hardwareThreads());
+    pool.parallelRegions(numBands, [&](uint32_t b) {
+        for (size_t ti : bands[b]) {
+            const ProcTriUv& pt = tris[ti];
+            const int y0 = std::max(pt.minY, int(b * bandH)), y1 = std::min({pt.maxY, int(b * bandH + bandH) - 1, int(height) - 1});
+            for (int y = y0; y <= y1; ++y) {
+                for (int x = pt.minX; x <= pt.maxX; ++x) {
+                    Real u = 0, v = 0;
+                    if (pointInTriUv({Real(x) + Real(0.5), Real(y) + Real(0.5)}, pt.uv0, pt.uv1, pt.uv2, u, v)) {
+                        fn(uint32_t(x), uint32_t(y), pt.tri, u, v);
+                    }
+                }
+            }
+        }
+    });
+}
+
 }  // namespace
 
 void buildMappingImage(const Mesh& processed, const Mesh& source, const MeshQuery& sourceQuery,
@@ -155,6 +206,7 @@ void buildMappingImage(const Mesh& processed, const Mesh& source, const MeshQuer
     const Real diag = std::max(source.bounds().diagonal(), Real(1e-6));
     const Real searchDist = settings.searchDistance > Real(0) ? settings.searchDistance : Real(0.15) * diag;
     const uint32_t ss = std::clamp<uint32_t>(settings.supersample, 1, 4);
+    const Real step = stepPast(source);
 
     platform::ThreadPool pool(platform::hardwareThreads());
     pool.parallelRegions(numBands, [&](uint32_t b) {
@@ -205,28 +257,31 @@ void buildMappingImage(const Mesh& processed, const Mesh& source, const MeshQuer
 
                     Index srcTri = kInvalidIndex;
                     Real su = 0, sv = 0;
-                    if (settings.projection == ProjectionMode::Raycast) {
-                        SurfaceHit hitIn, hitOut;
-                        hitIn.t = searchDist;
-                        hitOut.t = searchDist;
-                        bool okIn = sourceQuery.raycast(pos + nrm * (searchDist * Real(0.5)), -nrm, hitIn, false);
-                        bool okOut = sourceQuery.raycast(pos - nrm * (searchDist * Real(0.5)), nrm, hitOut, false);
-                        Real dIn = okIn ? std::fabs(hitIn.t - searchDist * Real(0.5))
-                                        : std::numeric_limits<Real>::infinity();
-                        Real dOut = okOut ? std::fabs(hitOut.t - searchDist * Real(0.5))
-                                          : std::numeric_limits<Real>::infinity();
-                        if (dIn <= dOut && okIn && dIn <= searchDist) {
-                            srcTri = hitIn.triangle;
-                            su = hitIn.u;
-                            sv = hitIn.v;
-                        } else if (okOut && dOut <= searchDist) {
-                            srcTri = hitOut.triangle;
-                            su = hitOut.u;
-                            sv = hitOut.v;
+                    const Real closest = sourceQuery.closestPoint(pos, srcTri, su, sv, searchDist);
+                    if (settings.projection == ProjectionMode::Raycast && srcTri != kInvalidIndex) {
+                        // The nearest surface along the normal, to either side, that faces the same way. A
+                        // hit much further away than the nearest point belongs to something else.
+                        Real reach = std::min(searchDist, Real(4) * closest + step);
+                        for (const Vec3 dir : {-nrm, nrm}) {
+                            Vec3 from = pos - dir * step;
+                            Real gone = -step;
+                            while (gone < reach) {
+                                SurfaceHit hit;
+                                hit.t = reach - gone;
+                                if (!sourceQuery.raycast(from, dir, hit)) break;
+                                gone += hit.t;
+                                const Index* c = &source.indices[size_t(hit.triangle) * 3];
+                                if (dot(triangleNormal(source.positions[c[0]], source.positions[c[1]], source.positions[c[2]]), nrm) > Real(0)) {
+                                    reach = std::fabs(gone);
+                                    srcTri = hit.triangle;
+                                    su = hit.u;
+                                    sv = hit.v;
+                                    break;
+                                }
+                                from = from + dir * (hit.t + step);
+                                gone += step;
+                            }
                         }
-                    }
-                    if (srcTri == kInvalidIndex) {
-                        sourceQuery.closestPoint(pos, srcTri, su, sv, searchDist);
                     }
                     if (srcTri != kInvalidIndex) {
                         mapping.triangle[idx] = srcTri;
@@ -459,79 +514,124 @@ bool bakeNormals(const Mesh& source, const Mesh& processed, const MappingImage& 
         }
     }
 
-    // Rasterise processed triangles to map each texel to its processed tangent frame.
-    std::vector<ProcTriUv> rasterTris;
-    buildUvRasterList(processed, mapping.width, mapping.height, rasterTris);
-    const uint32_t bandH = 16;
-    const uint32_t numBands = (mapping.height + bandH - 1) / bandH;
-    std::vector<std::vector<size_t>> bands(numBands);
-    for (size_t i = 0; i < rasterTris.size(); ++i) {
-        uint32_t b0 = uint32_t(rasterTris[i].minY) / bandH;
-        uint32_t b1 = uint32_t(rasterTris[i].maxY) / bandH;
-        for (uint32_t b = b0; b <= b1 && b < numBands; ++b) bands[b].push_back(i);
-    }
+    forEachAtlasTexel(processed, mapping.width, mapping.height, [&](uint32_t x, uint32_t y, Index t, Real pu, Real pv) {
+        if (!mapping.mapped(x, y)) return;
+        // Interpolate processed normal & orthonormalise tangent frame.
+        const Vec3 N = normalAt(processed, pNormIdx, t, pu, pv, triN[t]);
+        Vec3 T = normalize(triT[t] - N * dot(N, triT[t]));
+        if (dot(T, T) < Real(0.5)) T = triT[t];
+        Vec3 B = cross(N, T);
+        if (dot(B, triB[t]) < Real(0)) B = -B;
 
-    platform::ThreadPool pool(platform::hardwareThreads());
-    pool.parallelRegions(numBands, [&](uint32_t b) {
-        const uint32_t yBegin = b * bandH;
-        const uint32_t yEnd = std::min(mapping.height, yBegin + bandH);
-        for (size_t ti : bands[b]) {
-            const ProcTriUv& pt = rasterTris[ti];
-            const Index t = pt.tri;
-            int y0 = std::max(pt.minY, int(yBegin));
-            int y1 = std::min(pt.maxY, int(yEnd) - 1);
-            for (int y = y0; y <= y1; ++y) {
-                for (int x = pt.minX; x <= pt.maxX; ++x) {
-                    if (!mapping.mapped(uint32_t(x), uint32_t(y))) continue;
-                    Real pu = 0, pv = 0;
-                    if (!pointInTriUv({Real(x) + Real(0.5), Real(y) + Real(0.5)},
-                                      pt.uv0, pt.uv1, pt.uv2, pu, pv))
-                        continue;
-
-                    // Interpolate processed normal & orthonormalise tangent frame.
-                    Vec3 N = triN[t];
-                    if (pNormIdx >= 0 && processed.corner[pNormIdx].dim == 3) {
-                        Real pw = Real(1) - pu - pv;
-                        const Real* n0 = processed.corner[pNormIdx].at(t, 0);
-                        const Real* n1 = processed.corner[pNormIdx].at(t, 1);
-                        const Real* n2 = processed.corner[pNormIdx].at(t, 2);
-                        Vec3 pn{pw * n0[0] + pu * n1[0] + pv * n2[0],
-                                pw * n0[1] + pu * n1[1] + pv * n2[1],
-                                pw * n0[2] + pu * n1[2] + pv * n2[2]};
-                        if (dot(pn, pn) > Real(1e-12)) N = normalize(pn);
-                    }
-                    Vec3 T = normalize(triT[t] - N * dot(N, triT[t]));
-                    if (dot(T, T) < Real(0.5)) T = triT[t];
-                    Vec3 B = cross(N, T);
-                    if (dot(B, triB[t]) < Real(0)) B = -B;
-
-                    // Source world normal at mapped point.
-                    Vec3 sN;
-                    if (sNormIdx >= 0 && source.corner[sNormIdx].dim == 3) {
-                        Real sn[3];
-                        mapping.sampleSource(source, sNormIdx, uint32_t(x), uint32_t(y), sn);
-                        sN = normalize({sn[0], sn[1], sn[2]});
-                    } else {
-                        Index st = mapping.triangle[size_t(y) * mapping.width + size_t(x)];
-                        sN = normalize(triangleNormal(source.positions[source.indices[st * 3]],
-                                                      source.positions[source.indices[st * 3 + 1]],
-                                                      source.positions[source.indices[st * 3 + 2]]));
-                    }
-                    if (dot(sN, sN) < Real(0.5)) sN = N;
-
-                    Vec3 ts = normalize({dot(sN, T), dot(sN, B), dot(sN, N)});
-                    // B follows +V, which points down in the image; green points up unless flipped.
-                    Real px[4] = {ts.x * Real(0.5) + Real(0.5),
-                                  (settings.flipGreen ? ts.y : -ts.y) * Real(0.5) + Real(0.5),
-                                  ts.z * Real(0.5) + Real(0.5), Real(1)};
-                    out.setTexel(x, y, px);
-                }
-            }
+        // Source world normal at mapped point.
+        Vec3 sN;
+        if (sNormIdx >= 0 && source.corner[sNormIdx].dim == 3) {
+            Real sn[3];
+            mapping.sampleSource(source, sNormIdx, x, y, sn);
+            sN = normalize({sn[0], sn[1], sn[2]});
+        } else {
+            Index st = mapping.triangle[size_t(y) * mapping.width + x];
+            sN = normalize(triangleNormal(source.positions[source.indices[st * 3]],
+                                          source.positions[source.indices[st * 3 + 1]],
+                                          source.positions[source.indices[st * 3 + 2]]));
         }
+        if (dot(sN, sN) < Real(0.5)) sN = N;
+
+        Vec3 ts = normalize({dot(sN, T), dot(sN, B), dot(sN, N)});
+        // B follows +V, which points down in the image; green points up unless flipped.
+        Real px[4] = {ts.x * Real(0.5) + Real(0.5),
+                      (settings.flipGreen ? ts.y : -ts.y) * Real(0.5) + Real(0.5),
+                      ts.z * Real(0.5) + Real(0.5), Real(1)};
+        out.setTexel(int(x), int(y), px);
     });
 
     if (settings.dilation > 0) dilateImage(out, mapping, settings.dilation);
     if (settings.fill != FillMode::None) fillUnmapped(out, mapping, settings.fill);
+    return true;
+}
+
+bool bakeDisplacement(const Mesh& source, const Mesh& processed, const MappingImage& mapping,
+                      const BakeSettings& settings, Real& scale, Image& out) {
+    if (mapping.width == 0 || mapping.height == 0 || source.empty() || processed.empty()) return false;
+    if (processed.findAttribute(attr::kUv) < 0) return false;
+    const int normals = processed.findAttribute(attr::kNormal);
+    std::vector<Real> distance(size_t(mapping.width) * mapping.height, Real(0));
+    MappingImage measured(mapping.width, mapping.height);  // texels that have a distance
+    std::vector<Real> nearest(distance.size(), std::numeric_limits<Real>::infinity());
+    const Real same = stepPast(source);
+    forEachAtlasTexel(processed, mapping.width, mapping.height, [&](uint32_t x, uint32_t y, Index t, Real u, Real v) {
+        if (!mapping.mapped(x, y)) return;
+        const size_t texel = size_t(y) * mapping.width + x;
+        const Vec3 a = processed.positions[processed.indices[t * 3]], b = processed.positions[processed.indices[t * 3 + 1]],
+                   c = processed.positions[processed.indices[t * 3 + 2]];
+        const Vec3 p = a * (Real(1) - u - v) + b * u + c * v;
+        const Vec3 n = normalAt(processed, normals, t, u, v, normalize(triangleNormal(a, b, c)));
+        const Vec3 d = mapping.sourcePoint(source, x, y) - p;
+        // Of parts stacked on one texel, the one that was mapped; the first of equals, as in the mapping.
+        if (length(d) + same >= nearest[texel]) return;
+        nearest[texel] = length(d);
+        measured.triangle[texel] = t;
+        distance[texel] = dot(d, n);
+    });
+    if (!(scale > Real(0))) {
+        scale = Real(0);
+        for (Real d : distance) scale = std::max(scale, std::fabs(d));
+        if (scale == Real(0)) scale = Real(1);  // the surfaces coincide: a map of zeros at any scale
+    }
+    out = Image(mapping.width, mapping.height, 1, Image::SampleType::UInt16);
+    for (uint32_t y = 0; y < mapping.height; ++y) {
+        for (uint32_t x = 0; x < mapping.width; ++x) {
+            const Real value = std::clamp(Real(0.5) + Real(0.5) * distance[size_t(y) * mapping.width + x] / scale, Real(0), Real(1));
+            out.setTexel(int(x), int(y), &value);
+        }
+    }
+    if (settings.dilation > 0) dilateImage(out, measured, settings.dilation);
+    if (settings.fill != FillMode::None) fillUnmapped(out, measured, settings.fill);
+    return true;
+}
+
+bool bakeOpacity(const Mesh& source, const Image* texture, const MeshQuery& sourceQuery, const Mesh& processed,
+                 uint32_t width, uint32_t height, Real searchDistance, const BakeSettings& settings, Image& out) {
+    const int uvs = source.findAttribute(attr::kUv);
+    if (width == 0 || height == 0 || source.empty() || processed.findAttribute(attr::kUv) < 0) return false;
+    if (texture && (texture->empty() || uvs < 0)) return false;
+    const Real diag = std::max(source.bounds().diagonal(), Real(1e-6));
+    const Real reach = searchDistance > Real(0) ? searchDistance : Real(0.05) * diag;
+    const Real step = std::max(stepPast(source), Real(4) * std::numeric_limits<Real>::epsilon() * reach);
+    const int normals = processed.findAttribute(attr::kNormal);
+
+    out = Image(width, height, 1, Image::SampleType::UInt8);
+    MappingImage covered(width, height);  // texels that belong to a chart, whether or not anything is above them
+    forEachAtlasTexel(processed, width, height, [&](uint32_t x, uint32_t y, Index t, Real u, Real v) {
+        covered.triangle[size_t(y) * width + x] = t;
+        const Vec3 a = processed.positions[processed.indices[t * 3]], b = processed.positions[processed.indices[t * 3 + 1]],
+                   c = processed.positions[processed.indices[t * 3 + 2]];
+        const Vec3 n = normalAt(processed, normals, t, u, v, normalize(triangleNormal(a, b, c)));
+        Vec3 from = a * (Real(1) - u - v) + b * u + c * v + n * reach;
+        Real left = Real(2) * reach, clear = Real(1);
+        while (left > Real(0) && clear > Real(1) / Real(512)) {
+            SurfaceHit hit;
+            hit.t = left;
+            if (!sourceQuery.raycast(from, -n, hit)) break;
+            Real texel[4] = {1, 1, 1, 1};
+            if (texture && texture->channels != 3) {
+                const CornerAttribute& uv = source.corner[size_t(uvs)];
+                const Real* p0 = uv.at(hit.triangle, 0);
+                const Real* p1 = uv.at(hit.triangle, 1);
+                const Real* p2 = uv.at(hit.triangle, 2);
+                const Real w = Real(1) - hit.u - hit.v;
+                texture->sampleBilinear(w * p0[0] + hit.u * p1[0] + hit.v * p2[0], w * p0[1] + hit.u * p1[1] + hit.v * p2[1], true, texel);
+            }
+            const Real opaque = texture ? texel[texture->channels == 1 ? 0 : (texture->channels == 2 ? 1 : 3)] : Real(1);
+            clear *= Real(1) - std::clamp(opaque, Real(0), Real(1));
+            from = from - n * (hit.t + step);
+            left -= hit.t + step;
+        }
+        const Real value = Real(1) - clear;
+        out.setTexel(int(x), int(y), &value);
+    });
+    if (settings.dilation > 0) dilateImage(out, covered, settings.dilation);
+    if (settings.fill != FillMode::None) fillUnmapped(out, covered, settings.fill);
     return true;
 }
 

@@ -32,7 +32,7 @@ $OPTIMA simplify $WORK/suzanne_high.obj -o $WORK/suzanne_25.obj --ratio 0.25
 # 4. Unity (any project; `-quit` makes the editor exit after creating an empty one):
 /path/to/Unity -batchmode -nographics -createProject /tmp/optima_unity_project -quit -logFile unity_create.log
 #    then copy OptimaVerify.cs to <project>/Assets/Editor/ and suzanne_25.obj,
-#    suzanne_normal.png, suzanne_ao.png to <project>/Assets/Optima/, and run:
+#    suzanne_normal.png, suzanne_ao.png, suzanne_height.png to <project>/Assets/Optima/, and run:
 /path/to/Unity -batchmode -nographics -projectPath /tmp/optima_unity_project \
     -executeMethod OptimaVerify.Run -logFile unity.log
 
@@ -54,7 +54,8 @@ OPTIMA_DCC_WORK=$WORK /path/to/UnrealEditor-Cmd /tmp/optima_ue_project/OptimaVer
 | `suzanne_lod0/1/2.glb` | 7,871 / 3,935 / 1,574 | `lod --ratios 0.5,0.25,0.1` of the glTF export. |
 | `suzanne_remesh.glb` | 1,234 | Solid voxel remesh, `--on-screen-size 64 --hole-filling medium`. |
 | `suzanne_lod1_atlas.glb` | 3,935 | Regenerated UV atlas (104 charts, 38.2% fill, maximum stretch 0.28, 512 x 512). |
-| `suzanne_normal.png`, `suzanne_ao.png` | 512 x 512 RGBA | Tangent-space normal map and 32-ray ambient occlusion bake. |
+| `suzanne_normal.png` | 512 x 512 RGBA | Tangent-space normal map. |
+| `suzanne_ao.png`, `suzanne_height.png` | 512 x 512, grey with 8 and 16 bits | 32-ray ambient occlusion, displacement. |
 
 Two importer behaviours are worth knowing when reading the tool-side numbers:
 

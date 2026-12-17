@@ -3,7 +3,7 @@
 //
 // Headless Unity import verification for optima outputs. See examples/dcc/README.md:
 //   1. Copy this file into <unity_project>/Assets/Editor/.
-//   2. Copy suzanne_25.obj, suzanne_normal.png and suzanne_ao.png into
+//   2. Copy suzanne_25.obj, suzanne_normal.png, suzanne_ao.png and suzanne_height.png into
 //      <unity_project>/Assets/Optima/.
 //   3. Unity -batchmode -nographics -projectPath <unity_project>
 //          -executeMethod OptimaVerify.Run -logFile <log>
@@ -17,12 +17,23 @@ public static class OptimaVerify {
         var mesh = AssetDatabase.LoadAssetAtPath<Mesh>("Assets/Optima/suzanne_25.obj");
         var normal = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Optima/suzanne_normal.png");
         var ao = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Optima/suzanne_ao.png");
+        // Grey with 16 bits: read without gamma and without compression, as a displacement needs it.
+        const string heightPath = "Assets/Optima/suzanne_height.png";
+        if (AssetImporter.GetAtPath(heightPath) is TextureImporter importer) {
+            importer.sRGBTexture = false;
+            importer.textureCompression = TextureImporterCompression.Uncompressed;
+            var platform = importer.GetDefaultPlatformTextureSettings();
+            platform.format = TextureImporterFormat.R16;
+            importer.SetPlatformTextureSettings(platform);
+            importer.SaveAndReimport();
+        }
+        var height = AssetDatabase.LoadAssetAtPath<Texture2D>(heightPath);
         if (mesh == null) {
             Debug.LogError("OPTIMA_UNITY_FAIL: mesh not imported");
             EditorApplication.Exit(2);
             return;
         }
-        if (normal == null || ao == null) {
+        if (normal == null || ao == null || height == null || height.format != TextureFormat.R16) {
             Debug.LogError("OPTIMA_UNITY_FAIL: texture not imported");
             EditorApplication.Exit(3);
             return;
@@ -30,7 +41,8 @@ public static class OptimaVerify {
         Debug.Log($"OPTIMA_UNITY_OK: unity={Application.unityVersion} mesh_verts={mesh.vertexCount} "
                   + $"mesh_tris={mesh.triangles.Length / 3} uvs={mesh.uv.Length} "
                   + $"bounds_center={mesh.bounds.center} bounds_extents={mesh.bounds.extents} "
-                  + $"normal={normal.width}x{normal.height} ao={ao.width}x{ao.height}");
+                  + $"normal={normal.width}x{normal.height} ao={ao.width}x{ao.height} "
+                  + $"height={height.width}x{height.height} {height.format}");
         EditorApplication.Exit(0);
     }
 }

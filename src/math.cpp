@@ -137,17 +137,15 @@ Real closestPointOnTriangle(Vec3 p, Vec3 a, Vec3 b, Vec3 c, Real& u, Real& v, Re
 
 bool intersectRayTriangle(Vec3 origin, Vec3 dir, Vec3 a, Vec3 b, Vec3 c, Real& t, Real& u, Real& v,
                           bool cullBackfaces) {
-    constexpr Real kEps = Real(1e-8);
     const Vec3 e1 = b - a;
     const Vec3 e2 = c - a;
     const Vec3 pvec = cross(dir, e2);
     const Real det = dot(e1, pvec);
 
-    if (cullBackfaces) {
-        if (det < kEps) return false;
-    } else {
-        if (std::fabs(det) < kEps) return false;
-    }
+    // Parallel to the plane, judged by the angle and not by the size of the triangle or the ray.
+    if (cullBackfaces && det <= Real(0)) return false;
+    if (std::fabs(det) < Real(1e-4) &&  // larger ones pass for any triangle of a usual size
+        double(det) * double(det) <= 1e-16 * double(dot(e1, e1)) * double(dot(e2, e2)) * double(dot(dir, dir))) return false;
 
     const Real invDet = Real(1) / det;
     const Vec3 tvec = origin - a;

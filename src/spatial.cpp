@@ -45,7 +45,7 @@ inline bool intersectRayBox(Vec3 origin, Vec3 invDir, const AABB& b, Real maxT, 
         Real t1 = (b.mx[ax] - origin[ax]) * invDir[ax];
         if (t0 > t1) std::swap(t0, t1);
         tmin = std::max(tmin, t0);
-        tmax = std::min(tmax, t1);
+        tmax = std::min(tmax, t1 * (Real(1) + Real(4) * std::numeric_limits<Real>::epsilon()));  // rounding of both products
         if (tmin > tmax) return false;
     }
     tNear = tmin;
@@ -406,11 +406,10 @@ bool MeshQuery::raycast(Vec3 origin, Vec3 dir, SurfaceHit& hit, bool cullBackfac
         return found;
     }
 
-    const Vec3 invDir{
-        std::fabs(dir.x) > Real(1e-30) ? Real(1) / dir.x : std::copysign(std::numeric_limits<Real>::infinity(), dir.x),
-        std::fabs(dir.y) > Real(1e-30) ? Real(1) / dir.y : std::copysign(std::numeric_limits<Real>::infinity(), dir.y),
-        std::fabs(dir.z) > Real(1e-30) ? Real(1) / dir.z : std::copysign(std::numeric_limits<Real>::infinity(), dir.z),
-    };
+    // Positive infinity also for -0: the box test is written so that 0 * infinity, a ray in the plane of a
+    // side, keeps the box. Negative infinity would reject it.
+    auto inverse = [](Real d) { return std::fabs(d) > Real(1e-30) ? Real(1) / d : std::numeric_limits<Real>::infinity(); };
+    const Vec3 invDir{inverse(dir.x), inverse(dir.y), inverse(dir.z)};
 
     struct StackItem {
         Index node;

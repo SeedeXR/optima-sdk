@@ -17,6 +17,8 @@ Items in `todo.md` are approved, including those that change output bytes; each 
 |---|---|
 | 09:57:20 | `VERSION` file, `scripts/version.py`; `main` is 0.2.0 |
 | 10:05:14 | R11: `--symmetry` leaves no vertex without a partner; everything else keeps its bytes |
+| 10:14:23 | Displacement and opacity bakes, 16-bit and grey PNG, encoded glTF buffer names (C4, C5); ray projection takes the nearest surface that faces the same way |
+| 10:39:16 | Baked displacement (16-bit) and opacity, grey ambient occlusion; ray tests no longer depend on size, place or axis (found in review, all with tests). Checked in Blender, Maya, Unity and Unreal. |
 
 ---
 

@@ -47,6 +47,10 @@ void printHelp() {
         << "             --size <n>               Texture resolution (default 512)\n"
         << "             --normal <out.png>       Bake tangent-space normal map\n"
         << "             --flip-green             Green points down (DirectX, Unreal Engine)\n"
+        << "             --displacement <out.png> Bake the distance to the high mesh, 16-bit grey\n"
+        << "             --displacement-scale <f> Distance at full black and white (default: measured)\n"
+        << "             --opacity <out.png>      Bake opacity through all layers (alpha of --color-in, or solid)\n"
+        << "             --projection <mode>      closest or raycast (default closest)\n"
         << "             --ao <out.png>           Bake ambient occlusion map\n"
         << "             --ao-rays <n>            Rays per texel (default 32)\n"
         << "             --color-in <in.png> --color-out <out.png>\n"
@@ -58,7 +62,7 @@ void printHelp() {
 }
 
 /// Options of a command, as "--name:kind". Kinds: s text, m mesh file, i image file, f positive
-/// number, z number >= 0, r ratio in (0, 1], R comma-separated ratios, n positive integer,
+/// number, g .png file, p projection, z number >= 0, r ratio in (0, 1], R comma-separated ratios, n positive integer,
 /// N integer >= 0, h hole-filling level, - no value.
 struct Command {
     const char* name;
@@ -73,7 +77,7 @@ const Command kCommands[] = {
                     "--original-verts:- --symmetry:- --no-boundary:-"},
     {"remesh", 1, "-o:m --output:m --on-screen-size:n --voxel-size:z --hole-filling:h --max-triangles:N"},
     {"atlas", 1, "-o:m --output:m --size:n --gutter:N --preserve:-"},
-    {"bake", 2, "--size:n --normal:i --flip-green:- --ao:i --ao-rays:n --color-in:s --color-out:i"},
+    {"bake", 2, "--size:n --normal:i --flip-green:- --displacement:g --displacement-scale:f --opacity:i --projection:p --ao:i --ao-rays:n --color-in:s --color-out:i"},
     {"lod", 1, "--ratios:R --prefix:s --ext:m"},
     {"pipeline", 1, ""},
 };
@@ -103,6 +107,9 @@ std::string expectation(char kind, const std::string& value) {
         case 'm':
             return optima::meshFormatFromPath(value) != optima::MeshFormat::Unknown
                        ? "" : "a .obj, .ply, .stl, .glb or .gltf file";
+        case 'p': return value == "closest" || value == "raycast" ? "" : "closest or raycast";
+        case 'g':  // only PNG holds 16 bits
+            return expectation('i', value).empty() && std::tolower(static_cast<unsigned char>(value.back())) == 'g' ? "" : "a .png file";
         case 'i': {
             std::string ext = std::filesystem::path(value).extension().string();
             for (char& c : ext) c = char(std::tolower(static_cast<unsigned char>(c)));
@@ -382,13 +389,19 @@ int run(int argc, char** argv) {
     if (cmd == "bake") {
         std::string lowPath = argv[3];
         uint32_t size = 512, aoRays = 32;
-        std::string normalOut, aoOut, colorIn, colorOut;
+        std::string normalOut, aoOut, colorIn, colorOut, displacementOut, opacityOut;
+        Real displacementScale = Real(0);
+        MappingSettings ms;
         BakeSettings bs;
         for (int i = 4; i < argc; ++i) {
             std::string a = argv[i];
             if (a == "--size") size = uint32_t(std::atoi(getArg(i).c_str()));
             else if (a == "--normal") normalOut = getArg(i);
             else if (a == "--flip-green") bs.flipGreen = true;
+            else if (a == "--displacement") displacementOut = getArg(i);
+            else if (a == "--displacement-scale") displacementScale = Real(std::atof(getArg(i).c_str()));
+            else if (a == "--opacity") opacityOut = getArg(i);
+            else if (a == "--projection") ms.projection = getArg(i) == "raycast" ? ProjectionMode::Raycast : ProjectionMode::ClosestPoint;
             else if (a == "--ao") aoOut = getArg(i);
             else if (a == "--ao-rays") aoRays = uint32_t(std::atoi(getArg(i).c_str()));
             else if (a == "--color-in") colorIn = getArg(i);
@@ -403,7 +416,9 @@ int run(int argc, char** argv) {
         }
         MeshQuery q; q.build(high);
         MappingImage map(size, size);
-        buildMappingImage(low, high, q, {}, map);
+        buildMappingImage(low, high, q, ms, map);
+        ImageSaveOptions grey;  // one value per texel: a quarter of the memory in every tool that loads it
+        grey.forceChannels = 1;
         if (!normalOut.empty()) {
             Image img;
             if (!bakeNormals(high, low, map, bs, img) || !saveImageFile(normalOut, img, {}, &err)) {
@@ -412,8 +427,26 @@ int run(int argc, char** argv) {
         }
         if (!aoOut.empty()) {
             Image img;
-            if (!bakeAmbientOcclusion(high, q, map, aoRays, Real(0), bs, img) || !saveImageFile(aoOut, img, {}, &err)) {
+            if (!bakeAmbientOcclusion(high, q, map, aoRays, Real(0), bs, img) || !saveImageFile(aoOut, img, grey, &err)) {
                 std::cerr << "ao bake failed: " << err << "\n"; return 1;
+            }
+        }
+        if (!displacementOut.empty()) {
+            Image img;
+            if (!bakeDisplacement(high, low, map, bs, displacementScale, img) || !saveImageFile(displacementOut, img, grey, &err)) {
+                std::cerr << "displacement bake failed: " << err << "\n"; return 1;
+            }
+            std::cout << "displacement: scale=" << displacementScale << " (black " << -displacementScale << ", white "
+                      << displacementScale << ")\n";
+        }
+        if (!opacityOut.empty()) {
+            Image img, mask;  // as stored: a grey image is the opacity itself
+            ImageLoadOptions asStored;
+            asStored.forceChannels = 0;
+            if (!colorIn.empty() && !loadImageFile(colorIn, mask, asStored, &err)) { std::cerr << err << "\n"; return 1; }
+            if (!bakeOpacity(high, colorIn.empty() ? nullptr : &mask, q, low, size, size, Real(0), bs, img) ||
+                !saveImageFile(opacityOut, img, grey, &err)) {
+                std::cerr << "opacity bake failed: " << err << "\n"; return 1;
             }
         }
         if (!colorIn.empty() && !colorOut.empty()) {

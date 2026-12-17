@@ -43,6 +43,10 @@ optima bake statue.obj low_uv.obj --size 2048 --normal normal.png --ao ao.png
 
 Unity expects green pointing up, which is the default. Do not use `--flip-green`.
 
+For real relief, add `--displacement height.png --projection raycast`. The command prints the scale: the distance at full
+white. Import the map with **sRGB** cleared and a 16-bit format (**R 16 bit**). In a Lit material with vertex or pixel
+displacement, the height of a texel is `(value - 0.5) * 2 * scale`: use an amplitude of twice the scale and a base of 0.5.
+
 ## Check an installation
 
 [`examples/dcc/`](../examples/dcc/README.md) contains a headless import test that prints triangle

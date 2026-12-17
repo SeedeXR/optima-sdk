@@ -964,3 +964,267 @@ OPTIMA_TEST(pipeline, partly_symmetric_models_still_reach_the_target) {
     CHECK(r.trianglesAfter <= ss.triangleTarget(m));
     CHECK_EQ(computeStats(out).nonManifoldEdges, size_t(0));
 }
+
+namespace {
+/// A unit square at height z facing +Z, with UVs whose image top is +Y.
+Mesh square(Real z, Real size = 1) {
+    Mesh m;
+    m.positions = {{0, 0, z}, {size, 0, z}, {size, size, z}, {0, size, z}};
+    m.addTriangle(0, 1, 2);
+    m.addTriangle(0, 2, 3);
+    const int ui = m.requireAttribute(attr::kUv, 2);
+    for (Index c = 0; c < 6; ++c) {
+        const Vec3 p = m.positions[m.indices[c]] / size;
+        m.corner[size_t(ui)].at(c / 3, c % 3)[0] = p.x;
+        m.corner[size_t(ui)].at(c / 3, c % 3)[1] = Real(1) - p.y;
+    }
+    computeNormals(m);
+    return m;
+}
+}  // namespace
+
+OPTIMA_TEST(pipeline, displacement_map_restores_the_distance_to_the_source) {
+    const Mesh low = square(0);
+    for (Real height : {Real(0.1), Real(-0.04)}) {
+        const Mesh high = square(height);
+        MeshQuery q;
+        q.build(high);
+        MappingImage map(32, 32);
+        buildMappingImage(low, high, q, {}, map);
+        Image img;
+        Real scale = Real(0.2), px = 0;
+        CHECK(bakeDisplacement(high, low, map, {}, scale, img));
+        CHECK_EQ(scale, Real(0.2));  // a given scale is used as it is
+        CHECK_EQ(img.channels, 1u);
+        CHECK(img.type == Image::SampleType::UInt16);
+        img.texelClamped(16, 16, &px);
+        CHECK_NEAR((px - 0.5) * 2 * scale, height, 1e-5);
+        scale = 0;  // measured: the largest distance, so that the whole range is used
+        CHECK(bakeDisplacement(high, low, map, {}, scale, img));
+        CHECK_NEAR(scale, std::fabs(height), 1e-6);
+        img.texelClamped(3, 29, &px);
+        CHECK_NEAR(px, height > 0 ? 1 : 0, 1e-4);
+
+        ImageSaveOptions so;
+        so.forceChannels = 1;
+        std::vector<uint8_t> png;
+        std::string err;
+        CHECK(saveImage(img, ImageFormat::PNG, so, png, &err));
+        Image back;
+        ImageLoadOptions lo;
+        lo.forceChannels = 0;
+        CHECK(loadImage(png.data(), png.size(), back, lo, &err));
+        CHECK(back.type == Image::SampleType::UInt16);
+        CHECK(back.channels == 1u && back.bytes == img.bytes);
+    }
+    // Rebuilding the surface from the map: low point + distance along the low normal lands on the source.
+    const Mesh source = symmetricRelief(16, 32, true, [](double x, double y) { return 0.4 * fp::sin(x * 0.5) * fp::cos(y * 0.4); });
+    Mesh plane = square(0, 32);
+    for (Vec3& p : plane.positions) p.x -= 16;
+    MeshQuery q;
+    q.build(source);
+    MappingSettings ms;
+    ms.projection = ProjectionMode::Raycast;
+    MappingImage map(128, 128);
+    buildMappingImage(plane, source, q, ms, map);
+    Image img;
+    Real scale = 0;
+    CHECK(bakeDisplacement(source, plane, map, {}, scale, img));
+    for (uint32_t y = 2; y < 126; y += 5) {
+        for (uint32_t x = 2; x < 126; x += 5) {
+            Real px = 0;
+            img.texelClamped(int(x), int(y), &px);
+            const Vec3 p{(Real(x) + Real(0.5)) / 4 - 16, 32 - (Real(y) + Real(0.5)) / 4, (px * 2 - 1) * scale};
+            CHECK_MSG(q.distanceToPoint(p) < Real(2e-3), std::to_string(q.distanceToPoint(p)));
+        }
+    }
+}
+
+OPTIMA_TEST(pipeline, opacity_is_composited_through_all_layers) {
+    const Mesh low = square(0);
+    Mesh layers = square(Real(0.02));  // two sheets over the low square, the upper one over its left half only
+    Mesh half = square(Real(0.04));
+    for (Vec3& p : half.positions) p.x *= Real(0.5);
+    CHECK(layers.append(half));
+    Image alpha(4, 4, 4);
+    const Real texel[4] = {1, 1, 1, Real(0.5)};
+    for (int y = 0; y < 4; ++y) {
+        for (int x = 0; x < 4; ++x) alpha.setTexel(x, y, texel);
+    }
+    MeshQuery q;
+    q.build(layers);
+    Image img;
+    BakeSettings bs;
+    CHECK(bakeOpacity(layers, &alpha, q, low, 64, 64, Real(0.1), bs, img));
+    Real left = 0, right = 0;
+    img.texelClamped(16, 20, &left);
+    img.texelClamped(48, 20, &right);
+    CHECK_NEAR(left, 0.75, 0.01);
+    CHECK_NEAR(right, 0.5, 0.01);
+    CHECK(bakeOpacity(half, nullptr, q, low, 64, 64, Real(0.1), bs, img));  // no texture: what is there is opaque
+    img.texelClamped(48, 20, &right);
+    CHECK_NEAR(right, 1, 0.01);
+    MeshQuery hq;
+    hq.build(half);
+    CHECK(bakeOpacity(half, nullptr, hq, low, 64, 64, Real(0.1), bs, img));
+    img.texelClamped(16, 20, &left);
+    img.texelClamped(48, 20, &right);
+    CHECK_NEAR(left, 1, 0.01);
+    CHECK_NEAR(right, 0, 0.01);  // nothing there: transparent, not filled from the neighbours
+}
+
+// A ray along the normal has to find the surface it belongs to: the nearest one that faces the same way,
+// not a layer further out, the back of a thin wall, or whatever lies behind a surface it misses.
+OPTIMA_TEST(pipeline, raycast_projection_takes_the_nearest_surface_facing_the_same_way) {
+    const Mesh low = square(0);
+    Mesh high = square(Real(0.02));
+    const Index own = high.triangleCount();
+    CHECK(high.append(square(Real(0.06))));  // a second layer above
+    Mesh under = square(Real(-0.005));       // the inner side of a thin wall, facing down
+    under.flipOrientation();
+    CHECK(high.append(under));
+    MeshQuery q;
+    q.build(high);
+    MappingSettings ms;
+    ms.projection = ProjectionMode::Raycast;
+    MappingImage map(16, 16);
+    buildMappingImage(low, high, q, ms, map);
+    for (Index t : map.triangle) CHECK(t < own);
+
+    // Where the normal passes a hole and meets only something far away, the nearest point is the better one.
+    Mesh holed = square(Real(0.01));
+    for (Vec3& p : holed.positions) p.x *= Real(0.5);
+    const Index near = holed.triangleCount();
+    CHECK(holed.append(square(Real(0.14))));
+    q.build(holed);
+    ms.searchDistance = Real(0.5);
+    buildMappingImage(low, holed, q, ms, map);
+    CHECK(map.triangle[8 * 16 + 8] < near);  // just beside the edge
+}
+
+// The same scene at any size and any place gives the same maps: no step or threshold may be absolute.
+OPTIMA_TEST(pipeline, bakes_do_not_depend_on_size_or_place) {
+    const Mesh lowUnit = square(0);
+    Mesh highUnit = square(Real(0.02));
+    Image alpha(2, 2, 1);
+    const Real halfOpaque = Real(0.5);
+    for (int i = 0; i < 4; ++i) alpha.setTexel(i % 2, i / 2, &halfOpaque);
+    for (Real size : {Real(1), Real(0.001), Real(1000)}) {
+        for (Real away : {Real(0), Real(400)}) {
+            Mesh low = lowUnit, high = highUnit;
+            for (Mesh* m : {&low, &high}) {
+                for (Vec3& p : m->positions) p = (p + Vec3(away)) * size;
+            }
+            MeshQuery q;
+            q.build(high);
+            Image img;
+            CHECK(bakeOpacity(high, &alpha, q, low, 16, 16, 0, {}, img));
+            Real px = 0;
+            img.texelClamped(8, 8, &px);
+            CHECK_MSG(std::fabs(px - 0.5) < 0.01, std::to_string(px) + " at size " + std::to_string(size) + ", away " + std::to_string(away));
+            MappingSettings ms;
+            ms.projection = ProjectionMode::Raycast;
+            MappingImage map(16, 16);
+            buildMappingImage(low, high, q, ms, map);
+            Real scale = 0;
+            CHECK(bakeDisplacement(high, low, map, {}, scale, img));
+            CHECK_NEAR(scale / size, 0.02, away > 0 ? 2e-4 : 1e-5);
+        }
+    }
+}
+
+// Artists stack parts on the same texels. Each texel has one owner, the same for every map.
+OPTIMA_TEST(pipeline, displacement_of_stacked_parts_stays_with_one_part) {
+    Mesh low = square(0), high = square(Real(0.01));
+    Mesh low2 = square(1), high2 = square(Real(1.01));
+    CHECK(low.append(low2));
+    CHECK(high.append(high2));
+    MeshQuery q;
+    q.build(high);
+    for (uint32_t supersample : {1u, 4u}) {
+        MappingSettings ms;
+        ms.supersample = supersample;
+        MappingImage map(32, 32);
+        buildMappingImage(low, high, q, ms, map);
+        Image img;
+        Real scale = 0, px = 0;
+        CHECK(bakeDisplacement(high, low, map, {}, scale, img));
+        CHECK_NEAR(scale, 0.01, 1e-5);
+        for (int i = 0; i < 32; ++i) {
+            img.texelClamped(i, i, &px);
+            CHECK_NEAR(px, 1, 1e-3);
+        }
+    }
+}
+
+// The texel belongs to the stacked part that the mapping found a source for, not to the first in the file.
+OPTIMA_TEST(pipeline, displacement_of_stacked_parts_follows_the_mapping) {
+    Mesh low = square(5), high = square(Real(0.01));
+    const Mesh close = square(0);
+    CHECK(low.append(close));
+    MeshQuery q;
+    q.build(high);
+    MappingSettings ms;
+    ms.searchDistance = Real(0.5);
+    MappingImage map(16, 16);
+    buildMappingImage(low, high, q, ms, map);
+    Image img;
+    Real scale = 0;
+    CHECK(bakeDisplacement(high, low, map, {}, scale, img));
+    CHECK_NEAR(scale, 0.01, 1e-5);
+}
+
+// A ray that starts far out still counts every layer once.
+OPTIMA_TEST(pipeline, opacity_with_a_long_search_counts_layers_once) {
+    const Mesh low = square(0), high = square(Real(0.02));
+    Image alpha(2, 2, 1);
+    const Real half = Real(0.5);
+    for (int i = 0; i < 4; ++i) alpha.setTexel(i % 2, i / 2, &half);
+    MeshQuery q;
+    q.build(high);
+    for (Real reach : {Real(1), Real(100), Real(1000)}) {
+        Image img;
+        CHECK(bakeOpacity(high, &alpha, q, low, 32, 32, reach, {}, img));
+        for (int i = 0; i < 32 * 32; ++i) {
+            Real px = 0;
+            img.texelClamped(i % 32, i / 32, &px);
+            CHECK_MSG(std::fabs(px - 0.5) < 0.01, std::to_string(px) + " with reach " + std::to_string(reach));
+        }
+    }
+}
+
+// Front and back of a leaf share their texels and their plane: the height is measured from one of them,
+// not from whichever rounding puts closer.
+OPTIMA_TEST(pipeline, displacement_of_a_two_sided_card_has_one_sign) {
+    auto tilt = [](Mesh m) {
+        for (Vec3& p : m.positions) {
+            p = {p.x * Real(0.8) - p.z * Real(0.6), p.y, p.x * Real(0.6) + p.z * Real(0.8)};
+            p = Vec3{p.x, p.y * Real(0.923) - p.z * Real(0.3846), p.y * Real(0.3846) + p.z * Real(0.923)} + Vec3(2, 1, 3);
+        }
+        return m;
+    };
+    Mesh low = square(0);
+    Mesh back = low;
+    for (Index t = 0; t < back.triangleCount(); ++t) {
+        std::swap(back.indices[t * 3], back.indices[t * 3 + 2]);
+        for (auto& c : back.corner) {
+            for (uint32_t k = 0; k < c.dim; ++k) std::swap(c.at(t, 0)[k], c.at(t, 2)[k]);
+        }
+    }
+    CHECK(low.append(back));
+    low = tilt(low);
+    computeNormals(low);
+    const Mesh high = tilt(square(Real(0.02)));
+    MeshQuery q;
+    q.build(high);
+    MappingImage map(64, 64);
+    buildMappingImage(low, high, q, {}, map);
+    Image img;
+    Real scale = 0;
+    CHECK(bakeDisplacement(high, low, map, {}, scale, img));
+    for (int i = 0; i < 64 * 64; ++i) {
+        Real px = 0;
+        img.texelClamped(i % 64, i / 64, &px);
+        CHECK_NEAR(px, 1, 1e-3);
+    }
+}

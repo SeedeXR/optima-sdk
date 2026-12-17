@@ -550,3 +550,79 @@ OPTIMA_TEST(mesh, t_junction_splits_never_overlap_existing_triangles) {
     }
     for (const auto& e : edges) CHECK(std::count(edges.begin(), edges.end(), e) <= 2);
 }
+
+// Rays along an axis that pass exactly through vertices and edges, and through the flat bounding boxes of
+// axis-aligned faces: the usual case on architecture and machine parts.
+OPTIMA_TEST(spatial, axis_parallel_rays_hit_axis_aligned_faces) {
+    for (int axis = 0; axis < 3; ++axis) {
+        Mesh m;
+        const Index n = 16;
+        auto at = [&](Real a, Real b, Real h) {
+            Vec3 p;
+            p[axis] = h;
+            p[(axis + 1) % 3] = a;
+            p[(axis + 2) % 3] = b;
+            return p;
+        };
+        for (Index y = 0; y <= n; ++y) {
+            for (Index x = 0; x <= n; ++x) m.addVertex(at(Real(x), Real(y), 2));
+        }
+        for (Index y = 0; y < n; ++y) {
+            for (Index x = 0; x < n; ++x) {
+                const Index a = y * (n + 1) + x;
+                m.addTriangle(a, a + 1, a + n + 2);
+                m.addTriangle(a, a + n + 2, a + n + 1);
+            }
+        }
+        MeshQuery q;
+        q.build(m);
+        for (Real side : {Real(1), Real(-1)}) {
+            for (int i = 0; i <= 2 * int(n); ++i) {
+                for (int j = 0; j <= 2 * int(n); ++j) {
+                    for (Real zero : {Real(0), Real(-0.0f)}) {
+                        Vec3 dir(zero);
+                        dir[axis] = -side;
+                        SurfaceHit hit;
+                        CHECK_MSG(q.raycast(at(Real(i) / 2, Real(j) / 2, 2 + 3 * side), dir, hit), "axis " + std::to_string(axis) + " at " + std::to_string(i) + ", " + std::to_string(j));
+                        CHECK_NEAR(hit.t, 3, 1e-5);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Slanted rays aimed exactly at vertices of a flat grid: the boxes must not lose, by rounding, a ray that
+// meets one of the triangles.
+OPTIMA_TEST(spatial, slanted_rays_find_every_hit_that_exists) {
+    Mesh m;
+    const Index n = 24;
+    for (Index y = 0; y <= n; ++y) {
+        for (Index x = 0; x <= n; ++x) m.addVertex({Real(x) * Real(0.37), Real(y) * Real(0.41), Real(0.3)});
+    }
+    for (Index y = 0; y < n; ++y) {
+        for (Index x = 0; x < n; ++x) {
+            const Index a = y * (n + 1) + x;
+            m.addTriangle(a, a + 1, a + n + 2);
+            m.addTriangle(a, a + n + 2, a + n + 1);
+        }
+    }
+    MeshQuery q;
+    q.build(m);
+    for (int k = 0; k < 11; ++k) {
+        const Vec3 origin{Real(k) * Real(0.83) - 1, Real(5 - k) * Real(0.71) + 2, Real(1.7) + Real(k) * Real(0.31)};
+        for (Index y = 1; y < n; ++y) {
+            for (Index x = 1; x < n; ++x) {
+                const Vec3 dir = normalize(m.positions[y * (n + 1) + x] - origin);
+                bool exists = false;
+                for (Index t = 0; t < m.triangleCount() && !exists; ++t) {
+                    const Index* c = &m.indices[t * 3];
+                    Real at = 0, u = 0, v = 0;
+                    exists = intersectRayTriangle(origin, dir, m.positions[c[0]], m.positions[c[1]], m.positions[c[2]], at, u, v, false);
+                }
+                SurfaceHit hit;
+                CHECK_MSG(q.raycast(origin, dir, hit) == exists, "ray " + std::to_string(k) + " at " + std::to_string(x) + ", " + std::to_string(y));
+            }
+        }
+    }
+}

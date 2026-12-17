@@ -48,7 +48,8 @@ def main():
                            "--size", "512",
                            "--normal", os.path.join(work, "suzanne_normal.png"),
                            "--ao", os.path.join(work, "suzanne_ao.png"),
-                           "--ao-rays", "32"])
+                           "--ao-rays", "32",
+                           "--displacement", os.path.join(work, "suzanne_height.png"), "--projection", "raycast"])
 
     # 3. Re-import and validate every output inside Blender
     for fn in ["suzanne_lod0.glb", "suzanne_lod1.glb", "suzanne_lod2.glb",
@@ -61,7 +62,7 @@ def main():
         assert not m.validate(verbose=False), f"Invalid mesh geometry in {fn}"
         print(f"OK {fn}: verts={len(m.vertices)} polys={len(m.polygons)} uvs={len(m.uv_layers)}")
 
-    for png in ["suzanne_normal.png", "suzanne_ao.png"]:
+    for png in ["suzanne_normal.png", "suzanne_ao.png", "suzanne_height.png"]:
         img = bpy.data.images.load(os.path.join(work, png))
         assert tuple(img.size) == (512, 512), f"Unexpected size for {png}: {img.size}"
         print(f"OK {png}: {img.size[0]}x{img.size[1]}x{img.channels}")
