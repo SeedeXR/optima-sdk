@@ -44,31 +44,31 @@ reading and writing the files; best of five runs.
 
 | Command | Time | Peak memory |
 |---|---:|---:|
-| `simplify` to 25% (261,631 triangles) | 4.36 s | 876 MiB |
-| `simplify` to 10% (104,653 triangles) | 5.75 s | 861 MiB |
-| `lod`, three levels: 50%, 25%, 10% | 11.43 s | 931 MiB |
-| `remesh` at 200 pixels | 1.55 s | 432 MiB |
-| `simplify` a flat mesh of 980,000 triangles to 1% | 3.13 s | not measured |
-| `atlas` of the 10% mesh | 0.06 s | 87 MiB |
-| `bake --normal`, 2048 x 2048 | 1.16 s | 501 MiB |
-| `bake --ao`, 1024 x 1024, 32 rays per texel | 1.80 s | 403 MiB |
+| `simplify` to 25% (261,631 triangles) | 4.75 s | 636 MiB |
+| `simplify` to 10% (104,653 triangles) | 6.09 s | 633 MiB |
+| `lod`, three levels: 50%, 25%, 10% | 12.91 s | 710 MiB |
+| `remesh` at 200 pixels | 1.53 s | 411 MiB |
+| `simplify` a flat mesh of 980,000 triangles to 1% | 2.32 s | 685 MiB |
+| `atlas` of the 10% mesh | 0.79 s | 107 MiB |
+| `bake --normal`, 2048 x 2048 | 1.23 s | 501 MiB |
+| `bake --ao`, 1024 x 1024, 32 rays per texel | 2.06 s | 399 MiB |
 
 Inside the engine, without files:
 
 | Workload | Result |
 |---|---:|
-| Simplify 50,880 to 12,720 triangles | 59 ms, 323,000 collapses per second |
-| The same with the verified heap | 93 ms (1.54 times the native heap in the same run) |
-| BVH over 50,880 triangles | 2.5 ms to build, 292,000 closest-point queries per second on one thread |
-| BVH queries on 1, 2, 4, 10 threads | 1.0, 1.9, 3.7, 6.7 times as fast |
-| Executable size | 0.5 MB native, 2.9 MB with the verified heap |
+| Simplify 50,880 to 12,720 triangles | 49 ms, 390,000 collapses per second |
+| The same with the verified heap | 80 ms (1.64 times the native heap in the same run) |
+| BVH over 50,880 triangles | 2.8 ms to build, 289,000 closest-point queries per second on one thread |
+| BVH queries on 1, 2, 4, 10 threads | 1.0, 1.9, 3.9, 6.8 times as fast |
+| Executable size | 0.9 MB native, 3.2 MB with the verified heap |
 
 Simplification uses one thread; BVH construction and baking use all of them. Linux numbers on the same
 machine, the cost of reproducible floating point, and the effect of the allocator are in the
 [verification report](docs/verification.md#5-benchmarks). Repeat the first table with
 `docs/results/scripts/large_mesh.sh build/optima`
 ([log](docs/results/large_mesh_macos_m4.txt)) and the second with `build/optima_bench`
-([log](docs/results/bench_macos_m4_arm64_native_2026-12-17.txt)).
+([log](docs/results/bench_macos_m4_arm64_native_0.2.0.txt)).
 
 ## What it does
 

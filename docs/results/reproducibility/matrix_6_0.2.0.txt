@@ -1,0 +1,78 @@
+# Reproducibility matrix 6 (2026-12-17): optima 0.2.0, commit 56806d7.
+# Produced by docs/results/scripts/reproducibility.sh (arm64) and by repro_stages.sh in a
+# linux/amd64 container under emulation on the same host (x86_64, GCC 12.2.0 and Clang 14.0.6).
+sphere.obj: 16128 triangles
+bumpy.obj: 16128 triangles
+## source: the tree of that commit
+## extra C++ flags: <none>
+## toolchain macos: Apple clang version 21.0.0 (clang-2100.5.3.3), warnings=0
+## toolchain gcc: g++ (Debian 12.2.0-14+deb12u1) 12.2.0, warnings=0
+## toolchain clang: Debian clang version 14.0.6, warnings=0
+## toolchain clang-libcxx: Debian clang version 14.0.6, warnings=0
+
+outputs compared under 4 toolchain(s): macos gcc clang clang-libcxx
+
+input    stage              result
+bumpy    simplify_obj       identical
+bumpy    simplify_glb       identical
+bumpy    simplify_sym       identical
+bumpy    simplify_dev       identical
+bumpy    atlas_input        identical
+bumpy    atlas_preserve     identical
+bumpy    atlas_of_lod       identical
+bumpy    lod0               identical
+bumpy    lod1               identical
+bumpy    lod2               identical
+bumpy    remesh             identical
+bumpy    bake_normal        identical
+bumpy    bake_ao            identical
+bumpy    repair             identical
+sphere   simplify_obj       identical
+sphere   simplify_glb       identical
+sphere   simplify_sym       identical
+sphere   simplify_dev       identical
+sphere   atlas_input        identical
+sphere   atlas_preserve     identical
+sphere   atlas_of_lod       identical
+sphere   lod0               identical
+sphere   lod1               identical
+sphere   lod2               identical
+sphere   remesh             identical
+sphere   bake_normal        identical
+sphere   bake_ao            identical
+sphere   repair             identical
+
+28 identical, 0 different, 0 with a missing output (28 outputs)
+outputs differing per toolchain pair:  macos/gcc=0  macos/clang=0  macos/clang-libcxx=0  gcc/clang=0  gcc/clang-libcxx=0  clang/clang-libcxx=0
+x86_64 g++: 28 of 28 outputs identical to macOS arm64
+x86_64 clang++: 28 of 28 outputs identical to macOS arm64
+
+sha256 of the 28 outputs:
+bumpy atlas_input bc276f1e2a2d2c47e242d1f7c895ab52fd4151a3056b57502c92979961c50a3d
+bumpy atlas_of_lod cd3674075ae6aad6848e05d5770f25c9e1a51a2cdc6d8ad53c8ef0b054e97069
+bumpy atlas_preserve c015c4bdf7894eb0cf7173f68d53c7eca2d4229be93a505152974f584486ec60
+bumpy bake_ao 1905ad16ef7d1444ef142f0b16509f0a4a27782f8ac27d01fb25345f21419aa1
+bumpy bake_normal 58611f7f9b74f36a7eada7b94311e14ae20cb7ab2d95d3830a29d90eba7875d4
+bumpy lod0 a1dbfea37559bf6dc3c6b3df7a3a96e356eac16b14c7cacfb9cc12b82308f598
+bumpy lod1 03c4196c0726e41720de0fa1abcd8aa32392c60b79d15083f06497a6bc3f7d5b
+bumpy lod2 e5895c30e595266e5c069f8137afd7bcaad8082e1a89802a1107ea8e628548af
+bumpy remesh 685b5c4d7e4c096529311c8d47c81bade0213e2e666694e2f0d679924696e50b
+bumpy repair 2c25b31ac187aaf80f836c6d467af7a519f9f06338658bb3c689fa17246eb453
+bumpy simplify_dev 58c9d4136363b84f3f02084f0160a5904c9c38cda342f9e2aac9cf949ee936e1
+bumpy simplify_glb 03c4196c0726e41720de0fa1abcd8aa32392c60b79d15083f06497a6bc3f7d5b
+bumpy simplify_obj 93cae6038a055f698cf84a1f3659d9bd91f66246a86e968ed925ea608107a24e
+bumpy simplify_sym a5e4272ee59e72adef4a884186317934d9e83d52efcc59e9d64c628609411245
+sphere atlas_input 66269e3c3b25dddd2f4324679236e000792a0aaecb17b4053489f9011088d1cf
+sphere atlas_of_lod b225708412cd2294d5a84bfe32485fde49bf5bd576cbfea1d107cb4cbaf6561d
+sphere atlas_preserve fbaf38e1c506ed8cb87727697ecf253731004c8324d51349bac3b0759c5e3e1e
+sphere bake_ao fcd95f5afe705ae48cfcf9d0f024e8e2372c90de0e4ee2868df5b468cfd4afb5
+sphere bake_normal b6765695f9c171fb23abf256949c33223e1f43accfc55e4d535ceae8cbc94ecf
+sphere lod0 a31c1546a09c50a182b375f4656c0367e97e883e9813cc8762275afb2f8ee039
+sphere lod1 54897d72d90ddc0125b59db41f4ae933e0bce0d1b71063daf92d56d133122f12
+sphere lod2 1b63309f3b512f202301b45584181f5359f911b618a7b8b56f2004f2eb9d06b9
+sphere remesh 3331c62def8fad34e283c0906a200bbe5c1096bc7a79528b8094fc5d304ac30d
+sphere repair 0fae388c7026f65f0172b840a0873d362e82dc652df7c468e77e9eba81eaa693
+sphere simplify_dev fbe8ed7fbf7da297945199e6c82366985626f4c603a7edf18839b14d9e790333
+sphere simplify_glb 54897d72d90ddc0125b59db41f4ae933e0bce0d1b71063daf92d56d133122f12
+sphere simplify_obj 05bbc474e40f3a72a743bb1d9a2adf3f83d9aa4fa09ec8e41175f9c54761b5c3
+sphere simplify_sym da19c5f6793084690b2f77370c4b24adaea8e5b0da70e4410aaefde4289b6bfd

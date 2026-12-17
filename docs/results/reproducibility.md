@@ -34,7 +34,8 @@ macOS and Linux, the measurement arena with and without releases, tcmalloc and j
 created vertices inside function arguments, whose evaluation order C++ leaves open and GCC reverses on
 x86_64. With that fixed, all 28 outputs are identical under six builds: the four above and GCC 12 and
 Clang 14 on x86_64 ([matrix 5](reproducibility/matrix_5_release.txt)). The bytes themselves differ from
-matrix 4 wherever OBJ texture coordinates or normal maps are involved (`../verification.md`, section 0).
+matrix 4 wherever OBJ texture coordinates or normal maps are involved (`../verification.md`, section 0.1). Version 0.2.0
+gives 28 of 28 again ([matrix 6](reproducibility/matrix_6_0.2.0.txt)).
 
 ## 2. Method
 

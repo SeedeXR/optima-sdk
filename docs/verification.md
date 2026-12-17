@@ -1,16 +1,45 @@
-# Verification Report (`optima` 0.1.0)
+# Verification Report (`optima` 0.2.0)
 
 This report records every formal proof check, test run, sanitizer pass, cross-platform build,
 reproducibility comparison and DCC/game-engine import performed on `optima`. The logs are stored
 verbatim in [`results/`](results/), together with the scripts that produce them
 ([`results/scripts/`](results/scripts/README.md)). Section 6 lists what was **not** verified.
 
-The measurements were made on 2026-12-16. The tree changed on 2026-12-17 (section 0), and everything
-that depends on the changed code was run again.
+Section 0 is about 0.2.0. The measurements in sections 2 to 5 were made with 0.1.0 on 2026-12-16 and 17, unless they
+say otherwise; the logs of 0.2.0 carry its number in their names.
 
 ---
 
-## 0. Changes of 2026-12-17 and what was repeated
+## 0. Version 0.2.0
+
+Most outputs differ from 0.1.0: the changes marked **bytes** in the [changelog](../CHANGELOG.md).
+
+| Checked with 0.2.0 | Result |
+|---|---|
+| `scripts/verify.sh` on macOS arm64: native, package consumer, Lean-linked, ASan + UBSan, TSan | All passed, 0 warnings |
+| Reproducibility: 4 toolchains on arm64, GCC and Clang on x86_64 (emulated) | 28 of 28 outputs identical on all six ([matrix 6](results/reproducibility/matrix_6_0.2.0.txt)) |
+| Continuous integration: Linux x86_64 and arm64, macOS, Windows | All passed, recorded output hashes included |
+| Imports in Blender 5.3, Maya 2027, Unity 6000.4 and Unreal 5.9 | All passed, FBX included |
+| FBX, only in builds with the Autodesk SDK | Own tests, also under ASan and UBSan; files written by Blender and Maya agree with the glTF of the same scene. 9,700 damaged files: no crash of ours, one abort inside the SDK that did not come back. Not in CI, which has no SDK; not tested on Windows and Linux |
+| Damaged glTF files with materials and images: 1,500 under ASan and UBSan | No crash |
+| Output of the glTF writer in the validator of Khronos | No errors |
+
+| Time and memory, 1,046,528 triangles ([log](results/large_mesh_macos_m4.txt)) | 0.1.0 | 0.2.0 |
+|---|---:|---:|
+| `simplify` to 10% | 5.75 s, 861 MiB | 6.09 s, 633 MiB |
+| `lod`, three levels | 11.43 s, 931 MiB | 12.91 s, 710 MiB |
+| `atlas` of the 10% mesh | 0.06 s | 0.79 s |
+| `bake --ao` | 1.80 s | 2.06 s |
+| Engine only: 50,880 to 12,720 triangles, native and verified heap | 59 and 93 ms | 49 and 80 ms |
+
+The simplifier is faster on meshes without textures (the last row) and about 6% slower on this one, which has them: colours,
+normals and textures now follow the surface when a vertex moves. `atlas` makes large charts that never overlap. The AO
+bake pays about 7% for rays that cannot slip between two triangles.
+Both versions ran on battery, with other programs open: differences of a few percent mean nothing.
+
+---
+
+## 0.1 Changes of 2026-12-17 in version 0.1.0 and what was repeated
 
 | Change | Why | Effect on output |
 |---|---|---|

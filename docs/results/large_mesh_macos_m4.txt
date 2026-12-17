@@ -1,12 +1,12 @@
-# 2026-12-17, Apple M4, macOS 27.2, Apple clang 21, on battery. Produced by docs/results/scripts/large_mesh.sh build/optima
+# 2026-12-17, optima 0.2.0, Apple M4, macOS 27.2, Apple clang 21, on battery. Produced by docs/results/scripts/large_mesh.sh build/optima
 # Wall-clock minimum of 5 runs, file reading (91 MB OBJ) and writing included.
-optima 0.1.0 (native)
+optima 0.2.0 (native)
 Darwin 27.2.0 arm64, input: OK (525825 vertices, 1046528 triangles)
 command                                      minimum   peak memory
-simplify to 25%                               4.36 s      876 MiB
-simplify to 10%                               5.75 s      861 MiB
-lod, three levels                            11.43 s      931 MiB
-remesh, 200 pixels                            1.55 s      432 MiB
-atlas of the 10% mesh                         0.06 s       87 MiB
-bake normals, 2048 x 2048                     1.16 s      501 MiB
-bake AO, 1024 x 1024, 32 rays                 1.80 s      403 MiB
+simplify to 25%                               4.75 s      636 MiB
+simplify to 10%                               6.09 s      633 MiB
+lod, three levels                            12.91 s      710 MiB
+remesh, 200 pixels                            1.53 s      411 MiB
+atlas of the 10% mesh                         0.79 s      107 MiB
+bake normals, 2048 x 2048                     1.23 s      501 MiB
+bake AO, 1024 x 1024, 32 rays                 2.06 s      399 MiB
