@@ -13,7 +13,7 @@ glTF and GLB, and a priority queue verified in Lean 4.
 - Manual page, installation guide, and guides with tested helpers for Blender, Unity and Unreal Engine.
 - `scripts/build.sh`, `scripts/build.ps1`, `scripts/verify.sh`; workflows for tests, proofs and releases.
 - `optima repair --t-junctions`: closes cracks where a vertex lies on another triangle's edge.
-- `optima repair --remove-interior`: removes triangles that cannot be reached from outside.
+- `optima repair --remove-interior`: removes connected parts that cannot be reached from outside.
 - `optima bake --flip-green` for Unreal Engine and other DirectX-style tools.
 - A note when `simplify` or `lod` cannot reach its target.
 - Tests for the command line, damaged files, the installed package, and output hashes on every platform.
@@ -34,6 +34,8 @@ glTF and GLB, and a priority queue verified in Lean 4.
 - **bytes** The simplifier reused edge ids that other vertices still listed, so it could merge vertices
   that are not neighbours and lose valid edges. Closed meshes could change topology, and detailed meshes
   stopped far above low targets.
+- **bytes** Remeshing at default settings cut corners off a quarter of plain boxes, because its error
+  check was an average. It now measures the distance as well and takes up to twice as long.
 - **bytes** Remeshing could lose a flat side that fell exactly on a voxel plane and return a hollow
   model: 70 of 200 plain boxes had 1 to 11% of their volume.
 - **bytes** Mirrored glTF nodes (negative scale) were loaded inside out, normals included.

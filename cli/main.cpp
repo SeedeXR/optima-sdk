@@ -24,7 +24,7 @@ void printHelp() {
         << "  repair   <in> -o <out>              Weld, fix winding, recompute normals\n"
         << "             --weld-distance <f>      Weld distance (default 0 = 1e-6 of the diagonal)\n"
         << "             --t-junctions <f>        Split edges at vertices up to <f> away (0 = 1e-6 of the diagonal)\n"
-        << "             --remove-interior <n>    Remove what cannot be reached from outside, n voxels per diagonal\n"
+        << "             --remove-interior <n>    Remove parts enclosed by others, n voxels per diagonal\n"
         << "  simplify <in> -o <out> [opts]       QEM edge-collapse reduction\n"
         << "             --ratio <f>              Target triangle ratio (default 0.5)\n"
         << "             --triangles <n>          Target triangle count\n"
@@ -38,7 +38,7 @@ void printHelp() {
         << "             --on-screen-size <n>     Target screen resolution (default 128)\n"
         << "             --voxel-size <f>         Explicit voxel edge length\n"
         << "             --hole-filling <lvl>     none|low|medium|high (default medium)\n"
-        << "             --max-triangles <n>      Triangle cap after reduction\n"
+        << "             --max-triangles <n>      Triangle target; accuracy goes first\n"
         << "  atlas    <in> -o <out> [opts]       Generate non-overlapping UV atlas\n"
         << "             --size <n>               Atlas resolution (default 1024)\n"
         << "             --gutter <n>             Gutter pixels (default 4)\n"
@@ -339,6 +339,10 @@ int run(int argc, char** argv) {
         auto r = remesh(m, out, rs);
         MeshSaveOptions mso; mso.materials = info.materials;
         if (!saveMeshFile(outPath, out, mso, err)) { std::cerr << err << "\n"; return 1; }
+        if (rs.maxTriangleCount > 0 && r.trianglesAfterReduction > rs.maxTriangleCount) {
+            std::cerr << "note: stopped at " << r.trianglesAfterReduction << " triangles, above the target of "
+                      << rs.maxTriangleCount << ", to keep the accuracy; use a smaller --on-screen-size\n";
+        }
         std::cout << "remeshed: grid=" << r.gridSize[0] << "x" << r.gridSize[1] << "x" << r.gridSize[2]
                   << " extracted=" << r.trianglesExtracted << " final=" << r.trianglesAfterReduction
                   << " (" << r.seconds << " s)\n";

@@ -359,11 +359,10 @@ OPTIMA_TEST(pipeline, normal_map_green_points_up_in_the_image) {
     }
 }
 
-// Edge ids are recycled. A vertex that still listed the old id of a removed edge used to act on the
-// unrelated edge that had taken it over: vertices that are not neighbours were merged, and the queue
-// lost valid edges until it ran dry far above the target. Both show on a detailed closed surface.
-OPTIMA_TEST(pipeline, simplify_reaches_low_targets_and_keeps_the_topology) {
-    const Index rings = 112, segments = 224;
+namespace {
+/// A closed sphere with bumps and fine ripples: 4 * rings * (rings - 1) triangles.
+Mesh detailedSphere(Index rings) {
+    const Index segments = 2 * rings;
     Mesh m;
     m.addVertex({0, 0, 1});
     for (Index r = 1; r < rings; ++r) {
@@ -383,6 +382,15 @@ OPTIMA_TEST(pipeline, simplify_reaches_low_targets_and_keeps_the_topology) {
         }
         m.addTriangle(last, at(rings - 1, s + 1), at(rings - 1, s));
     }
+    return m;
+}
+}  // namespace
+
+// Edge ids are recycled. A vertex that still listed the old id of a removed edge used to act on the
+// unrelated edge that had taken it over: vertices that are not neighbours were merged, and the queue
+// lost valid edges until it ran dry far above the target. Both show on a detailed closed surface.
+OPTIMA_TEST(pipeline, simplify_reaches_low_targets_and_keeps_the_topology) {
+    const Mesh m = detailedSphere(112);
     CHECK_EQ(Topology::eulerCharacteristic(m), 2);
     for (Real ratio : {Real(0.25), Real(0.05), Real(0.01)}) {
         SimplifySettings ss;
@@ -437,7 +445,6 @@ OPTIMA_TEST(pipeline, remesh_keeps_boxes_solid) {
         for (Vec3& p : m.positions) p = Vec3{p.x * half.x, p.y * half.y, p.z * half.z};
         RemeshSettings rs;
         rs.onScreenSize = 40;
-        rs.geometricalAccuracy = Real(0.25);
         rs.holeFilling = HoleFilling(i % 4);
         remesh(m, out, rs);
         const double ratio = Topology::enclosedVolume(out) / (8.0 * half.x * half.y * half.z);
@@ -459,5 +466,29 @@ OPTIMA_TEST(pipeline, interior_removal_never_takes_a_visible_side) {
         const Index removed = removeInteriorTriangles(m, (i & 1) ? 256 : 64);
         CHECK_MSG(removed == 12, "box " + std::to_string(i) + ": removed " + std::to_string(removed));
         for (Index c = 0; c < 36; ++c) CHECK(m.positions[m.indices[c]] == shell.positions[shell.indices[c]]);
+    }
+}
+
+OPTIMA_TEST(pipeline, interior_removal_keeps_every_triangle_of_a_rough_surface) {
+    const Mesh rough = detailedSphere(112);
+    for (uint32_t resolution : {32u, 64u, 128u, 256u}) {
+        Mesh m = rough;
+        CHECK_EQ(removeInteriorTriangles(m, resolution), 0u);
+        CHECK(m == rough);
+    }
+    Mesh soup;  // every triangle with its own three vertices, as in an STL file
+    for (Index i : rough.indices) soup.indices.push_back(soup.addVertex(rough.positions[i]));
+    CHECK_EQ(removeInteriorTriangles(soup, 64), 0u);
+    Mesh tied = boxMesh(1, true);  // a degenerate triangle does not make two parts one
+    CHECK(tied.append(boxMesh(Real(0.4), true)));
+    tied.addTriangle(0, 0, 8);
+    CHECK_EQ(removeInteriorTriangles(tied, 64), 13u);
+    Mesh close = boxMesh(1, true);  // a part right behind the wall still goes
+    CHECK(close.append(boxMesh(Real(0.9), true)));
+    CHECK_EQ(removeInteriorTriangles(close, 64), 12u);
+    for (bool lid : {true, false}) {
+        Mesh m = boxMesh(Real(1.5), lid);
+        CHECK(m.append(rough));
+        CHECK_EQ(removeInteriorTriangles(m, 64), lid ? rough.triangleCount() : 0u);
     }
 }

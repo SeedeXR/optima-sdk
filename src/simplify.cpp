@@ -126,7 +126,7 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
 
     // Optional BVH on original surface for exact deviation measurement.
     MeshQuery origQuery;
-    if (devLimit > Real(0) && settings.deviationMode == DeviationMode::Exact) {
+    if (devLimit > Real(0) && settings.deviationMode != DeviationMode::QuadricEstimate) {
         origQuery.build(input);
     }
 
@@ -551,7 +551,14 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
 
     auto measureDeviation = [&](Index u, Index v, Vec3 newPos) -> Real {
         if (devLimit <= Real(0)) return Real(0);
-        if (settings.deviationMode == DeviationMode::Exact) {
+        Real estimate = Real(0);
+        if (settings.deviationMode != DeviationMode::Exact) {
+            Quadric Q = quad[u] + quad[v];
+            double wSum = std::max(areaWeightSum[u] + areaWeightSum[v], 1e-12);
+            estimate = Real(std::sqrt(std::max(0.0, Q.error(newPos)) / wSum));
+        }
+        // The estimate is cheap, so it goes first and spares most of the measurements.
+        if (settings.deviationMode != DeviationMode::QuadricEstimate && estimate <= devLimit) {
             Real d = origQuery.distanceToPoint(newPos, devLimit * Real(1.1));
             // Also check centroids of modified triangles so large curved spans are caught.
             auto checkCentroids = [&](Index center) {
@@ -568,11 +575,9 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
             };
             checkCentroids(u);
             checkCentroids(v);
-            return d;
+            return std::max(d, estimate);
         }
-        Quadric Q = quad[u] + quad[v];
-        double wSum = std::max(areaWeightSum[u] + areaWeightSum[v], 1e-12);
-        return Real(std::sqrt(std::max(0.0, Q.error(newPos)) / wSum));
+        return estimate;
     };
 
     auto applyCollapse = [&](Index u, Index v, Vec3 newPos) {

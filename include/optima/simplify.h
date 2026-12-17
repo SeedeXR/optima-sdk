@@ -16,7 +16,8 @@ enum class StopCondition { Any, All };
 /// How the deviation stop target is evaluated.
 enum class DeviationMode {
     Exact,           ///< measure true point-to-surface distance with a BVH (slower, accurate)
-    QuadricEstimate, ///< use the accumulated quadric error (fast, conservative)
+    QuadricEstimate, ///< accumulated quadric error: fast, but an average that can miss a large local error
+    ExactAndEstimate, ///< both must hold: the estimate keeps fine relief, the measurement catches local errors
 };
 
 /// Where collapsed vertices may be placed.
@@ -106,7 +107,7 @@ struct RemeshSettings {
     Real voxelSize = Real(0);           ///< explicit voxel edge length; 0 derives it from the target
     HoleFilling holeFilling = HoleFilling::Medium;
     Real geometricalAccuracy = Real(1); ///< deviation budget for the final reduction, in voxels × 0.5
-    uint32_t maxTriangleCount = 0;      ///< 0 = no cap
+    uint32_t maxTriangleCount = 0;      ///< 0 = no target; not reached when that would break the accuracy
     RemeshSide side = RemeshSide::Outside;
     bool preserveMaterials = false;     ///< assign each output triangle the material nearest its centroid
 };
@@ -123,10 +124,13 @@ struct RemeshResult {
 /// sealing of narrow openings, feature-sensitive dual isosurface extraction, then reduction.
 RemeshResult remesh(const Mesh& input, Mesh& output, const RemeshSettings& settings);
 
-/// Removes triangles that cannot be reached from outside: the surface is voxelised with `resolution`
-/// voxels along the bounding-box diagonal and the free space is flooded from the border. Openings
-/// wider than about two voxels let the flood in, so `resolution` decides what counts as closed.
-/// Triangles are removed whole, never cut, and degenerate ones go too. Returns how many were removed.
+/// Removes parts that cannot be reached from outside. The surface is voxelised with `resolution`
+/// voxels along the bounding-box diagonal and the free space is flooded from the border; openings
+/// wider than about two voxels let the flood in, so `resolution` decides what counts as closed: a part
+/// that shows only through narrower slits counts as enclosed. A part is a set of triangles connected
+/// through shared positions and goes or stays as a whole, so no surface the flood reaches gets a hole.
+/// In doubt it stays: a part that comes within about a voxel of the outer surface is kept.
+/// Degenerate triangles go too. Returns the number removed.
 Index removeInteriorTriangles(Mesh& mesh, uint32_t resolution = 256);
 
 }  // namespace optima

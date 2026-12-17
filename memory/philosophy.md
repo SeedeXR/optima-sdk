@@ -2,6 +2,10 @@
 
 When two principles conflict, the one listed first wins.
 
+**The owner's rule for every trade-off (2026-12-17): quality and realism first. Keep smoothness, edges,
+ripples and fine detail; then make it light, fast and sparing with memory.** A lighter or faster result
+that loses visible detail is not an improvement.
+
 1. **Correct before fast.** A wrong mesh delivered quickly is a defect. Geometry claims are backed by
    proofs, oracles or property tests.
 2. **The same input gives the same bytes.** On every compiler, standard library and operating system

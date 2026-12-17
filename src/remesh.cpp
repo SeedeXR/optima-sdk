@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <numeric>
 #include <queue>
 #include <unordered_map>
 #include <vector>
@@ -42,6 +43,13 @@ void dilateOrErode(const std::vector<uint8_t>& src, std::vector<uint8_t>& dst, u
         }
     }
 }
+
+struct PositionHash {
+    size_t operator()(const Vec3& p) const noexcept {
+        const std::hash<Real> h;  // equal for 0 and -0, as operator== requires
+        return (h(p.x) * 73856093u) ^ (h(p.y) * 19349663u) ^ (h(p.z) * 83492791u);
+    }
+};
 
 constexpr Real kVoxelMargin = Real(0.01);
 
@@ -376,7 +384,7 @@ RemeshResult remesh(const Mesh& input, Mesh& output, const RemeshSettings& setti
         ss.triangleCount = settings.maxTriangleCount;
         ss.useMaxDeviation = settings.geometricalAccuracy > Real(0);
         ss.maxDeviation = Real(0.5) * h * settings.geometricalAccuracy;
-        ss.deviationMode = DeviationMode::QuadricEstimate;
+        ss.deviationMode = DeviationMode::ExactAndEstimate;
         ss.stopCondition = StopCondition::Any;
         ss.recomputeNormals = true;
         simplify(extracted, output, ss);
@@ -392,7 +400,8 @@ RemeshResult remesh(const Mesh& input, Mesh& output, const RemeshSettings& setti
 }
 
 Index removeInteriorTriangles(Mesh& mesh, uint32_t resolution) {
-    if (mesh.empty()) return 0;
+    const Index degenerate = mesh.removeDegenerateTriangles();  // they would tie separate parts together
+    if (mesh.empty()) return degenerate;
     // Relative to the corner of the bounding box: far from the origin, floats are too coarse for voxels.
     const AABB bounds = mesh.bounds();
     Mesh local;
@@ -403,7 +412,6 @@ Index removeInteriorTriangles(Mesh& mesh, uint32_t resolution) {
     const VoxelShell shell = voxelizeSurface(local, diag / Real(std::max<uint32_t>(resolution, 8)), 2, kVoxelMargin);
     const std::vector<uint8_t> outside = floodOutside(shell.surface, shell.nx, shell.ny, shell.nz);
 
-    // A triangle stays when one of its voxels touches the outside, corners included.
     auto touchesOutside = [&](uint32_t x, uint32_t y, uint32_t z) {
         for (uint32_t k = z - 1; k <= z + 1; ++k)
             for (uint32_t j = y - 1; j <= y + 1; ++j)
@@ -411,20 +419,45 @@ Index removeInteriorTriangles(Mesh& mesh, uint32_t resolution) {
                     if (outside[gridIdx(i, j, k, shell.nx, shell.ny)]) return true;
         return false;
     };
-    for (Index t = 0; t < mesh.triangleCount(); ++t) {
-        Index* v = &mesh.indices[size_t(t) * 3];
-        bool seen = false, tested = false;
+    // Distance cannot tell the bottom of a narrow pit from an enclosed space, so the decision is made
+    // for whole parts: triangles that share a position stay together when any of them is reachable.
+    // Positions, not indices, because seams and unwelded files repeat vertices.
+    const Index tCount = mesh.triangleCount();
+    std::vector<Index> part(mesh.vertexCount());
+    auto partOf = [&](Index v) {
+        while (part[v] != v) v = part[v] = part[part[v]];
+        return v;
+    };
+    std::unordered_map<Vec3, Index, PositionHash> firstAt;
+    firstAt.reserve(part.size());
+    for (Index v = 0; v < part.size(); ++v) part[v] = firstAt.emplace(mesh.positions[v], v).first->second;
+    for (Index t = 0; t < tCount; ++t) {
+        const Index a = partOf(mesh.indices[t * 3]);
+        part[partOf(mesh.indices[t * 3 + 1])] = a;
+        part[partOf(mesh.indices[t * 3 + 2])] = partOf(a);
+    }
+
+    std::vector<uint8_t> reachable(part.size(), 0);  // per part, stored at its representative
+    for (Index t = 0; t < tCount; ++t) {
+        const Index* v = &local.indices[size_t(t) * 3];
+        uint8_t& seen = reachable[partOf(v[0])];
+        if (seen) continue;
+        bool tested = false;
         forEachOverlappedVoxel(
             shell, local.positions[v[0]], local.positions[v[1]], local.positions[v[2]], [](size_t) { return false; },
             [&](uint32_t x, uint32_t y, uint32_t z) {
                 tested = true;
                 return !(seen = touchesOutside(x, y, z));
             });
-        if (tested && !seen) v[1] = v[2] = v[0];  // marks it for removal below
+        if (!tested) seen = 1;
+    }
+    for (Index t = 0; t < tCount; ++t) {
+        Index* v = &mesh.indices[size_t(t) * 3];
+        if (!reachable[partOf(v[0])]) v[1] = v[2] = v[0];  // marks it for removal below
     }
     const Index removed = mesh.removeDegenerateTriangles();
     if (removed > 0) mesh.compact();
-    return removed;
+    return degenerate + removed;
 }
 
 }  // namespace optima

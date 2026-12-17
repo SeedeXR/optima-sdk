@@ -102,14 +102,16 @@ No vertex moves.
 0 uses one millionth of the diagonal.
 Splits that would fold the surface are skipped and counted.
 .It Fl -remove-interior Ar n
-Remove triangles that cannot be reached from outside, such as parts enclosed by
+Remove parts that cannot be reached from outside, such as components enclosed by
 a housing.
+A part is a connected piece of surface; if any of it can be reached, or comes
+within about a voxel of the outer surface, all of it stays.
 The space around the mesh is filled with
 .Ar n
 voxels along the diagonal.
 Openings wider than about two voxels count as open, so a larger
 .Ar n
-removes less.
+removes less; use one if parts are meant to show through slits or a grille.
 Try 256.
 .El
 .It Cm simplify Ar mesh Fl o Ar out
@@ -138,7 +140,7 @@ pixels large: the bounding-box diagonal divided by
 .Ar n .
 .It Fl -quadric-dev
 Estimate the deviation from the error quadrics instead of measuring it.
-Faster and conservative.
+Faster, but an average: it can miss a large error in one place.
 .It Fl -original-verts
 Keep vertices at their original positions instead of placing them optimally.
 .It Fl -symmetry
@@ -167,7 +169,10 @@ Close openings:
 (default) or
 .Cm high .
 .It Fl -max-triangles Ar n
-Limit the triangle count of the result; 0 means no limit.
+Reduce the result to about
+.Ar n
+triangles; 0 means no target.
+Accuracy goes first: a note on standard error says when the target was missed.
 .El
 .It Cm atlas Ar mesh Fl o Ar out
 Give every triangle a place in one non-overlapping UV layout.
