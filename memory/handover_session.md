@@ -19,6 +19,8 @@ Items in `todo.md` are approved, including those that change output bytes; each 
 | 10:05:14 | R11: `--symmetry` leaves no vertex without a partner; everything else keeps its bytes |
 | 10:14:23 | Displacement and opacity bakes, 16-bit and grey PNG, encoded glTF buffer names (C4, C5); ray projection takes the nearest surface that faces the same way |
 | 10:39:16 | Baked displacement (16-bit) and opacity, grey ambient occlusion; ray tests no longer depend on size, place or axis (found in review, all with tests). Checked in Blender, Maya, Unity and Unreal. |
+| 10:45:42 | Symmetry of partly symmetric models: both sides of a pair are priced, single pairs give way, locks are released. Found by the research session. `--symmetry` takes about 15% longer. Beware: `make` on macOS compares whole seconds, so sources swapped within a second are not rebuilt; keep old and new in separate build directories. |
+| 11:11:23 | R13: the mirror plane is found by votes of the vertices, so a part on one side no longer turns symmetry off. Idea and test case from the research session. |
 
 ---
 

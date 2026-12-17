@@ -13,15 +13,23 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
 
 ### Changed
 
-- **bytes** `--symmetry` gives exactly symmetric results: no vertex is left without its mirrored partner (v0.1.0:
+- **bytes** `--symmetry` keeps symmetric models exactly symmetric: no vertex is left without its mirrored partner (v0.1.0:
   23 to 59 on a head of 251,904 triangles). Locks, original positions and edges beside the mirror plane are
   respected. `SimplifyResult::symmetryKept` and a note say when the model was not symmetric enough.
+  Where only part of a model is symmetric, single pairs give up their symmetry when keeping it would cost clearly more
+  shape; on a fully symmetric model only when it would cost a limb. Over 105 generated models the mean distance to the
+  original is 0 to 7% above that of a reduction without `--symmetry` on average; before, models with attached sheets
+  lost whole limbs (6 times the distance). Weights and attributes of either side count for both, and once symmetry is
+  given up, the partners of locked vertices are free.
 - **bytes** Ambient-occlusion maps are written as one grey channel, a quarter of the memory once loaded.
 - **bytes** Ray projection (pipelines: `"projection": "raycast"`) takes the nearest surface along the normal that
   faces the same way. It took the first one met from outside, which could be another layer.
+- **bytes** `--symmetry` finds the mirror plane also when a part or a bump on one side moves the bounding box.
 
 ### Fixed
 
+- Locked vertices vanished when a collapse removed their last triangle: in small parts, near open borders with
+  `preserveBoundary` off, and at very low ratios. They now always stay.
 - Rays parallel to an axis missed flat, axis-aligned faces when they passed exactly through a vertex or an edge, and
   a few slanted rays through vertices were lost to rounding. This could leave holes in raycast bakes of
   buildings and machine parts.

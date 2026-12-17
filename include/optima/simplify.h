@@ -30,7 +30,7 @@ struct SymmetrySettings {
     bool keep = false;        ///< keep the mesh symmetric by collapsing mirrored edges in pairs
     int axis = -1;            ///< 0 = X, 1 = Y, 2 = Z; -1 detects the axis automatically
     Real offset = Real(0);    ///< plane position along the axis; ignored when `autoDetect`
-    bool autoDetect = true;   ///< find the best axis-aligned plane through the bounding-box centre
+    bool autoDetect = true;   ///< find the axis-aligned plane with the most mirrored vertices
     Real tolerance = Real(1e-4);  ///< matching tolerance relative to the bounding-box diagonal
 };
 

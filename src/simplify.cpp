@@ -83,6 +83,166 @@ struct EdgeRec {
     double cost = 0.0;
     bool alive = false;
     bool keepSecond = false;  // when true, collapse u -> v instead of v -> u
+    bool unpairs = false;     // collapses alone: its vertices lose their mirrored partners
+};
+
+/// The quadric seen in the mirror x[axis] = offset: its error at p is that of `q` at the mirrored p.
+Quadric mirrored(const Quadric& q, int axis, double offset) {
+    const double s = 2 * offset;
+    Quadric m = q;
+    double* diagonal[3] = {&m.a00, &m.a11, &m.a22};
+    double* linear[3] = {&m.b0, &m.b1, &m.b2};
+    double* mixed[3] = {&m.a12, &m.a02, &m.a01};  // the one without the axis of its index
+    const int j = (axis + 1) % 3, k = (axis + 2) % 3;
+    m.c += s * (s * *diagonal[axis] + 2 * *linear[axis]);
+    *linear[axis] = -(*linear[axis] + s * *diagonal[axis]);
+    *linear[j] += s * *mixed[k];
+    *linear[k] += s * *mixed[j];
+    *mixed[j] = -*mixed[j];
+    *mixed[k] = -*mixed[k];
+    return m;
+}
+
+/// Finds the axis-aligned plane about which most vertices have a partner.
+class MirrorFinder {
+public:
+    MirrorFinder(const std::vector<Vec3>& positions, Real tolerance)
+        : pos_(positions), tolerance_(tolerance), perCell_(1.0 / double(std::max(tolerance, Real(1e-9)))) {
+        grid_.reserve(pos_.size());
+        for (Index i = 0; i < pos_.size(); ++i) grid_[cellOf(pos_[i])].push_back(i);
+    }
+
+    /// How many of every `stride`-th vertex have another at their mirrored position. Vertices on the plane
+    /// are their own partners; they only count `withOwn`, or a flat panel would be its own best mirror.
+    size_t count(int axis, Real offset, size_t stride, std::vector<Index>* partner = nullptr, bool withOwn = false) const {
+        if (partner) partner->assign(pos_.size(), kInvalidIndex);
+        size_t matched = 0;
+        for (size_t i = 0; i < pos_.size(); i += stride) {
+            Vec3 m = pos_[i];
+            m[axis] = Real(2) * offset - m[axis];
+            const Cell c = cellOf(m);
+            Index best = kInvalidIndex;
+            Real nearest = tolerance_ * tolerance_;
+            for (int dz = -1; dz <= 1; ++dz) {
+                for (int dy = -1; dy <= 1; ++dy) {
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        const auto it = grid_.find(Cell{c.x + dx, c.y + dy, c.z + dz});
+                        if (it == grid_.end()) continue;
+                        for (Index j : it->second) {
+                            const Vec3 d = pos_[j] - m;
+                            if (dot(d, d) <= nearest) { nearest = dot(d, d); best = j; }
+                        }
+                    }
+                }
+            }
+            if (best == kInvalidIndex) continue;
+            if (withOwn || std::fabs(m[axis] - pos_[i][axis]) > tolerance_) ++matched;
+            if (partner) (*partner)[i] = best;
+        }
+        return matched;
+    }
+
+    /// The centre of the bounding box is right for a symmetric model, but one part on one side moves it. So
+    /// the vertices vote as well, and all candidates are counted. The centre wins a draw.
+    size_t find(Vec3 centre, int& axis, Real& offset, std::vector<Index>& partner) const {
+        struct Plane {
+            int axis;
+            Real offset;
+            size_t matched;
+        };
+        std::vector<Plane> planes;
+        const size_t stride = std::max<size_t>(1, pos_.size() / 4096);
+        for (int a = 0; a < 3; ++a) {
+            planes.push_back({a, centre[a], count(a, centre[a], stride)});
+            if (planes.back().matched > 0 && count(a, centre[a], stride, nullptr, true) * stride >= pos_.size() &&
+                count(a, centre[a], 1, &partner, true) == pos_.size()) {
+                axis = a;
+                offset = centre[a];
+                return pos_.size();
+            }
+        }
+        for (int a = 0; a < 3; ++a) {
+            for (Real o : votes(a)) planes.push_back({a, o, count(a, o, stride)});
+        }
+        std::stable_sort(planes.begin(), planes.end(), [](const Plane& x, const Plane& y) { return x.matched > y.matched; });
+        planes.resize(std::min<size_t>(planes.size(), 4));
+        // On a regular grid the planes next to the right one match nearly as many: these are counted in full.
+        size_t most = 0;
+        std::vector<Index> candidate;
+        for (const Plane& p : planes) {
+            const size_t matched = count(p.axis, p.offset, 1, &candidate);
+            if (matched <= most) continue;
+            most = matched;
+            axis = p.axis;
+            offset = p.offset;
+            partner.swap(candidate);
+        }
+        return most;
+    }
+
+private:
+    struct Cell {
+        int64_t x, y, z;
+        bool operator==(const Cell& o) const { return x == o.x && y == o.y && z == o.z; }
+    };
+    struct CellHash {
+        size_t operator()(const Cell& k) const noexcept {
+            return static_cast<size_t>(uint64_t(k.x) * 73856093ULL ^ uint64_t(k.y) * 19349663ULL ^ uint64_t(k.z) * 83492791ULL);
+        }
+    };
+    const std::vector<Vec3>& pos_;
+    Real tolerance_;
+    double perCell_;
+    std::unordered_map<Cell, std::vector<Index>, CellHash> grid_;  // looked up, never iterated
+
+    Cell cellOf(Vec3 p) const {
+        return {int64_t(std::floor(p.x * perCell_)), int64_t(std::floor(p.y * perCell_)), int64_t(std::floor(p.z * perCell_))};
+    }
+
+    /// The offsets with the most votes: two vertices that differ only along the axis vote for the middle
+    /// between them, and each vertex for its own place.
+    std::vector<Real> votes(int axis) const {
+        constexpr size_t kGroup = 32, kVertices = 65536, kOffsets = 4;
+        struct Line {
+            int64_t a, b;
+            Index vertex;
+        };
+        const int j = (axis + 1) % 3, k = (axis + 2) % 3;
+        std::vector<Line> lines;
+        const size_t share = pos_.size() / kVertices + 1;  // of a large model, some lines vote, each as a whole
+        for (Index i = 0; i < pos_.size(); ++i) {  // wider cells than above: few partners fall into two
+            const Line l{int64_t(std::floor(pos_[i][j] * perCell_ / 16)), int64_t(std::floor(pos_[i][k] * perCell_ / 16)), i};
+            if ((CellHash{}({l.a, l.b, 0}) * 0x9E3779B97F4A7C15ULL >> 32) % share == 0) lines.push_back(l);
+        }
+        std::sort(lines.begin(), lines.end(), [](const Line& x, const Line& y) {
+            return x.a != y.a ? x.a < y.a : (x.b != y.b ? x.b < y.b : x.vertex < y.vertex);
+        });
+        std::vector<Real> middle;
+        for (size_t i = 0, n = 0; i < lines.size(); i += n) {
+            for (n = 1; i + n < lines.size() && lines[i + n].a == lines[i].a && lines[i + n].b == lines[i].b;) ++n;
+            if (n > kGroup) {  // of a long line, both ends: the first ones alone may lie on one side of the plane
+                std::sort(lines.begin() + i, lines.begin() + i + n, [&](const Line& x, const Line& y) {
+                    const Real px = pos_[x.vertex][axis], py = pos_[y.vertex][axis];
+                    return px != py ? px < py : x.vertex < y.vertex;
+                });
+                std::copy(lines.begin() + i + n - kGroup / 2, lines.begin() + i + n, lines.begin() + i + kGroup / 2);
+            }
+            for (size_t x = i; x < i + std::min(n, kGroup); ++x) {
+                for (size_t y = i; y <= x; ++y) middle.push_back((pos_[lines[x].vertex][axis] + pos_[lines[y].vertex][axis]) * Real(0.5));
+            }
+        }
+        std::sort(middle.begin(), middle.end());
+
+        std::vector<std::pair<size_t, Real>> best;  // votes within the tolerance, and their median
+        for (size_t i = 0, n = 0; i < middle.size(); i += n) {
+            for (n = 1; i + n < middle.size() && middle[i + n] - middle[i] <= tolerance_;) ++n;
+            best.push_back({n, middle[i + n / 2]});
+        }
+        std::stable_sort(best.begin(), best.end(), [](const auto& x, const auto& y) { return x.first > y.first; });
+        std::vector<Real> offsets;
+        for (size_t i = 0; i < std::min(best.size(), kOffsets); ++i) offsets.push_back(best[i].second);
+        return offsets;
+    }
 };
 
 struct TriKey {
@@ -250,95 +410,39 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
     }
 
     // Optional symmetry detection (vertex mirror map).
+    std::vector<uint8_t> userLocks;
     std::vector<Index> mirrorVert(vCount, kInvalidIndex);
     int symAxis = -1;
     Real symOffset = Real(0);
     if (settings.symmetry.keep) {
-        AABB bb = input.bounds();
-        Vec3 ctr = bb.center();
-        Real tol = std::max(settings.symmetry.tolerance, Real(1e-6)) * diag;
-        Real tol2 = tol * tol;
-
-        auto buildMirrorFor = [&](int axis, Real offset, std::vector<Index>& outMap) -> size_t {
-            outMap.assign(vCount, kInvalidIndex);
-            double invCell = 1.0 / double(std::max(tol, Real(1e-9)));
-            struct CKey {
-                int64_t x, y, z;
-                bool operator==(const CKey& o) const { return x == o.x && y == o.y && z == o.z; }
-            };
-            struct CHash {
-                size_t operator()(const CKey& k) const noexcept {
-                    return static_cast<size_t>(uint64_t(k.x) * 73856093ULL ^ uint64_t(k.y) * 19349663ULL ^
-                                               uint64_t(k.z) * 83492791ULL);
-                }
-            };
-            std::unordered_map<CKey, std::vector<Index>, CHash> grid;
-            grid.reserve(vCount);
-            for (Index i = 0; i < vCount; ++i) {
-                CKey ck{int64_t(std::floor(pos[i].x * invCell)), int64_t(std::floor(pos[i].y * invCell)),
-                        int64_t(std::floor(pos[i].z * invCell))};
-                grid[ck].push_back(i);
-            }
-            size_t matched = 0;
-            for (Index i = 0; i < vCount; ++i) {
-                Vec3 mp = pos[i];
-                mp[axis] = Real(2) * offset - mp[axis];
-                int64_t cx = int64_t(std::floor(mp.x * invCell));
-                int64_t cy = int64_t(std::floor(mp.y * invCell));
-                int64_t cz = int64_t(std::floor(mp.z * invCell));
-                Index best = kInvalidIndex;
-                Real bestD2 = tol2;
-                for (int dz = -1; dz <= 1; ++dz)
-                    for (int dy = -1; dy <= 1; ++dy)
-                        for (int dx = -1; dx <= 1; ++dx) {
-                            auto it = grid.find(CKey{cx + dx, cy + dy, cz + dz});
-                            if (it == grid.end()) continue;
-                            for (Index j : it->second) {
-                                Vec3 d = pos[j] - mp;
-                                Real d2 = dot(d, d);
-                                if (d2 <= bestD2) {
-                                    bestD2 = d2;
-                                    best = j;
-                                }
-                            }
-                        }
-                if (best != kInvalidIndex) {
-                    outMap[i] = best;
-                    ++matched;
-                }
-            }
-            return matched;
-        };
-
+        const MirrorFinder finder(pos, std::max(settings.symmetry.tolerance, Real(1e-6)) * diag);
         if (settings.symmetry.autoDetect || settings.symmetry.axis < 0 || settings.symmetry.axis > 2) {
-            size_t bestMatched = 0;
-            for (int ax = 0; ax < 3; ++ax) {
-                std::vector<Index> cand;
-                size_t m = buildMirrorFor(ax, ctr[ax], cand);
-                if (m > bestMatched) {
-                    bestMatched = m;
-                    symAxis = ax;
-                    symOffset = ctr[ax];
-                    mirrorVert = std::move(cand);
-                }
-            }
-            if (bestMatched < vCount / 2) {
+            if (finder.find(input.bounds().center(), symAxis, symOffset, mirrorVert) < vCount / 2) {
                 symAxis = -1;
                 mirrorVert.assign(vCount, kInvalidIndex);
             }
         } else {
             symAxis = settings.symmetry.axis;
             symOffset = settings.symmetry.offset;
-            buildMirrorFor(symAxis, symOffset, mirrorVert);
+            finder.count(symAxis, symOffset, 1, &mirrorVert);
         }
         // Only mutual partners count. From here on a vertex and its partner live, move and go together;
         // a vertex that is its own partner lies on the mirror plane and stays there.
         const std::vector<Index> nearest = mirrorVert;
+        userLocks = vLocked;
         for (Index i = 0; i < vCount; ++i) {
             const Index m = nearest[i];
             if (m == kInvalidIndex || nearest[m] != i) mirrorVert[i] = kInvalidIndex;
             else if (vLocked[i]) vLocked[m] = 1;
         }
+    }
+    // Where every triangle has its mirror image, a one-sided change would be the visible flaw: there, a pair is
+    // only divided when the others would move the surface by about 3% of the model, which costs whole limbs.
+    bool fullySymmetric = symAxis >= 0;
+    for (Index t = 0; t < tCount && fullySymmetric; ++t) {
+        if (!tris[t].alive) continue;
+        const Index a = mirrorVert[tris[t].v[0]], b = mirrorVert[tris[t].v[1]], c = mirrorVert[tris[t].v[2]];
+        fullySymmetric = a != kInvalidIndex && b != kInvalidIndex && c != kInvalidIndex && liveTriSet.count(makeTriKey(a, b, c));
     }
     auto onPlane = [&](Index i) { return symAxis >= 0 && mirrorVert[i] == i; };
 
@@ -412,6 +516,11 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
         return !edgeMatters || cost <= shortest2 * freeDistance2;
     };
 
+    auto acrossPlane = [&](Vec3 p) {
+        p[symAxis] = Real(2) * symOffset - p[symAxis];
+        return p;
+    };
+
     auto evaluateEdge = [&](EdgeRec& er) -> bool {
         Index u = er.u, v = er.v;
         if (!vAlive[u] || !vAlive[v] || u == v) return false;
@@ -425,17 +534,31 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
 
         // The position is free, or bound to the mirror plane, or to one of the two vertices.
         er.keepSecond = false;
+        er.unpairs = false;
+        Index withPartner = kInvalidIndex;  // the one of the two that has a partner, when the other has none
+        Index mu = kInvalidIndex, mv = kInvalidIndex;  // the mirrored edge, if it collapses along with this one
+        double share = 1;  // two collapses for the cost of both
         bool toPlane = false, keepFirst = vLocked[u], keepSecond = vLocked[v];
         if (symAxis >= 0 && (mirrorVert[u] != kInvalidIndex || mirrorVert[v] != kInvalidIndex)) {
-            if (mirrorVert[u] == kInvalidIndex || mirrorVert[v] == kInvalidIndex) return false;  // would lose a partner
             const bool crossing = mirrorVert[u] == v;
             if (onPlane(u) != onPlane(v)) {  // the partner comes along, and the vertex on the plane stays
                 const Index off = onPlane(u) ? v : u;
                 if (vLocked[off]) return false;
-                Q += quad[mirrorVert[off]];
+                if (mirrorVert[off] != kInvalidIndex) {
+                    Q += quad[mirrorVert[off]];
+                    mu = mirrorVert[u];
+                    mv = mirrorVert[v];
+                }
                 er.keepSecond = onPlane(v);
+            } else if (mirrorVert[u] == kInvalidIndex || mirrorVert[v] == kInvalidIndex) {
+                withPartner = mirrorVert[u] == kInvalidIndex ? v : u;
             } else if (crossing && (vLocked[u] || settings.placement == Placement::OriginalVertices)) {
                 return false;  // the two can only meet between their positions
+            } else if (!crossing && !onPlane(u)) {
+                mu = mirrorVert[u];
+                mv = mirrorVert[v];
+                Q += mirrored(quad[mu] + quad[mv], symAxis, double(symOffset));
+                share = 0.5;
             }
             toPlane = crossing || onPlane(u) || onPlane(v);
             if (settings.placement == Placement::OriginalVertices && onPlane(u) != onPlane(v)) {
@@ -443,7 +566,7 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
                 keepSecond = onPlane(v);
             }
         }
-        auto errorAt = [&](Vec3 p) { return std::max(0.0, Q.error(p)); };
+        auto errorAt = [&](Vec3 p) { return share * std::max(0.0, Q.error(p)); };
         if (keepFirst || keepSecond) {
             er.keepSecond = keepSecond;
             er.targetPos = keepSecond ? pv : pu;
@@ -481,12 +604,32 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
         // moves, and no attribute changes. If all of these cost the same, one vertex swallows a flat area
         // into a fan of slivers, at quadratic cost. So they go by edge length, which coarsens evenly, and
         // before all others.
-        const double attributes = attrPenalty(u, v, edgeLen2);
-        const bool free = er.cost <= std::min(areaWeightSum[u], areaWeightSum[v]) * freeDistance2 &&
-                          attributes <= 1e-12 * edgeLen2 && leavesSurface(u, v, er.targetPos, er.cost);
-        er.cost = free ? 1e-200 * edgeLen2 : er.cost + attributes;
+        double attributes = attrPenalty(u, v, edgeLen2);
+        if (mu != kInvalidIndex) attributes = share * (attributes + attrPenalty(mu, mv, edgeLen2));
+        auto withAttributes = [&](Vec3 target, double cost) {
+            const bool free = cost <= std::min(areaWeightSum[u], areaWeightSum[v]) * freeDistance2 &&
+                              attributes <= 1e-12 * edgeLen2 && leavesSurface(u, v, target, cost) &&
+                              (mu == kInvalidIndex || leavesSurface(mu, mv, acrossPlane(target), cost));
+            return free ? 1e-200 * edgeLen2 : cost + attributes;
+        };
+        er.cost = withAttributes(er.targetPos, er.cost);
+        if (withPartner != kInvalidIndex) {
+            // The vertex with a partner stays where it is and keeps it, unless that is far worse than moving
+            // it, which gives up the symmetry of this pair only.
+            er.unpairs = true;
+            er.cost *= 2;  // more keeps a few more pairs and costs clearly more shape (measured 1.5 to 1e9)
+            if (!vLocked[withPartner == u ? v : u]) {
+                const double stay = withAttributes(pos[withPartner], errorAt(pos[withPartner]));
+                if (stay <= er.cost) {
+                    er.unpairs = false;
+                    er.cost = stay;
+                    er.targetPos = pos[withPartner];
+                    er.keepSecond = withPartner == v;
+                }
+            }
+        }
         // Scale by vertex importance weights (higher weight -> higher cost -> kept longer).
-        er.cost *= std::max(vWeight[u], vWeight[v]);
+        er.cost *= mu == kInvalidIndex ? std::max(vWeight[u], vWeight[v]) : std::max({vWeight[u], vWeight[v], vWeight[mu], vWeight[mv]});
         return true;
     };
 
@@ -573,6 +716,18 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
                 Index w = tris[t].v[k];
                 if (w != v && nbrU.count(w) && !sharedOpp.count(w)) return false;
             }
+        }
+
+        // A locked vertex must not lose its last triangle.
+        auto remains = [&](Index x) {
+            return std::any_of(vTris[x].begin(), vTris[x].end(), [&](Index t) {
+                const Index* c = tris[t].v;
+                return tris[t].alive && !((c[0] == u || c[1] == u || c[2] == u) && (c[0] == v || c[1] == v || c[2] == v));
+            });
+        };
+        if (vLocked[u] && !remains(u) && !remains(v)) return false;
+        for (Index w : sharedOpp) {
+            if (vLocked[w] && !remains(w)) return false;
         }
 
         // Normal flip & zero-area check for every surviving triangle incident to u or v.
@@ -760,20 +915,26 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
         std::sort(faces.begin(), faces.end());
         if (std::adjacent_find(faces.begin(), faces.end()) != faces.end()) return false;
 
-        // Leaves each edge once and collects those used once; false when one is used more than twice.
-        auto reduce = [](std::vector<uint64_t>& all, std::vector<uint64_t>& once) {
+        // Leaves each edge once and collects those used once, and those used more than twice with their number.
+        std::vector<std::pair<uint64_t, size_t>> crowded, crowdedAfter;
+        auto reduce = [](std::vector<uint64_t>& all, std::vector<uint64_t>& once, std::vector<std::pair<uint64_t, size_t>>& many) {
             std::sort(all.begin(), all.end());
             size_t kept = 0;
             for (size_t i = 0, n = 0; i < all.size(); i += n) {
                 for (n = 1; i + n < all.size() && all[i + n] == all[i];) ++n;
-                if (n > 2) return false;
+                if (n > 2) many.push_back({all[i], n});
                 if (n == 1) once.push_back(all[i]);
                 all[kept++] = all[i];
             }
             all.resize(kept);
-            return true;
         };
-        if (!reduce(edgesBefore, outline) || !reduce(edgesAfter, outlineAfter)) return false;
+        reduce(edgesBefore, outline, crowded);
+        reduce(edgesAfter, outlineAfter, crowdedAfter);
+        // Where three or more triangles met before, as many may meet again, but no new such edge may appear.
+        for (auto& c : crowded) c.first = edgeKey(endOf(Index(c.first >> 32)), endOf(Index(c.first & 0xFFFFFFFFu)));
+        for (const auto& c : crowdedAfter) {
+            if (std::find(crowded.begin(), crowded.end(), c) == crowded.end()) return false;
+        }
         for (const Move* m : {&first, &second}) {  // two boundaries only meet along a boundary edge
             if (settings.preserveBoundary && vBoundary[m->u] && vBoundary[m->v] &&
                 !std::binary_search(outline.begin(), outline.end(), edgeKey(m->u, m->v))) return false;
@@ -794,6 +955,28 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
         };
         return count(cornersBefore) - (long long)edgesBefore.size() + (long long)region.size() ==
                count(cornersAfter) - (long long)edgesAfter.size() + (long long)faces.size();
+    };
+
+    // Ids of retired edges are reused, and the list of the other end point still names them, so an
+    // entry counts only while its edge really touches the vertex.
+    auto ownsEdge = [&](Index x, Index eid) {
+        return edges[eid].alive && (edges[eid].u == x || edges[eid].v == x);
+    };
+
+    // Cleans the edge list of u and gives every edge in it its new cost.
+    auto updateEdges = [&](Index u) {
+        std::vector<Index> cleanEdges;
+        cleanEdges.reserve(vEdges[u].size());
+        for (Index eid : vEdges[u]) {
+            if (!ownsEdge(u, eid)) continue;
+            cleanEdges.push_back(eid);
+            if (evaluateEdge(edges[eid])) {
+                pq.push(eid, priorityKeyOf(edges[eid].cost));
+            } else {
+                pq.remove(eid);
+            }
+        }
+        vEdges[u] = std::move(cleanEdges);
     };
 
     auto applyCollapse = [&](Index u, Index v, Vec3 newPos) {
@@ -835,12 +1018,6 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
         }
         vTris[u] = std::move(cleanTris);
 
-        // Ids of retired edges are reused, and the list of the other end point still names them, so an
-        // entry counts only while its edge really touches the vertex.
-        auto ownsEdge = [&](Index x, Index eid) {
-            return edges[eid].alive && (edges[eid].u == x || edges[eid].v == x);
-        };
-
         // Retire all edges incident to v, collecting surviving neighbor vertices to connect to u.
         std::vector<Index> reconnect;
         for (Index eid : vEdges[v]) {
@@ -856,20 +1033,6 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
 
         // Reconnect surviving neighbors of v to u.
         for (Index w : reconnect) registerEdge(u, w);
-
-        // Clean vEdges[u] and re-cost every live edge incident to u.
-        std::vector<Index> cleanEdges;
-        cleanEdges.reserve(vEdges[u].size());
-        for (Index eid : vEdges[u]) {
-            if (!ownsEdge(u, eid)) continue;
-            cleanEdges.push_back(eid);
-            if (evaluateEdge(edges[eid])) {
-                pq.push(eid, priorityKeyOf(edges[eid].cost));
-            } else {
-                pq.remove(eid);
-            }
-        }
-        vEdges[u] = std::move(cleanEdges);
     };
 
     // Main greedy collapse loop driven by the Lean-verified PriorityQueue.
@@ -896,6 +1059,7 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
         // pairs. When a triangle count was asked for, it goes before symmetry, and the result says so.
         if (symAxis < 0 || !hasCountStop || hasDevStop) return false;
         symAxis = -1;
+        vLocked = userLocks;  // without those of the partners
         for (Index eid = 0; eid < edges.size(); ++eid) {
             if (edges[eid].alive && evaluateEdge(edges[eid])) pq.push(eid, priorityKeyOf(edges[eid].cost));
         }
@@ -915,13 +1079,19 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
 
         const Move move{u, v, er.targetPos};
         Move partner = move;
-        const bool paired = symAxis >= 0 && mirrorVert[v] != kInvalidIndex && mirrorVert[v] != v && mirrorVert[v] != u;
+        const bool paired = symAxis >= 0 && !er.unpairs && mirrorVert[v] != kInvalidIndex && mirrorVert[v] != v && mirrorVert[v] != u;
         if (paired) {
-            partner = {mirrorVert[u], mirrorVert[v], er.targetPos};
+            partner = {mirrorVert[u], mirrorVert[v], acrossPlane(er.targetPos)};
             if (vLocked[u] || settings.placement == Placement::OriginalVertices) partner.target = pos[partner.u];
-            else partner.target[symAxis] = Real(2) * symOffset - er.targetPos[symAxis];
             if (!edgeMap.count(edgeKey(partner.u, partner.v)) || !pairIsValid(move, partner)) {
                 ++res.rejectedByValidity;
+                if (hasCountStop && !hasDevStop) {
+                    // Maybe possible on this side alone. It waits until the others cost clearly more: without
+                    // this, pairs went on at any price and took large features with them.
+                    edges[poppedId].unpairs = true;
+                    edges[poppedId].cost = 3 * std::max(er.cost, areaWeightSum[v] * (fullySymmetric ? 1e-3 * double(diag) * double(diag) : freeDistance2));
+                    pq.push(poppedId, priorityKeyOf(edges[poppedId].cost));
+                }
                 continue;
             }
         } else if (!checkCollapseValid(u, v, move.target)) {
@@ -939,13 +1109,24 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
 
         if (symAxis >= 0) {  // before the edges around u get their new cost
             if (mirrorVert[u] == v) mirrorVert[u] = u;
-            allPaired = allPaired && mirrorVert[v] != kInvalidIndex;
+            allPaired = allPaired && mirrorVert[v] != kInvalidIndex && !er.unpairs;
+        }
+        const Index others[2] = {symAxis >= 0 ? mirrorVert[u] : kInvalidIndex, symAxis >= 0 && !paired ? mirrorVert[v] : kInvalidIndex};
+        if (er.unpairs) {
+            for (Index x : {u, v}) {
+                if (mirrorVert[x] != kInvalidIndex && mirrorVert[x] != x) mirrorVert[x] = mirrorVert[mirrorVert[x]] = kInvalidIndex;
+            }
         }
         applyCollapse(u, v, move.target);
         ++res.collapses;
         if (paired) {
             applyCollapse(partner.u, partner.v, partner.target);
             ++res.collapses;
+        }
+        // New costs, once both sides are complete: each depends on the other.
+        updateEdges(u);
+        for (Index other : others) {
+            if (other != kInvalidIndex && other != u && vAlive[other]) updateEdges(other);
         }
         takeOver(after);
     }

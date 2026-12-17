@@ -894,6 +894,265 @@ OPTIMA_TEST(pipeline, symmetry_holds_where_edges_cross_the_plane) {
     }
 }
 
+// A scar, a pocket or an ear on one side: that part has no counterpart, and the symmetric part must not
+// pay for it with its shape.
+OPTIMA_TEST(pipeline, symmetry_of_a_partly_symmetric_model_costs_little_shape) {
+    Mesh m = symmetricRelief(24, 48, true, waves);
+    for (Vec3& p : m.positions) {
+        const double d = (p.x - 12) * (p.x - 12) + (p.y - 24) * (p.y - 24);
+        if (d < 25) p.z += Real((1 - d / 25) * (4 + fp::sin(3.0 * p.y)));
+    }
+    MeshQuery original;
+    original.build(m);
+    for (Real ratio : {Real(0.5), Real(0.2)}) {
+        Real furthest[2];
+        size_t lonely[2];
+        for (bool keep : {false, true}) {
+            SimplifySettings ss;
+            ss.triangleRatio = ratio;
+            ss.symmetry.keep = keep;
+            ss.symmetry.autoDetect = false;
+            ss.symmetry.axis = 0;
+            Mesh out;
+            simplify(m, out, ss);
+            CHECK(out.triangleCount() <= ss.triangleTarget(m));
+            MeshQuery reduced;
+            reduced.build(out);
+            furthest[keep] = std::max(sampledHausdorff(m, reduced), sampledHausdorff(out, original));
+            lonely[keep] = verticesWithoutPartner(out, Real(1e-4));
+        }
+        std::printf("   [info] partly symmetric at %.2f: distance %.4f with symmetry, %.4f without; without partner %zu, %zu\n",
+                    double(ratio), double(furthest[1]), double(furthest[0]), lonely[1], lonely[0]);
+        CHECK(furthest[1] <= furthest[0] * Real(1.3));
+        CHECK(lonely[1] * 5 < lonely[0] * 3);
+    }
+}
+
+/// A closed egg with a pair of fins, smaller pairs and a crest, and small sheets attached along rows of its
+/// edges, where three triangles share an edge. All exactly symmetric about x = 0.
+Mesh finnedBody(int sheets, int seed) {
+    const int rings = 40, n = 48;
+    auto bump = [](double d, double width) { return fp::exp(-d * d / (width * width)); };
+    auto at = [&](int i, int j) {
+        const int k = j > n / 2 ? n - j : j;
+        const double t = 3.14159265358979 * i / rings, a = 6.283185307179586 * k / n, z = -3 * fp::cos(t);
+        const double r = fp::sin(t) * (1 + 2.2 * bump(a - 1.7, 0.12) * bump(z - 0.6, 0.5) +
+                                       1.4 * bump(a - 1.4, 0.14) * bump(z + 1.8, 0.3) + 1.6 * bump(a, 0.14) * bump(z - 0.2, 0.4));
+        const double x = k == 0 || k == n / 2 ? 0 : r * fp::sin(a);
+        return Vec3{Real(j > n / 2 ? -x : x), Real(r * fp::cos(a)), Real(z)};
+    };
+    Mesh m;
+    m.addVertex({0, 0, -3});
+    for (int i = 1; i < rings; ++i) {
+        for (int j = 0; j < n; ++j) m.addVertex(at(i, j));
+    }
+    const Index end = m.addVertex({0, 0, 3});
+    auto id = [&](int i, int j) { return Index(1 + (i - 1) * n + (j + n) % n); };
+    for (int j = 0; j < n; ++j) {
+        m.addTriangle(0, id(1, j), id(1, j + 1));
+        m.addTriangle(end, id(rings - 1, j + 1), id(rings - 1, j));
+        for (int i = 1; i + 1 < rings; ++i) {
+            const Index a = id(i, j), b = id(i, j + 1), c = id(i + 1, j + 1), d = id(i + 1, j);
+            if (j < n / 2) { m.addTriangle(a, d, c); m.addTriangle(a, c, b); }
+            else { m.addTriangle(a, d, b); m.addTriangle(b, d, c); }
+        }
+    }
+    for (int k = 0; k < sheets; ++k) {
+        const uint32_t h = uint32_t(seed * 1000 + k + 1) * 2654435761u >> 8;
+        const int i = 3 + int(h % uint32_t(rings - 6)), j = 2 + int((h >> 8) % uint32_t(n / 2 - 6)), length = 2 + int((h >> 16) % 3);
+        for (int side : {1, -1}) {
+            Index before = 0;
+            for (int q = 0; q <= length; ++q) {
+                const Index base = id(i, side * (j + q)), previous = id(i, side * (j + q - 1));
+                const Vec3 p = m.positions[base];
+                const Index top = m.addVertex(p + normalize(Vec3{p.x, p.y, 0}) * Real(0.12) + Vec3(0, 0, Real(0.05)));
+                if (q > 0) { m.addTriangle(previous, base, top); m.addTriangle(previous, top, before); }
+                before = top;
+            }
+        }
+    }
+    return m;
+}
+
+// A flat panel lies in a plane of its own, which mirrors every vertex onto itself and says nothing. And on a
+// wide one, rows are longer than what a row may vote.
+OPTIMA_TEST(pipeline, the_mirror_plane_of_flat_and_wide_models_is_found) {
+    auto knobs = [](double x, double y) { return (x - 7) * (x - 7) + (y - 10) * (y - 10) < 9 || (x - 13) * (x - 13) + (y - 30) * (y - 30) < 16 ? 2.0 : 0.0; };
+    auto steps = [](double x, double) { return x < 20 ? 0.0 : (x < 40 ? 3.0 : 5.0); };
+    for (bool wide : {false, true}) {
+        Mesh m = wide ? symmetricRelief(60, 24, true, steps) : symmetricRelief(20, 40, true, knobs);
+        if (wide) {
+            Mesh part = makeDenseSphere(5, 6, Real(4));
+            for (Vec3& p : part.positions) p = p + Vec3(70, 11, 3);
+            CHECK(m.append(part));
+        } else {
+            for (Vec3& p : m.positions) {
+                const double d = (p.x - 14) * (p.x - 14) + (p.y - 20) * (p.y - 20);
+                if (d < 9) p.z += Real(3 - d / 3);
+            }
+        }
+        size_t lonely[2];
+        for (bool known : {false, true}) {
+            SimplifySettings ss;
+            ss.triangleRatio = Real(0.3);
+            ss.symmetry.keep = true;
+            ss.symmetry.autoDetect = !known;
+            ss.symmetry.axis = known ? 0 : -1;
+            Mesh out;
+            simplify(m, out, ss);
+            lonely[known] = verticesWithoutPartner(out, Real(1e-3));
+        }
+        CHECK_EQ(lonely[0], lonely[1]);
+    }
+}
+
+// Flat areas cost nothing, so a pair that has to wait there must not be divided before others with a cost.
+OPTIMA_TEST(pipeline, symmetric_models_with_flat_areas_stay_symmetric) {
+    auto halfFlat = [](double x, double y) { return y > 15 ? waves(x, y) : 0.0; };
+    auto steps = [](double x, double) { return x < 5 ? 0.0 : (x < 10 ? 3.0 : 5.0); };
+    auto flat = [](double, double) { return 0.0; };
+    for (double (*height)(double, double) : {+halfFlat, +steps, +flat}) {
+        for (int half : {8, 15, 24}) {
+            for (Real ratio : {Real(0.5), Real(0.2), Real(0.1), Real(0.05)}) {
+                const Mesh m = symmetricRelief(half, 31, true, height);
+                SimplifySettings ss;
+                ss.triangleRatio = ratio;
+                ss.symmetry.keep = true;
+                ss.symmetry.autoDetect = false;
+                ss.symmetry.axis = 0;
+                Mesh out;
+                const SimplifyResult r = simplify(m, out, ss);
+                CHECK_MSG(r.symmetryKept, "half " + std::to_string(half) + " ratio " + std::to_string(ratio));
+                CHECK_EQ(verticesWithoutPartner(out, Real(1e-3)), size_t(0));
+            }
+        }
+    }
+}
+
+// Sheets attached along edges, as clothes and fins often are: pairs beside them were refused for good, and the
+// rest of the model paid with whole limbs.
+OPTIMA_TEST(pipeline, symmetry_copes_with_attached_sheets) {
+    const int seeds = 6;
+    double sum = 0, worst = 0;
+    for (int seed = 0; seed < seeds; ++seed) {
+        const Mesh m = finnedBody(10, seed);
+        double error[2];
+        for (bool keep : {false, true}) {
+            SimplifySettings ss;
+            ss.triangleRatio = Real(0.05);
+            ss.symmetry.keep = keep;
+            ss.symmetry.autoDetect = false;
+            ss.symmetry.axis = 0;
+            Mesh out;
+            simplify(m, out, ss);
+            MeshQuery reduced;
+            reduced.build(out);
+            error[keep] = 0;
+            for (const Vec3& p : m.positions) error[keep] += double(reduced.distanceToPoint(p));
+        }
+        sum += error[1] / error[0] / seeds;
+        worst = std::max(worst, error[1] / error[0]);
+    }
+    std::printf("   [info] attached sheets: error %.2f times that without symmetry, %.2f at worst\n", sum, worst);
+    CHECK(sum < 1.3 && worst < 1.6);
+}
+
+// A bag, a sword or a bump on one side moves the bounding box, but not the mirror plane of the rest.
+OPTIMA_TEST(pipeline, symmetry_is_found_despite_a_part_on_one_side) {
+    for (int kind = 0; kind < 4; ++kind) {
+        Mesh m = kind == 2 ? finnedBody(4, 1) : symmetricRelief(20, 40, true, waves);
+        const Index body = m.vertexCount();
+        const Real at = kind == 3 ? Real(512.25) : Real(0);
+        if (kind == 1) m.positions[body - 1].x += Real(3);  // a corner pulled out
+        else {
+            Mesh part = makeDenseSphere(5, 6, Real(1.5));
+            for (Vec3& p : part.positions) p = p + Vec3(26, 11, 3);
+            CHECK(m.append(part));
+        }
+        for (Vec3& p : m.positions) p.x += at;
+        SimplifySettings ss;
+        ss.triangleRatio = Real(0.3);
+        ss.symmetry.keep = true;
+        Mesh out;
+        const SimplifyResult r = simplify(m, out, ss);
+        size_t lonely = 0;
+        for (Index v = 0; v < out.vertexCount(); ++v) {
+            if (r.origin[v] >= body - (kind == 1)) continue;
+            Real nearest = std::numeric_limits<Real>::infinity();
+            for (const Vec3& q : out.positions) nearest = std::min(nearest, distance(q, Vec3{2 * at - out.positions[v].x, out.positions[v].y, out.positions[v].z}));
+            lonely += nearest > Real(1e-3);
+        }
+        CHECK_MSG(lonely <= (kind == 1 ? 3u : 0u), std::to_string(lonely) + " vertices without partner, kind " + std::to_string(kind));
+    }
+}
+
+// What is marked on one side of a symmetric model counts for both, also right beside the mirror plane.
+OPTIMA_TEST(pipeline, symmetry_respects_weights_and_colours_of_one_side) {
+    const Mesh m = symmetricRelief(20, 40, true, waves);
+    auto inPatch = [](Vec3 p) { return std::fabs(std::fabs(p.x) - 10) < 5 && std::fabs(p.y - 20) < 5; };
+    size_t kept[2];
+    for (bool both : {false, true}) {
+        VertexInfluence influence;
+        for (const Vec3& p : m.positions) influence.weights.push_back(inPatch(p) && (both || p.x > 0) ? Real(100) : Real(1));
+        SimplifySettings ss;
+        ss.triangleRatio = Real(0.25);
+        ss.symmetry.keep = true;
+        ss.symmetry.autoDetect = false;
+        ss.symmetry.axis = 0;
+        Mesh out;
+        simplify(m, out, ss, &influence);
+        kept[both] = 0;
+        for (const Vec3& p : out.positions) kept[both] += inPatch(p);
+    }
+    CHECK_EQ(kept[0], kept[1]);
+
+    for (int column : {1, 2}) {  // a flat sheet with dots of colour in one column
+        Mesh sheet = symmetricRelief(10, 40, true, [](double, double) { return 0.0; });
+        const int ci = sheet.requireAttribute(attr::kColor, 4);
+        auto dotted = [&](Vec3 p) { return p.x == Real(column) && int(p.y) % 4 == 2; };
+        for (Index c = 0; c < sheet.indices.size(); ++c) {
+            Real* rgba = sheet.corner[size_t(ci)].at(c / 3, c % 3);
+            for (int k = 0; k < 4; ++k) rgba[k] = k == 3 || (k == 0 && dotted(sheet.positions[sheet.indices[c]])) ? Real(1) : Real(0);
+        }
+        SimplifySettings ss;
+        ss.triangleRatio = Real(0.3);
+        ss.colorImportance = Real(1);
+        ss.symmetry.keep = true;
+        ss.symmetry.autoDetect = false;
+        ss.symmetry.axis = 0;
+        Mesh out;
+        simplify(sheet, out, ss);
+        size_t dots = 0;
+        for (const Vec3& p : out.positions) dots += dotted(p);
+        CHECK_MSG(dots >= 5, std::to_string(dots) + " dots left in column " + std::to_string(column));
+    }
+}
+
+// Locks on one side hold the partners too, but only while the model stays symmetric.
+OPTIMA_TEST(pipeline, giving_up_symmetry_releases_the_partners_of_locked_vertices) {
+    const Mesh m = symmetricRelief(20, 40, true, waves);
+    VertexInfluence locks;
+    locks.locks.assign(m.vertexCount(), 0);
+    for (Index i = 0, k = 0; i < m.vertexCount(); ++i) {
+        if (m.positions[i].x > 0 && ++k % 10 == 0) locks.locks[i] = 1;
+    }
+    SimplifySettings ss;
+    ss.useTriangleRatio = false;
+    ss.useTriangleCount = true;
+    ss.triangleCount = 200;
+    ss.symmetry.keep = true;
+    ss.symmetry.autoDetect = false;
+    ss.symmetry.axis = 0;
+    Mesh out;
+    const SimplifyResult r = simplify(m, out, ss, &locks);
+    CHECK_MSG(out.triangleCount() <= 200, std::to_string(out.triangleCount()) + " triangles");
+    CHECK(!r.symmetryKept);
+    size_t held = 0, locked = 0;
+    for (Index v = 0; v < out.vertexCount(); ++v) held += locks.locks[r.origin[v]] && out.positions[v] == m.positions[r.origin[v]];
+    for (uint8_t l : locks.locks) locked += l;
+    CHECK_EQ(held, locked);
+}
+
 // Positions are symmetric within the tolerance only, and vertices repeat along a seam or have no
 // counterpart at all: original positions and locks stay exact, and the result tells the truth.
 OPTIMA_TEST(pipeline, symmetry_is_honest_about_imperfect_models) {
@@ -1227,4 +1486,39 @@ OPTIMA_TEST(pipeline, displacement_of_a_two_sided_card_has_one_sign) {
         img.texelClamped(i % 64, i / 64, &px);
         CHECK_NEAR(px, 1, 1e-3);
     }
+}
+
+// "Locked" is a promise: whatever else goes, the vertex stays, at its exact place.
+OPTIMA_TEST(pipeline, locked_vertices_survive_every_reduction) {
+    size_t lost = 0, runs = 0;
+    for (uint32_t seed = 0; seed < 120; ++seed) {
+        Mesh m = seed % 3 == 0 ? makeDenseSphere(6, 8, Real(1)) : symmetricRelief(3 + int(seed % 4), 5 + int(seed % 5), seed % 2 == 0, waves);
+        if (seed % 3 == 2) {  // loose flakes next to the rest
+            for (Index k = 0; k < 4; ++k) {
+                const Index a = m.addVertex({Real(20 + k), 0, 0}), b = m.addVertex({Real(20 + k), 1, 0});
+                m.addTriangle(a, b, m.addVertex({Real(20 + k), 0, 1}));
+            }
+        }
+        VertexInfluence influence;
+        influence.locks.assign(m.vertexCount(), 0);
+        for (Index i = 0; i < m.vertexCount(); ++i) influence.locks[i] = ((i + seed) * 2654435761u >> 16) % 6 == 0;
+        for (int mode = 0; mode < 4; ++mode) {
+            for (Placement placement : {Placement::Optimal, Placement::OriginalVertices}) {
+                SimplifySettings ss;
+                ss.triangleRatio = Real(0.02);
+                ss.preserveBoundary = mode % 2 == 1;
+                ss.symmetry.keep = mode >= 2;
+                ss.symmetry.autoDetect = false;
+                ss.symmetry.axis = 0;
+                ss.placement = placement;
+                Mesh out;
+                const SimplifyResult r = simplify(m, out, ss, &influence);
+                std::vector<uint8_t> present(m.vertexCount(), 0);
+                for (Index v = 0; v < out.vertexCount(); ++v) present[r.origin[v]] = out.positions[v] == m.positions[r.origin[v]];
+                for (Index i = 0; i < m.vertexCount(); ++i) lost += influence.locks[i] && !present[i];
+                ++runs;
+            }
+        }
+    }
+    CHECK_MSG(lost == 0, std::to_string(lost) + " locked vertices lost in " + std::to_string(runs) + " runs");
 }
