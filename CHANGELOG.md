@@ -9,6 +9,12 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
 - `VERSION` is the one place that states the version. Builds, packages, exported files and releases read it;
   `scripts/version.py <new>` changes it everywhere, and CI checks that nothing disagrees.
 
+### Changed
+
+- **bytes** `--symmetry` gives exactly symmetric results: no vertex is left without its mirrored partner (v0.1.0:
+  23 to 59 on a head of 251,904 triangles). Locks, original positions and edges beside the mirror plane are
+  respected. `SimplifyResult::symmetryKept` and a note say when the model was not symmetric enough.
+
 ## 0.1.0 (2026-12-17)
 
 First release: simplification, remeshing, atlases, bakes, LOD chains, JSON pipelines, OBJ, PLY, STL,

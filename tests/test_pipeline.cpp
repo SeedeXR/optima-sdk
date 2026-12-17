@@ -795,3 +795,172 @@ OPTIMA_TEST(pipeline, remeshing_without_hole_filling_keeps_narrow_gaps_open) {
         CHECK(q.raycast({Real(i % 2) + Real(0.13), Real(i) + Real(0.07), 20}, {0, 0, -1}, hit));
     }
 }
+
+namespace {
+/// A height field over [-half, half] x [0, depth], exactly symmetric about x = 0. With `mirrorDiagonals`
+/// the triangles are symmetric too; without, only the positions are, as in most exported grids.
+Mesh symmetricRelief(int half, int depth, bool mirrorDiagonals, double (*height)(double, double)) {
+    Mesh m;
+    const Index w = Index(2 * half + 1);
+    for (int y = 0; y <= depth; ++y) {
+        for (int x = -half; x <= half; ++x) m.addVertex({Real(x), Real(y), Real(height(std::abs(x), y))});
+    }
+    for (Index y = 0; y < Index(depth); ++y) {
+        for (Index x = 0; x + 1 < w; ++x) {
+            const Index a = y * w + x, b = a + 1, c = a + w + 1, d = a + w;
+            if (x < Index(half) || !mirrorDiagonals) { m.addTriangle(a, b, c); m.addTriangle(a, c, d); }
+            else { m.addTriangle(a, b, d); m.addTriangle(b, c, d); }
+        }
+    }
+    return m;
+}
+
+size_t verticesWithoutPartner(const Mesh& m, Real tolerance) {
+    size_t lonely = 0;
+    for (const Vec3& p : m.positions) {
+        Real best = std::numeric_limits<Real>::infinity();
+        for (const Vec3& q : m.positions) best = std::min(best, distance(q, Vec3{-p.x, p.y, p.z}));
+        lonely += best > tolerance;
+    }
+    return lonely;
+}
+
+double waves(double x, double y) { return 1.2 * fp::sin(x * x * 0.09) * fp::cos(y * 0.5); }
+double ridge(double x, double) { return x <= 1 ? 1.0 : 0.0; }
+}  // namespace
+
+OPTIMA_TEST(pipeline, symmetry_leaves_no_vertex_without_a_partner) {
+    for (bool mirrorDiagonals : {true, false}) {
+        const Mesh m = symmetricRelief(20, 40, mirrorDiagonals, waves);
+        for (Real ratio : {Real(0.5), Real(0.25), Real(0.1), Real(0.04)}) {
+            for (Placement placement : {Placement::Optimal, Placement::OriginalVertices}) {
+                SimplifySettings ss;
+                ss.triangleRatio = ratio;
+                ss.placement = placement;
+                ss.symmetry.keep = true;
+                Mesh out;
+                const auto r = simplify(m, out, ss);
+                const std::string where = " at ratio " + std::to_string(ratio) + (mirrorDiagonals ? "" : ", one diagonal direction");
+                CHECK_MSG(r.trianglesAfter <= ss.triangleTarget(m), std::to_string(r.trianglesAfter) + " triangles" + where);
+                if (mirrorDiagonals) CHECK_MSG(r.symmetryKept, "gave up symmetry" + where);
+                const size_t lonely = verticesWithoutPartner(out, Real(1e-4));
+                if (r.symmetryKept) CHECK_MSG(lonely == 0, std::to_string(lonely) + " vertices without partner" + where);
+                CHECK_EQ(computeStats(out).nonManifoldEdges, size_t(0));
+                if (placement == Placement::OriginalVertices) {
+                    for (Index i = 0; i < out.vertexCount(); ++i) CHECK(out.positions[i] == m.positions[r.origin[i]]);
+                }
+            }
+        }
+    }
+}
+
+OPTIMA_TEST(pipeline, symmetry_keeps_creases_beside_the_mirror_plane) {
+    const Mesh m = symmetricRelief(6, 12, true, ridge);  // a flat-topped ridge two cells wide
+    SimplifySettings ss;
+    ss.triangleRatio = Real(0.15);
+    ss.symmetry.keep = true;
+    Mesh out;
+    simplify(m, out, ss);
+    MeshQuery q;
+    q.build(out);
+    for (int y = 1; y < 12; ++y) {
+        for (Real x : {Real(-0.9), Real(0.9)}) {
+            CHECK_MSG(q.distanceToPoint({x, Real(y), 1}) < Real(0.02), "the edge of the ridge moved");
+        }
+    }
+}
+
+// No column of vertices on the plane: edges cross it, and collapse onto it.
+OPTIMA_TEST(pipeline, symmetry_holds_where_edges_cross_the_plane) {
+    for (Real ratio : {Real(0.5), Real(0.25), Real(0.1), Real(0.04)}) {
+        const Index w = 40, d = 40;
+        Mesh m;
+        for (Index y = 0; y <= d; ++y) {
+            for (Index x = 0; x < w; ++x) m.addVertex({Real(x) - Real(19.5), Real(y), Real(waves(std::fabs(x - 19.5), y))});
+        }
+        for (Index y = 0; y < d; ++y) {
+            for (Index x = 0; x + 1 < w; ++x) {
+                const Index a = y * w + x, b = a + 1, c = a + w + 1, e = a + w;
+                if (x < w / 2) { m.addTriangle(a, b, c); m.addTriangle(a, c, e); }
+                else { m.addTriangle(a, b, e); m.addTriangle(b, c, e); }
+            }
+        }
+        SimplifySettings ss;
+        ss.triangleRatio = ratio;
+        ss.symmetry.keep = true;
+        Mesh out;
+        const auto r = simplify(m, out, ss);
+        if (r.symmetryKept) CHECK_EQ(verticesWithoutPartner(out, Real(1e-4)), size_t(0));
+    }
+}
+
+// Positions are symmetric within the tolerance only, and vertices repeat along a seam or have no
+// counterpart at all: original positions and locks stay exact, and the result tells the truth.
+OPTIMA_TEST(pipeline, symmetry_is_honest_about_imperfect_models) {
+    Mesh rough = symmetricRelief(10, 20, true, waves);
+    Random rng(9);
+    for (Vec3& p : rough.positions) p.x += rng.range(Real(-0.0005), Real(0.0005)) + Real(0.1);
+    VertexInfluence influence;
+    influence.locks.assign(rough.vertexCount(), 0);
+    for (int i = 0; i < 10; ++i) influence.locks[rng.below(rough.vertexCount())] = 1;
+    for (Placement placement : {Placement::Optimal, Placement::OriginalVertices}) {
+        SimplifySettings ss;
+        ss.triangleRatio = Real(0.2);
+        ss.placement = placement;
+        ss.symmetry.keep = true;
+        ss.symmetry.tolerance = Real(1e-4);
+        Mesh out;
+        const auto r = simplify(rough, out, ss, &influence);
+        for (Index i = 0; i < out.vertexCount(); ++i) {
+            const Index from = r.origin[i];
+            if (placement == Placement::OriginalVertices || influence.locks[from]) CHECK(out.positions[i] == rough.positions[from]);
+        }
+    }
+
+    const Mesh relief = symmetricRelief(20, 40, true, waves);
+    SimplifySettings ss;
+    ss.triangleRatio = Real(0.3);
+    ss.symmetry.keep = true;
+    ss.symmetry.autoDetect = false;
+    ss.symmetry.axis = 0;
+    ss.symmetry.offset = 7;  // most vertices have nothing on the other side of this plane
+    Mesh out;
+    CHECK(!simplify(relief, out, ss).symmetryKept);
+}
+
+OPTIMA_TEST(pipeline, symmetry_respects_locks_on_either_side) {
+    const Mesh m = symmetricRelief(10, 20, true, waves);
+    VertexInfluence influence;
+    influence.locks.assign(m.vertexCount(), 0);
+    Random rng(3);
+    std::vector<Index> locked;
+    for (int i = 0; i < 12; ++i) {
+        locked.push_back(rng.below(m.vertexCount()));
+        influence.locks[locked.back()] = 1;
+    }
+    SimplifySettings ss;
+    ss.triangleRatio = Real(0.1);
+    ss.symmetry.keep = true;
+    Mesh out;
+    simplify(m, out, ss, &influence);
+    for (Index v : locked) {
+        CHECK(std::find(out.positions.begin(), out.positions.end(), m.positions[v]) != out.positions.end());
+    }
+    CHECK_EQ(verticesWithoutPartner(out, Real(1e-4)), size_t(0));
+}
+
+OPTIMA_TEST(pipeline, partly_symmetric_models_still_reach_the_target) {
+    Mesh m = symmetricRelief(20, 40, true, waves);
+    for (Vec3& p : m.positions) {
+        if (p.x > 8 && p.y > 20) p.z += Real(fp::sin(p.x * 1.7 + p.y));  // one corner has no counterpart
+    }
+    SimplifySettings ss;
+    ss.triangleRatio = Real(0.05);
+    ss.symmetry.keep = true;
+    ss.symmetry.autoDetect = false;
+    ss.symmetry.axis = 0;
+    Mesh out;
+    const auto r = simplify(m, out, ss);
+    CHECK(r.trianglesAfter <= ss.triangleTarget(m));
+    CHECK_EQ(computeStats(out).nonManifoldEdges, size_t(0));
+}

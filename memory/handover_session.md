@@ -16,6 +16,7 @@ Items in `todo.md` are approved, including those that change output bytes; each 
 | Time | What |
 |---|---|
 | 09:57:20 | `VERSION` file, `scripts/version.py`; `main` is 0.2.0 |
+| 10:05:14 | R11: `--symmetry` leaves no vertex without a partner; everything else keeps its bytes |
 
 ---
 

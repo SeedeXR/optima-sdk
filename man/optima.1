@@ -146,7 +146,10 @@ Faster, but an average: it can miss a large error in one place.
 .It Fl -original-verts
 Keep vertices at their original positions instead of placing them optimally.
 .It Fl -symmetry
-Detect the best axis-aligned mirror plane through the centre and collapse mirrored edges in pairs.
+Detect the best axis-aligned mirror plane through the centre and reduce both
+halves alike, so that every vertex keeps its mirrored partner.
+When the model is not symmetric enough for the requested triangle count, the
+count goes first, and a note on standard error says so.
 .It Fl -no-boundary
 Do not protect open boundaries.
 .El

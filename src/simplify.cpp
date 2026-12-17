@@ -331,7 +331,16 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
             symOffset = settings.symmetry.offset;
             buildMirrorFor(symAxis, symOffset, mirrorVert);
         }
+        // Only mutual partners count. From here on a vertex and its partner live, move and go together;
+        // a vertex that is its own partner lies on the mirror plane and stays there.
+        const std::vector<Index> nearest = mirrorVert;
+        for (Index i = 0; i < vCount; ++i) {
+            const Index m = nearest[i];
+            if (m == kInvalidIndex || nearest[m] != i) mirrorVert[i] = kInvalidIndex;
+            else if (vLocked[i]) vLocked[m] = 1;
+        }
     }
+    auto onPlane = [&](Index i) { return symAxis >= 0 && mirrorVert[i] == i; };
 
     // Edge registry + Lean-verified PriorityQueue with reusable edge IDs.
     std::vector<EdgeRec> edges;
@@ -411,49 +420,60 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
             return false;
         }
         Quadric Q = quad[u] + quad[v];
-        Vec3 pu = pos[u], pv = pos[v];
-        Vec3 mid = (pu + pv) * Real(0.5);
-        double edgeLen = double(length(pv - pu));
-        double edgeLen2 = edgeLen * edgeLen;
+        const Vec3 pu = pos[u], pv = pos[v];
+        const double edgeLen = double(length(pv - pu)), edgeLen2 = edgeLen * edgeLen;
 
+        // The position is free, or bound to the mirror plane, or to one of the two vertices.
         er.keepSecond = false;
-        if (vLocked[u]) {
-            er.targetPos = pu;
-            er.cost = std::max(0.0, Q.error(pu));
-        } else if (vLocked[v]) {
-            er.targetPos = pv;
-            er.keepSecond = true;
-            er.cost = std::max(0.0, Q.error(pv));
-        } else if (settings.placement == Placement::OriginalVertices) {
-            double eu = std::max(0.0, Q.error(pu));
-            double ev = std::max(0.0, Q.error(pv));
-            if (ev < eu) {
-                er.targetPos = pv;
-                er.keepSecond = true;
-                er.cost = ev;
-            } else {
-                er.targetPos = pu;
-                er.cost = eu;
+        bool toPlane = false, keepFirst = vLocked[u], keepSecond = vLocked[v];
+        if (symAxis >= 0 && (mirrorVert[u] != kInvalidIndex || mirrorVert[v] != kInvalidIndex)) {
+            if (mirrorVert[u] == kInvalidIndex || mirrorVert[v] == kInvalidIndex) return false;  // would lose a partner
+            const bool crossing = mirrorVert[u] == v;
+            if (onPlane(u) != onPlane(v)) {  // the partner comes along, and the vertex on the plane stays
+                const Index off = onPlane(u) ? v : u;
+                if (vLocked[off]) return false;
+                Q += quad[mirrorVert[off]];
+                er.keepSecond = onPlane(v);
+            } else if (crossing && (vLocked[u] || settings.placement == Placement::OriginalVertices)) {
+                return false;  // the two can only meet between their positions
             }
+            toPlane = crossing || onPlane(u) || onPlane(v);
+            if (settings.placement == Placement::OriginalVertices && onPlane(u) != onPlane(v)) {
+                keepFirst = onPlane(u);
+                keepSecond = onPlane(v);
+            }
+        }
+        auto errorAt = [&](Vec3 p) { return std::max(0.0, Q.error(p)); };
+        if (keepFirst || keepSecond) {
+            er.keepSecond = keepSecond;
+            er.targetPos = keepSecond ? pv : pu;
+            er.cost = errorAt(er.targetPos);
+        } else if (settings.placement == Placement::OriginalVertices) {
+            er.keepSecond = errorAt(pv) < errorAt(pu);
+            er.targetPos = er.keepSecond ? pv : pu;
+            er.cost = errorAt(er.targetPos);
         } else {
-            Vec3 bestP = mid;
-            double bestE = std::max(0.0, Q.error(mid));
-            double eu = std::max(0.0, Q.error(pu));
-            double ev = std::max(0.0, Q.error(pv));
-            if (eu < bestE) { bestE = eu; bestP = pu; }
-            if (ev < bestE) { bestE = ev; bestP = pv; }
-
+            auto bound = [&](Vec3 p) {
+                if (toPlane) p[symAxis] = symOffset;
+                return p;
+            };
+            const Vec3 mid = bound((pu + pv) * Real(0.5));
+            er.targetPos = mid;
+            er.cost = errorAt(mid);
+            for (const Vec3 p : {bound(pu), bound(pv)}) {
+                const double e = errorAt(p);
+                if (e < er.cost) { er.cost = e; er.targetPos = p; }
+            }
             Vec3 opt;
             if (Q.minimum(opt)) {
-                double eOpt = std::max(0.0, Q.error(opt));
-                double distMid = double(length(opt - mid));
-                if (eOpt <= bestE + 1e-12 && distMid <= std::max(2.0 * edgeLen, 1e-4 * double(diag))) {
-                    bestE = eOpt;
-                    bestP = opt;
+                opt = bound(opt);
+                const double eOpt = errorAt(opt);
+                const double distMid = double(length(opt - mid));
+                if (eOpt <= er.cost + 1e-12 && distMid <= std::max(2.0 * edgeLen, 1e-4 * double(diag))) {
+                    er.cost = eOpt;
+                    er.targetPos = opt;
                 }
             }
-            er.targetPos = bestP;
-            er.cost = bestE;
         }
 
         // A collapse is free when it changes nothing: the target lies within a millionth of the model (the
@@ -695,6 +715,87 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
         for (const auto& [vertex, triangle] : after.holders) held[triangle].push_back(vertex);
     };
 
+    // Whether two collapses may happen together, judged on the triangles around them before and after:
+    // the outline must stay, every inner edge keep two triangles, the number of holes not change, and
+    // nothing flip. One after the other would not do, because the first can make the second invalid.
+    auto pairIsValid = [&](const Move& first, const Move& second) -> bool {
+        std::vector<Index> region;
+        for (Index c : {first.u, first.v, second.u, second.v}) {
+            for (Index t : vTris[c]) {
+                if (tris[t].alive) region.push_back(t);
+            }
+        }
+        std::sort(region.begin(), region.end());
+        region.erase(std::unique(region.begin(), region.end()), region.end());
+        auto endOf = [&](Index x) {
+            for (const Move* m : {&first, &second}) {
+                if (x == m->v) x = m->u;
+            }
+            return x;
+        };
+        std::vector<uint64_t> edgesBefore, edgesAfter, outline, outlineAfter;
+        std::vector<Index> cornersBefore, cornersAfter;
+        std::vector<std::array<Index, 3>> faces;
+        for (Index t : region) {
+            const Index* x = tris[t].v;
+            const Index y[3] = {endOf(x[0]), endOf(x[1]), endOf(x[2])};
+            const bool vanishes = y[0] == y[1] || y[1] == y[2] || y[2] == y[0];
+            Vec3 p[3];
+            for (int k = 0; k < 3; ++k) {
+                edgesBefore.push_back(edgeKey(x[k], x[(k + 1) % 3]));
+                cornersBefore.push_back(x[k]);
+                if (vanishes) continue;
+                edgesAfter.push_back(edgeKey(y[k], y[(k + 1) % 3]));
+                cornersAfter.push_back(y[k]);
+                p[k] = y[k] == second.u ? second.target : (y[k] == first.u ? first.target : pos[y[k]]);
+            }
+            if (vanishes) continue;
+            const Vec3 n = triangleNormal(p[0], p[1], p[2]);
+            const Real len = length(n);
+            if (len <= Real(1e-18) * diag * diag || dot(n / len, tris[t].normal) < Real(0.15)) return false;
+            std::array<Index, 3> face{y[0], y[1], y[2]};
+            std::sort(face.begin(), face.end());
+            faces.push_back(face);
+        }
+        std::sort(faces.begin(), faces.end());
+        if (std::adjacent_find(faces.begin(), faces.end()) != faces.end()) return false;
+
+        // Leaves each edge once and collects those used once; false when one is used more than twice.
+        auto reduce = [](std::vector<uint64_t>& all, std::vector<uint64_t>& once) {
+            std::sort(all.begin(), all.end());
+            size_t kept = 0;
+            for (size_t i = 0, n = 0; i < all.size(); i += n) {
+                for (n = 1; i + n < all.size() && all[i + n] == all[i];) ++n;
+                if (n > 2) return false;
+                if (n == 1) once.push_back(all[i]);
+                all[kept++] = all[i];
+            }
+            all.resize(kept);
+            return true;
+        };
+        if (!reduce(edgesBefore, outline) || !reduce(edgesAfter, outlineAfter)) return false;
+        for (const Move* m : {&first, &second}) {  // two boundaries only meet along a boundary edge
+            if (settings.preserveBoundary && vBoundary[m->u] && vBoundary[m->v] &&
+                !std::binary_search(outline.begin(), outline.end(), edgeKey(m->u, m->v))) return false;
+        }
+        // Two boundaries must not be joined through an inner vertex on the plane either.
+        if (settings.preserveBoundary && first.u == second.u && vBoundary[first.v] && vBoundary[second.v] &&
+            !vBoundary[first.u]) return false;
+        std::vector<uint64_t> expected;
+        for (uint64_t e : outline) {
+            const Index a = endOf(Index(e >> 32)), b = endOf(Index(e & 0xFFFFFFFFu));
+            if (a != b) expected.push_back(edgeKey(a, b));
+        }
+        std::sort(expected.begin(), expected.end());
+        if (expected != outlineAfter) return false;
+        auto count = [](std::vector<Index>& all) {
+            std::sort(all.begin(), all.end());
+            return (long long)(std::unique(all.begin(), all.end()) - all.begin());
+        };
+        return count(cornersBefore) - (long long)edgesBefore.size() + (long long)region.size() ==
+               count(cornersAfter) - (long long)edgesAfter.size() + (long long)faces.size();
+    };
+
     auto applyCollapse = [&](Index u, Index v, Vec3 newPos) {
         pos[u] = newPos;
         quad[u] += quad[v];
@@ -786,9 +887,21 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
         return countMet && !hasDevStop;
     };
 
+    bool allPaired = true;  // false once a vertex without a partner has gone on its own
     uint32_t poppedId = 0;
     uint64_t poppedKey = 0;
-    while (!shouldStop() && pq.pop(poppedId, poppedKey)) {
+    auto nextEdge = [&]() -> bool {
+        if (pq.pop(poppedId, poppedKey)) return true;
+        // Parts without a counterpart, or triangulated differently on the two sides, cannot be reduced in
+        // pairs. When a triangle count was asked for, it goes before symmetry, and the result says so.
+        if (symAxis < 0 || !hasCountStop || hasDevStop) return false;
+        symAxis = -1;
+        for (Index eid = 0; eid < edges.size(); ++eid) {
+            if (edges[eid].alive && evaluateEdge(edges[eid])) pq.push(eid, priorityKeyOf(edges[eid].cost));
+        }
+        return pq.pop(poppedId, poppedKey);
+    };
+    while (!shouldStop() && nextEdge()) {
         (void)poppedKey;
         if (poppedId >= edges.size() || !edges[poppedId].alive) continue;
         const EdgeRec er = edges[poppedId];
@@ -800,58 +913,43 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
             continue;
         }
 
-        Vec3 targetP = er.targetPos;
-        if (!checkCollapseValid(u, v, targetP)) {
+        const Move move{u, v, er.targetPos};
+        Move partner = move;
+        const bool paired = symAxis >= 0 && mirrorVert[v] != kInvalidIndex && mirrorVert[v] != v && mirrorVert[v] != u;
+        if (paired) {
+            partner = {mirrorVert[u], mirrorVert[v], er.targetPos};
+            if (vLocked[u] || settings.placement == Placement::OriginalVertices) partner.target = pos[partner.u];
+            else partner.target[symAxis] = Real(2) * symOffset - er.targetPos[symAxis];
+            if (!edgeMap.count(edgeKey(partner.u, partner.v)) || !pairIsValid(move, partner)) {
+                ++res.rejectedByValidity;
+                continue;
+            }
+        } else if (!checkCollapseValid(u, v, move.target)) {
             ++res.rejectedByValidity;
             continue;
         }
 
-        // Optional symmetric companion collapse.
-        Index mu = kInvalidIndex, mv = kInvalidIndex;
-        Vec3 mTargetP = targetP;
-        bool doSym = false;
-        if (symAxis >= 0 && mirrorVert[u] != kInvalidIndex && mirrorVert[v] != kInvalidIndex) {
-            mu = mirrorVert[u];
-            mv = mirrorVert[v];
-            if (mv == v && mu != u) {  // would pull a vertex off the symmetry plane to one side
-                ++res.rejectedByValidity;
-                continue;
-            }
-            if (mu == u && mv == v) {
-                // Edge lies on symmetry plane: clamp target onto symmetry plane.
-                targetP[symAxis] = symOffset;
-            } else if (mu != mv && vAlive[mu] && vAlive[mv] &&
-                       !(mu == v && mv == u) && !vLocked[mv]) {
-                mTargetP[symAxis] = Real(2) * symOffset - targetP[symAxis];
-                doSym = edgeMap.count(edgeKey(mu, mv)) && checkCollapseValid(mu, mv, mTargetP);
-            }
-        }
-
-        Handover alone, together;
-        const Real dev = measureDeviation({{u, v, targetP}}, alone);
-        Real pairDev = dev;
-        if (hasDevStop && doSym && dev <= devLimit) {
-            pairDev = measureDeviation({{u, v, targetP}, {mu, mv, mTargetP}}, together);
-        }
-        if (hasDevStop && std::max(dev, pairDev) > devLimit) {  // both or neither, or symmetry is lost
+        Handover after;
+        const Real dev = paired ? measureDeviation({move, partner}, after) : measureDeviation({move}, after);
+        if (hasDevStop && dev > devLimit) {
             ++res.rejectedByDeviation;
             continue;
         }
+        res.maxDeviation = std::max(res.maxDeviation, dev);
 
-        applyCollapse(u, v, targetP);
-        ++res.collapses;
-        if (doSym && vAlive[mu] && vAlive[mv] && mu != mv && checkCollapseValid(mu, mv, mTargetP)) {
-            applyCollapse(mu, mv, mTargetP);
-            ++res.collapses;
-            if (hasDevStop) {
-                takeOver(together);
-                res.maxDeviation = std::max(res.maxDeviation, pairDev);
-            }
-        } else {
-            takeOver(alone);
-            res.maxDeviation = std::max(res.maxDeviation, dev);
+        if (symAxis >= 0) {  // before the edges around u get their new cost
+            if (mirrorVert[u] == v) mirrorVert[u] = u;
+            allPaired = allPaired && mirrorVert[v] != kInvalidIndex;
         }
+        applyCollapse(u, v, move.target);
+        ++res.collapses;
+        if (paired) {
+            applyCollapse(partner.u, partner.v, partner.target);
+            ++res.collapses;
+        }
+        takeOver(after);
     }
+    res.symmetryKept = symAxis >= 0 && allPaired;
 
     if (hasDevStop && res.rejectedByDeviation > 0 && (!hasCountStop || liveTris > triTarget)) {
         res.deviationStopped = true;

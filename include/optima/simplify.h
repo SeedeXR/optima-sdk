@@ -78,6 +78,7 @@ struct SimplifyResult {
     size_t collapses = 0, rejectedByValidity = 0, rejectedByDeviation = 0, rejectedByLock = 0;
     Real maxDeviation = Real(0);      ///< largest measured deviation among applied collapses
     bool deviationStopped = false;    ///< stopped because every remaining collapse exceeds the limit
+    bool symmetryKept = false;        ///< symmetry was asked for, found, and held to the end
     double seconds = 0;
     const char* queueImplementation = "";  ///< heap that ordered the collapses ("lean-verified" or "native")
     std::vector<Index> origin;        ///< per output vertex: the input vertex it descends from

@@ -311,6 +311,9 @@ int run(int argc, char** argv) {
         MeshSaveOptions mso; mso.materials = info.materials;
         if (!saveMeshFile(outPath, out, mso, err)) { std::cerr << err << "\n"; return 1; }
         noteMissedTarget(r, ss.triangleTarget(m));
+        if (ss.symmetry.keep && !r.symmetryKept) {
+            std::cerr << "note: the result is not symmetric: the model is not, or only with more triangles\n";
+        }
         std::cout << "simplified: " << r.trianglesBefore << " -> " << r.trianglesAfter
                   << " tris (collapses=" << r.collapses << ", maxDev=" << r.maxDeviation
                   << ", " << r.seconds << " s, queue=" << r.queueImplementation << ")\n";
