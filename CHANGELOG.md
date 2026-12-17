@@ -2,18 +2,19 @@
 
 Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
 
-## 0.2.0 (unreleased)
+## 0.2.0 (2026-12-17)
+
+The first version to use: 0.1.0 tears the textures of reduced models. Most outputs differ from it.
 
 ### Added
 
 - FBX files, read and written with materials and images, in builds with the FBX SDK of Autodesk (`OPTIMA_FBX_SDK`). The
   releases do not contain it.
-- `simplify` and `lod` print what changed: distance both ways, shading normals, slip of the texture and the area left
 - **bytes** Leaves and other small open parts (64 or more of at most 8 triangles) are kept or dropped whole, evenly spread,
   and enlarged to the area of all; trunk and branches get their share of the triangles. A tree at 10% used to keep a
   fifth of its leaf area, in halves, and 6 of 1,920 triangles of its trunk. Panes, tiles, letters and decals, which lie
   like their neighbours, keep their size. `--no-cards` turns it off (pipelines: `keepCardArea`).
-- `simplify` and `lod` print what changed: distance, shading normals, slip of the texture and the area left
+- `simplify` and `lod` print what changed: distance both ways, shading normals, slip of the texture and the area left
   (`measureChange`, and `change` in the reports of pipelines). Distance alone misses a torn texture or a tree without leaves.
 - Materials of glTF files keep everything: colours, textures, images, samplers, two-sidedness, transparency and extensions,
   byte for byte, and the second set of texture coordinates (`GltfAppearance`). Only names used to survive, so reduced
@@ -30,7 +31,7 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
   two vertices. At equal triangle count, on five models: 22% less mean distance to the original, 10 to 25 times less
   slip of the texture, half the error of normals, and a quarter to a third of the vertices in an engine. Texture seams
   are held lightly, because models are full of them: at 10% they drift by up to 0.4% of the size of their island, at 1%
-  by up to 3%. On textured models this takes a quarter to a third more time, which is about as long as v0.1.0.
+  by up to 3%. A textured model of a million triangles takes about 6% longer than with v0.1.0.
 - **bytes** Normals that come with a model are kept (`recomputeNormals` is now false by default), so shallow edges stay
   sharp. Steps of less than ten degrees, as on dense models shaded flat, become smooth. Corners and models without normals
   get computed ones.
@@ -95,6 +96,7 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
   used to.
 - **bytes** Thin fins, wings and blades no longer vanish in one step when few triangles are left. The tip could slide to the
   root inside the plane of the fin at hardly any cost; a collapse now also pays for the surface that it takes away.
+  When almost nothing else is left to remove, they still go.
 
 ## 0.1.0 (2026-12-17)
 
