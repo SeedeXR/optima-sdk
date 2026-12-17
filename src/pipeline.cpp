@@ -121,6 +121,7 @@ PipelineRunResult runPipeline(const Json& spec, const std::string& baseDir) {
                     ss.onScreenSize = uint32_t(st.getNumber("onScreenSize", 200));
                 }
                 ss.preserveBoundary = st.getBool("preserveBoundary", true);
+                ss.keepCardArea = st.getBool("keepCardArea", true);
                 ss.recomputeNormals = st.getBool("recomputeNormals", false);
                 if (st.getString("deviationMode", empty) == "quadric") {
                     ss.deviationMode = DeviationMode::QuadricEstimate;
@@ -308,6 +309,7 @@ PipelineRunResult runPipeline(const Json& spec, const std::string& baseDir) {
                         outPaths.push_back(resolvePath(baseDir, lv.getString("output", empty)));
                     }
                     SimplifySettings base;
+                    base.keepCardArea = st.getBool("keepCardArea", true);
                     auto outs = buildLodChain(current, base, levels);
                     Json lvArr = Json::array();
                     for (size_t i = 0; i < outs.size(); ++i) {

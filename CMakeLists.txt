@@ -98,6 +98,7 @@ set(OPTIMA_SOURCES
     src/simplify.cpp
     src/remesh.cpp
     src/atlas.cpp
+    src/cards.cpp
     src/unwrap.cpp
     src/bake.cpp
     src/report.cpp

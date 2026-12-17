@@ -138,7 +138,7 @@ void forEachPoint(const Mesh& m, double wholeArea, Index samples, const Fn& fn) 
 std::string shortNumber(double value) {
     int decimals = 0;
     for (double x = value; x > 0 && x < 10 && decimals < 4; x *= 10) ++decimals;
-    if (value >= 10 && value < 100) decimals = 1;
+    if (value >= 10 && value < 99.95) decimals = 1;
     std::ostringstream text;
     text.imbue(std::locale::classic());
     text << std::fixed << std::setprecision(decimals) << value;

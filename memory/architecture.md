@@ -36,6 +36,7 @@ in the files named on the command line.
 | `simplify.cpp` | `simplify.h` | Quadric edge collapse | mesh, spatial, report |
 | `remesh.cpp` | `simplify.h` | Voxel remeshing, then reduction; interior removal on the same grid | spatial, simplify |
 | `atlas.cpp` | `bake.h` | Charts, stretch, packing | mesh |
+| `cards.cpp` | `cards.h` (internal) | Finds leaf cards, keeps some and enlarges them | mesh |
 | `flat_map.h` | internal | Hash map in one array for the simplifier | |
 | `bake.cpp` | `bake.h` | Texel mapping, normal, AO and colour bakes, LOD chains | spatial, image, simplify |
 | `image.cpp` | `image.h` | PNG, TGA, BMP, deflate and inflate | - |

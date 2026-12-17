@@ -28,6 +28,7 @@
 .Op Fl -original-verts
 .Op Fl -symmetry
 .Op Fl -no-boundary
+.Op Fl -no-cards
 .Nm
 .Cm remesh
 .Ar mesh
@@ -150,12 +151,19 @@ Faster, but an average: it can miss a large error in one place.
 .It Fl -original-verts
 Keep vertices at their original positions instead of placing them optimally.
 .It Fl -symmetry
-Detect the best axis-aligned mirror plane through the centre and reduce both
+Detect the best axis-aligned mirror plane and reduce both
 halves alike, so that every vertex keeps its mirrored partner.
 When the model is not symmetric enough for the requested triangle count, the
 count goes first, and a note on standard error says so.
 .It Fl -no-boundary
 Do not protect open boundaries.
+.It Fl -no-cards
+Reduce many small open parts, such as the leaves of a tree, like everything else.
+By default, 64 or more of them that point in all directions are kept or dropped whole and
+spread evenly, and those that stay are enlarged to the area of all, so that the tree stays
+dense.
+Parts that lie like their neighbours, such as window panes, tiles and decals, are not
+treated in this way.
 .El
 .It Cm remesh Ar mesh Fl o Ar out
 Build a new closed surface around the mesh from voxels, then reduce it.
@@ -361,6 +369,8 @@ true,
 0.5 when no target is given,
 .Cm triangleCount , maxDeviation , onScreenSize ,
 .Cm preserveBoundary
+true,
+.Cm keepCardArea
 true,
 .Cm recomputeNormals
 false: normals the mesh came with are kept,

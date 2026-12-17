@@ -60,6 +60,11 @@ struct SimplifySettings {
     bool recomputeNormals = false;
     Real hardAngleDegrees = Real(60);
     bool respectVertexLocks = true;
+    /// Many small open parts that point everywhere (64 or more of at most 8 triangles: the leaves of a tree) are kept or
+    /// dropped as a whole, evenly spread, and enlarged to the area they all had. Panes, tiles and decals, which lie like
+    /// their neighbours, are not, nor parts with a lock or a weight. Only with a number or ratio of triangles as the target,
+    /// without a deviation limit and without symmetry.
+    bool keepCardArea = true;
     SymmetrySettings symmetry;
 
     /// Deviation at which processing must stop (0 = no deviation stop).
@@ -82,6 +87,7 @@ struct SimplifyResult {
     bool symmetryKept = false;        ///< symmetry was asked for, found, and held to the end
     double seconds = 0;
     const char* queueImplementation = "";  ///< heap that ordered the collapses ("lean-verified" or "native")
+    Index cardsBefore = 0, cardsAfter = 0;  ///< see SimplifySettings::keepCardArea
     std::vector<Index> origin;        ///< per output vertex: the input vertex it descends from
 };
 

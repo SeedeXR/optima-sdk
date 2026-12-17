@@ -7,6 +7,11 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
 ### Added
 
 - `simplify` and `lod` print what changed: distance both ways, shading normals, slip of the texture and the area left
+- **bytes** Leaves and other small open parts (64 or more of at most 8 triangles) are kept or dropped whole, evenly spread,
+  and enlarged to the area of all; trunk and branches get their share of the triangles. A tree at 10% used to keep a
+  fifth of its leaf area, in halves, and 6 of 1,920 triangles of its trunk. Panes, tiles, letters and decals, which lie
+  like their neighbours, keep their size. `--no-cards` turns it off (pipelines: `keepCardArea`).
+- `simplify` and `lod` print what changed: distance, shading normals, slip of the texture and the area left
   (`measureChange`, and `change` in the reports of pipelines). Distance alone misses a torn texture or a tree without leaves.
 - Materials of glTF files keep everything: colours, textures, images, samplers, two-sidedness, transparency and extensions,
   byte for byte, and the second set of texture coordinates (`GltfAppearance`). Only names used to survive, so reduced

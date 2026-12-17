@@ -34,6 +34,7 @@ void printHelp() {
         << "             --original-verts         Place vertices only at original endpoints\n"
         << "             --symmetry               Preserve bilateral symmetry\n"
         << "             --no-boundary            Do not protect open boundaries\n"
+        << "             --no-cards               Reduce leaves and other small open parts like everything else\n"
         << "  remesh   <in> -o <out> [opts]       Solid voxel remeshing\n"
         << "             --on-screen-size <n>     Target screen resolution (default 128)\n"
         << "             --voxel-size <f>         Explicit voxel edge length\n"
@@ -74,7 +75,7 @@ const Command kCommands[] = {
     {"validate", 1, ""},
     {"repair", 1, "-o:m --output:m --weld-distance:z --t-junctions:z --remove-interior:n"},
     {"simplify", 1, "-o:m --output:m --ratio:r --triangles:n --max-deviation:f --on-screen-size:n --quadric-dev:- "
-                    "--original-verts:- --symmetry:- --no-boundary:-"},
+                    "--original-verts:- --symmetry:- --no-boundary:- --no-cards:-"},
     {"remesh", 1, "-o:m --output:m --on-screen-size:n --voxel-size:z --hole-filling:h --max-triangles:N"},
     {"atlas", 1, "-o:m --output:m --size:n --gutter:N --preserve:-"},
     {"bake", 2, "--size:n --normal:i --flip-green:- --displacement:g --displacement-scale:f --opacity:i --projection:p --ao:i --ao-rays:n --color-in:s --color-out:i"},
@@ -161,6 +162,11 @@ bool checkArguments(int argc, char** argv) {
         }
     }
     return true;
+}
+
+void noteCards(const optima::SimplifyResult& r) {
+    if (r.cardsAfter == r.cardsBefore) return;
+    std::cerr << "note: " << r.cardsAfter << " of " << r.cardsBefore << " small open parts (leaves?) are left, enlarged to the area of all\n";
 }
 
 /// A mesh whose remaining collapses would all fold or pinch it cannot be reduced further.
@@ -317,6 +323,7 @@ int run(int argc, char** argv) {
             else if (a == "--original-verts") ss.placement = Placement::OriginalVertices;
             else if (a == "--symmetry") ss.symmetry.keep = true;
             else if (a == "--no-boundary") ss.preserveBoundary = false;
+            else if (a == "--no-cards") ss.keepCardArea = false;
         }
         if (explicitTarget && (ss.useTriangleCount || ss.useMaxDeviation || ss.useOnScreenSize)) {
             bool hadRatio = false;
@@ -331,6 +338,7 @@ int run(int argc, char** argv) {
         MeshSaveOptions mso; mso.materials = info.materials; mso.appearance = info.appearance;
         if (!saveMeshFile(outPath, out, mso, err)) { std::cerr << err << "\n"; return 1; }
         noteMissedTarget(r, ss.triangleTarget(m));
+        noteCards(r);
         if (ss.symmetry.keep && !r.symmetryKept) {
             std::cerr << "note: the result is not symmetric: the model is not, or only with more triangles\n";
         }
@@ -506,6 +514,7 @@ int run(int argc, char** argv) {
             MeshSaveOptions mso; mso.materials = info.materials; mso.appearance = info.appearance;
             if (!saveMeshFile(p, outs[i].mesh, mso, err)) { std::cerr << err << "\n"; return 1; }
             noteMissedTarget(outs[i].info, uint32_t(double(levels[i].triangleRatio) * m.triangleCount()));
+            noteCards(outs[i].info);
             std::cout << p << ": " << outs[i].info.trianglesAfter << " tris (" << outs[i].info.seconds << " s)\n"
                       << "  changed: " << describe(measureChange(m, outs[i].mesh)) << "\n";
         }

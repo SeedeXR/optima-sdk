@@ -12,6 +12,7 @@
 #include <unordered_map>
 #include <utility>
 
+#include "cards.h"
 #include "flat_map.h"
 #include "optima/platform.h"
 #include "optima/report.h"
@@ -302,8 +303,8 @@ inline TriKey makeTriKey(Index a, Index b, Index c) {
 
 }  // namespace
 
-SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings& settings,
-                        const VertexInfluence* influence) {
+static SimplifyResult simplifyWhole(const Mesh& input, Mesh& output, const SimplifySettings& settings,
+                                    const VertexInfluence* influence) {
     const double t0 = platform::nowSeconds();
     SimplifyResult res{};
     res.verticesBefore = input.vertexCount();
@@ -1486,6 +1487,58 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
     res.queueImplementation = pq.implementation();
     res.seconds = platform::nowSeconds() - t0;
     return res;
+}
+
+SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings& settings, const VertexInfluence* influence) {
+    const bool counted = settings.useTriangleRatio || settings.useTriangleCount;
+    if (!settings.keepCardArea || !counted || settings.deviationLimit(input) > Real(0) || settings.symmetry.keep) {
+        return simplifyWhole(input, output, settings, influence);
+    }
+    const double start = platform::nowSeconds();
+    const CardSet set = findCards(input, influence);
+    const Index target = settings.triangleTarget(input);
+    if (set.cards.empty() || target >= input.triangleCount()) return simplifyWhole(input, output, settings, influence);
+
+    // The rest of the model is reduced on its own, by the same share.
+    Mesh rest = emptyLike(input);
+    std::vector<Index> number(input.vertexCount(), kInvalidIndex), from;
+    for (Index t : set.rest) {
+        Index vertices[3];
+        for (size_t k = 0; k < 3; ++k) {
+            const Index v = input.indices[size_t(t) * 3 + k];
+            if (number[v] == kInvalidIndex) {
+                number[v] = rest.addVertex(input.positions[v]);
+                from.push_back(v);
+            }
+            vertices[k] = number[v];
+        }
+        copyTriangle(input, t, vertices, rest);
+    }
+    VertexInfluence part;
+    if (influence && influence->locks.size() == input.vertexCount()) for (Index v : from) part.locks.push_back(influence->locks[v]);
+    if (influence && influence->weights.size() == input.vertexCount()) for (Index v : from) part.weights.push_back(influence->weights[v]);
+    SimplifySettings s = settings;
+    s.useTriangleRatio = false;
+    s.useTriangleCount = true;
+    s.triangleCount = uint32_t(double(target) * double(set.rest.size()) / double(input.triangleCount()) + 0.5);
+    SimplifyResult result = simplifyWhole(rest, output, s, influence ? &part : nullptr);
+    for (Index& v : result.origin) v = from[v];
+    const Index left = target > output.triangleCount() ? target - output.triangleCount() : 0;
+    result.cardsBefore = Index(set.cards.size());
+    result.cardsAfter = appendCards(input, set, left, output, result.origin);
+    const int normals = input.findAttribute(attr::kNormal);  // the cards bring theirs, if there are any to keep
+    if (settings.recomputeNormals || normals < 0 || input.corner[size_t(normals)].dim != 3) {
+        NormalSettings ns;
+        ns.hardAngleDegrees = settings.hardAngleDegrees;
+        ns.weighting = NormalWeighting::Angle;
+        computeNormals(output, ns);
+    }
+    result.trianglesBefore = input.triangleCount();
+    result.verticesBefore = input.vertexCount();
+    result.trianglesAfter = output.triangleCount();
+    result.verticesAfter = output.vertexCount();
+    result.seconds = platform::nowSeconds() - start;
+    return result;
 }
 
 }  // namespace optima

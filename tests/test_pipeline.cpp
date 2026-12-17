@@ -2216,3 +2216,203 @@ OPTIMA_TEST(pipeline, thin_fins_do_not_vanish_in_one_collapse) {
         }
     }
 }
+
+namespace {
+/// A round trunk and `leaves` cards of two triangles around its top, in two materials. Corners of cards are shared.
+Mesh leafyTree(int leaves) {
+    Mesh m;
+    const Index up = 40, around = 24;
+    const int uv = m.requireAttribute(attr::kUv, 2);
+    for (Index y = 0; y <= up; ++y) {
+        for (Index i = 0; i < around; ++i) {
+            const double a = 6.283185307179586 * i / around, r = 0.25 - 0.004 * y;
+            m.addVertex({Real(r * fp::cos(a)), Real(0.1) * Real(y), Real(r * fp::sin(a))});
+        }
+    }
+    auto add = [&](Index a, Index b, Index c, Index material) {
+        m.addTriangle(a, b, c);
+        m.materials.resize(m.triangleCount(), material);
+        m.materials.back() = material;
+        for (auto& x : m.corner) x.resizeFor(m.triangleCount());
+    };
+    for (Index y = 0; y < up; ++y) {
+        for (Index i = 0; i < around; ++i) {
+            const Index a = y * around + i, b = y * around + (i + 1) % around;
+            add(a, b + around, b, 0);
+            add(a, a + around, b + around, 0);
+        }
+    }
+    uint32_t h = 5;
+    auto next = [&] { h = h * 1664525u + 1013904223u; return Real(double(h >> 8) / 8388608.0 - 1); };
+    for (int k = 0; k < leaves; ++k) {
+        const Vec3 middle = Vec3(0, 4, 0) + normalize(Vec3{next(), next(), next()}) * Real(1 + 0.6 * next());
+        const Vec3 side = normalize(Vec3{next(), next(), next()}), wide = normalize(cross(side, Vec3{next(), 1, next()}));
+        const Real size = Real(0.07) + Real(0.02) * next();
+        const Index a = m.addVertex(middle - side * size - wide * size), b = m.addVertex(middle + side * size - wide * size);
+        const Index c = m.addVertex(middle + side * size + wide * size), d = m.addVertex(middle - side * size + wide * size);
+        add(a, b, c, 1);
+        add(a, c, d, 1);
+        const Real corner[6][2] = {{0, 1}, {1, 1}, {1, 0}, {0, 1}, {1, 0}, {0, 0}};
+        for (int c6 = 0; c6 < 6; ++c6) std::copy_n(corner[c6], 2, m.corner[size_t(uv)].at(m.triangleCount() - 2 + Index(c6) / 3, c6 % 3));
+    }
+    computeNormals(m);
+    return m;
+}
+}  // namespace
+
+// Leaves are kept or dropped whole, and those that stay cover what all of them covered. The trunk gets its share.
+OPTIMA_TEST(pipeline, trees_keep_their_leaves_and_their_trunk) {
+    const Mesh tree = leafyTree(1000);
+    auto leafArea = [](const Mesh& m) {
+        double area = 0;
+        for (Index t = 0; t < m.triangleCount(); ++t) {
+            if (m.materials[t] == 1) area += double(triangleArea(m.positions[m.indices[t * 3]], m.positions[m.indices[t * 3 + 1]], m.positions[m.indices[t * 3 + 2]]));
+        }
+        return area;
+    };
+    std::vector<uint8_t> before(tree.vertexCount(), 1);
+    for (Real ratio : {Real(0.5), Real(0.25), Real(0.1), Real(0.02)}) {
+        SimplifySettings ss;
+        ss.triangleRatio = ratio;
+        Mesh out;
+        const SimplifyResult r = simplify(tree, out, ss);
+        CHECK_EQ(validate(out), 0u);
+        CHECK_EQ(r.cardsBefore, 1000u);
+        CHECK_EQ(r.origin.size(), size_t(out.vertexCount()));
+        CHECK(out.triangleCount() <= ss.triangleTarget(tree));
+        CHECK(out.triangleCount() * 10 >= ss.triangleTarget(tree) * 9);
+        CHECK_NEAR(leafArea(out) / leafArea(tree), 1, 1e-3);
+        const Index leaves = Index(std::count(out.materials.begin(), out.materials.end(), Index{1}));
+        CHECK_EQ(leaves, r.cardsAfter * 2);
+        const double trunk = double(out.triangleCount() - leaves);
+        CHECK_NEAR(trunk / 1920, ratio, 0.01);
+        // Every leaf still shows its whole picture, and each level only drops leaves of the level before.
+        const CornerAttribute& uv = out.corner[size_t(out.findAttribute(attr::kUv))];
+        std::vector<uint8_t> here(tree.vertexCount(), 0);
+        for (Index t = 0; t < out.triangleCount(); ++t) {
+            if (out.materials[t] != 1) continue;
+            const double shown = std::fabs((uv.at(t, 1)[0] - uv.at(t, 0)[0]) * (uv.at(t, 2)[1] - uv.at(t, 0)[1]) - (uv.at(t, 2)[0] - uv.at(t, 0)[0]) * (uv.at(t, 1)[1] - uv.at(t, 0)[1]));
+            CHECK_NEAR(shown, 1, 1e-6);
+            for (int k = 0; k < 3; ++k) {
+                const Index v = r.origin[out.indices[t * 3 + Index(k)]];
+                CHECK(before[v]);
+                here[v] = 1;
+            }
+        }
+        before = here;
+    }
+
+    // Not for closed parts, for few of them, or when somebody holds a leaf.
+    SimplifySettings ss;
+    ss.triangleRatio = Real(0.25);
+    Mesh out;
+    CHECK_EQ(simplify(leafyTree(50), out, ss).cardsBefore, 0u);
+    VertexInfluence hold;
+    hold.locks.assign(tree.vertexCount(), 0);
+    hold.locks[tree.vertexCount() - 1] = 1;
+    const SimplifyResult held = simplify(tree, out, ss, &hold);
+    CHECK_EQ(held.cardsBefore, 999u);
+    CHECK(std::count(held.origin.begin(), held.origin.end(), tree.vertexCount() - 1) == 1);
+    Mesh loose = tree;  // every triangle with vertices of its own, as many files have it: the same leaves
+    loose.positions.clear();
+    for (Index c = 0; c < tree.indices.size(); ++c) {
+        loose.positions.push_back(tree.positions[tree.indices[c]]);
+        loose.indices[c] = c;
+    }
+    CHECK_EQ(simplify(loose, out, ss).cardsBefore, 1000u);
+    ss.keepCardArea = false;
+    CHECK_EQ(simplify(tree, out, ss).cardsBefore, 0u);
+
+}
+
+// What looks like leaves at first sight and is not, and leaves that come in other ways.
+OPTIMA_TEST(pipeline, only_leaves_are_thinned_out) {
+    auto quad = [](Mesh& m, Vec3 at, Vec3 x, Vec3 y, Index material) {
+        const Index a = m.addVertex(at), b = m.addVertex(at + x), c = m.addVertex(at + x + y), d = m.addVertex(at + y);
+        m.addTriangle(a, b, c, material);
+        m.addTriangle(a, c, d, material);
+    };
+    auto areaWith = [](const Mesh& m, Index material) {
+        double area = 0;
+        for (Index t = 0; t < m.triangleCount(); ++t) {
+            if (m.materials[t] == material) area += double(triangleArea(m.positions[m.indices[t * 3]], m.positions[m.indices[t * 3 + 1]], m.positions[m.indices[t * 3 + 2]]));
+        }
+        return area;
+    };
+    SimplifySettings ss;
+    ss.triangleRatio = Real(0.1);
+    Mesh out;
+
+    Mesh windows;  // a tower: panes on four sides
+    for (Index side = 0; side < 4; ++side) {
+        const double a = 1.5707963267948966 * side;
+        const Vec3 out1{Real(fp::cos(a)), Real(fp::sin(a)), 0}, along{Real(-fp::sin(a)), Real(fp::cos(a)), 0};
+        for (Index i = 0; i < 60; ++i) quad(windows, out1 + along * (Real(i % 6) * Real(0.3) - Real(0.9)) + Vec3(0, 0, Real(i / 6) * Real(0.4)), along * Real(0.2), Vec3(0, 0, Real(0.25)), 0);
+    }
+    CHECK_EQ(simplify(windows, out, ss).cardsBefore, 0u);
+
+    Mesh village;  // houses turned in all directions, eight panes each
+    for (Index house = 0; house < 49; ++house) {
+        const double turn = 2.399963 * house;
+        const Vec3 middle{Real(house % 7) * 11, Real(house / 7) * 11, 0};
+        for (Index side = 0; side < 4; ++side) {
+            const double a = turn + 1.5707963267948966 * side;
+            const Vec3 front{Real(fp::cos(a)), Real(fp::sin(a)), 0}, along{Real(-fp::sin(a)), Real(fp::cos(a)), 0};
+            for (Real at : {Real(-2), Real(1)}) quad(village, middle + front * Real(3) + along * at + Vec3(0, 0, 2), along, Vec3(0, 0, 1), 0);
+        }
+    }
+    CHECK_EQ(simplify(village, out, ss).cardsBefore, 0u);
+
+    Mesh dark = leafyTree(500);  // normals that are there and say nothing
+    const int given = dark.findAttribute(attr::kNormal);
+    std::fill(dark.corner[size_t(given)].data.begin(), dark.corner[size_t(given)].data.end(), Real(0));
+    CHECK_EQ(simplify(dark, out, ss).cardsBefore, 500u);
+    for (Index t = 0; t < out.triangleCount(); ++t) {
+        const Real* n = out.corner[size_t(out.findAttribute(attr::kNormal))].at(t, 0);
+        CHECK_NEAR(length(Vec3{n[0], n[1], n[2]}), 1, 1e-3);
+    }
+
+    Mesh tree = leafyTree(500);
+    tree.corner.clear();
+    quad(tree, {-10, 0, -10}, {20, 0, 0}, {0, 0, 20}, 1);  // ground with the material of the leaves
+    SimplifyResult r = simplify(tree, out, ss);
+    CHECK_EQ(r.cardsBefore, 500u);
+    CHECK_NEAR(measureChange(tree, out).area, 1, 0.01);  // 400 of the ground, 8 of the leaves
+    CHECK(out.bounds().diagonal() > Real(28));
+    const int normals = out.findAttribute(attr::kNormal);  // the input had none
+    CHECK(normals >= 0);
+    for (Index t = 0; t < out.triangleCount(); ++t) CHECK_NEAR(length(Vec3{out.corner[size_t(normals)].at(t, 0)[0], out.corner[size_t(normals)].at(t, 0)[1], out.corner[size_t(normals)].at(t, 0)[2]}), 1, 1e-3);
+
+    Mesh both = leafyTree(500);  // leaves with a back
+    both.corner.clear();
+    for (Index t = 0, n = both.triangleCount(); t < n; ++t) {
+        if (both.materials[t] != 1) continue;
+        both.addTriangle(both.indices[t * 3], both.indices[t * 3 + 2], both.indices[t * 3 + 1], 1);
+    }
+    CHECK_EQ(simplify(both, out, ss).cardsBefore, 500u);
+    CHECK_NEAR(areaWith(out, 1) / areaWith(both, 1), 1, 1e-3);
+
+    Mesh many = leafyTree(500);  // each leaf with a material of its own: the count still holds
+    Index leaf = 0;
+    for (Index t = 0; t < many.triangleCount(); ++t) if (many.materials[t] == 1) many.materials[t] = 1 + leaf++ / 2;
+    r = simplify(many, out, ss);
+    CHECK(out.triangleCount() <= ss.triangleTarget(many));
+    CHECK_EQ(r.cardsAfter * 2, Index(std::count_if(out.materials.begin(), out.materials.end(), [](Index m) { return m > 0; })));
+
+    tree = leafyTree(500);
+    VertexInfluence care;  // some leaves weigh more: those are left to the rest
+    care.weights.assign(tree.vertexCount(), Real(1));
+    for (Index i = 0; i < 40; ++i) care.weights[tree.vertexCount() - 1 - i] = 1000;
+    r = simplify(tree, out, ss, &care);
+    CHECK_EQ(r.cardsBefore, 490u);
+    CHECK_EQ(std::count_if(r.origin.begin(), r.origin.end(), [&](Index v) { return v + 40 >= tree.vertexCount(); }), 40);
+
+    VertexInfluence trunk;  // hardly a leaf fits: it must not become as large as the tree
+    trunk.locks.assign(tree.vertexCount(), 0);
+    std::fill_n(trunk.locks.begin(), 41 * 24, uint8_t(1));
+    ss.useTriangleRatio = false;
+    ss.useTriangleCount = true;
+    ss.triangleCount = 1924;
+    simplify(tree, out, ss, &trunk);
+    CHECK(out.bounds().diagonal() < tree.bounds().diagonal() * Real(1.3));
+}
