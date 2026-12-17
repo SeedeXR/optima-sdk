@@ -199,7 +199,7 @@ struct Material {
     std::array<Real, 3> glow{0, 0, 0};
     Texture colourMap, surfaceMap, normalMap, occlusionMap, glowMap;
     std::string mode = "OPAQUE";
-    bool doubleSided = false, unlit = false;
+    bool doubleSided = false, unlit = false, glossy = false;
 };
 
 double numberOr(const Json* j, const char* name, double otherwise) { return j ? j->getNumber(name, otherwise) : otherwise; }
@@ -246,6 +246,7 @@ public:
                     readNumbers(surface, "diffuseFactor", m.colour);
                     m.metal = 0;
                     m.rough = Real(1) - factor(surface, "glossinessFactor", 1);
+                    m.glossy = true;
                     lost.insert(name + " (its colours are kept)");
                 } else {
                     lost.insert(name);
@@ -255,7 +256,7 @@ public:
         m.normalScale = Real(std::clamp(numberOr(from.find("normalTexture"), "scale", 1), -1e3, 1e3));
         m.occlusionStrength = factor(from.find("occlusionTexture"), "strength", 1);
         return readTexture(surface, colourName, m.mode == "OPAQUE" ? Use::Colour : Use::ColourWithAlpha, m.colourMap) &&
-               readTexture(surface, "metallicRoughnessTexture", Use::Data, m.surfaceMap) && readTexture(&from, "normalTexture", Use::Data, m.normalMap) &&
+               readTexture(surface, m.glossy ? "specularGlossinessTexture" : "metallicRoughnessTexture", Use::Data, m.surfaceMap) && readTexture(&from, "normalTexture", Use::Data, m.normalMap) &&
                readTexture(&from, "occlusionTexture", Use::Data, m.occlusionMap) && readTexture(&from, "emissiveTexture", Use::Colour, m.glowMap);
     }
 
@@ -376,11 +377,10 @@ bool bakeMaterials(const Mesh& source, const GltfAppearance& look, const MeshQue
         const auto& [mode, doubleSided] = group;
         result.materials.push_back(std::string("combined") + (mode == "MASK" ? "_cut" : mode == "BLEND" ? "_transparent" : "") + (groups.size() > 1 && doubleSided ? "_two_sided" : ""));
     }
-    std::vector<Index> target(size_t(mapping.width) * mapping.height, kInvalidIndex);  // triangle of `processed` at each texel
-    forEachAtlasTexel(processed, mapping.width, mapping.height, [&](uint32_t x, uint32_t y, Index t, Real, Real) { target[size_t(y) * mapping.width + x] = t; });
+    const std::vector<Index> target = texelOwners(source, processed, mapping);
     std::vector<uint32_t> votes(size_t(processed.triangleCount()) * groups.size(), 0);
     for (size_t i = 0; i < target.size(); ++i) {
-        if (target[i] == kInvalidIndex || mapping.triangle[i] == kInvalidIndex) continue;
+        if (target[i] == kInvalidIndex) continue;
         const Material& m = materials.at(materialOf(mapping.triangle[i]));
         ++votes[size_t(target[i]) * groups.size() + groups.at({m.mode, m.doubleSided})];
     }
@@ -460,7 +460,7 @@ bool bakeMaterials(const Mesh& source, const GltfAppearance& look, const MeshQue
                 if (surfaceVaries) {
                     const Colour s = valueOf(m.surfaceMap);
                     const Real open = valueOf(m.occlusionMap)[0];
-                    const Real c[4] = {Real(1) + m.occlusionStrength * (open - Real(1)), s[1] * m.rough, s[2] * m.metal, 1};
+                    const Real c[4] = {Real(1) + m.occlusionStrength * (open - Real(1)), m.glossy ? Real(1) - (Real(1) - m.rough) * s[3] : s[1] * m.rough, s[2] * m.metal, 1};
                     surfaceImage.setTexel(int(x), int(y), c);
                 }
                 if (glowVaries) {

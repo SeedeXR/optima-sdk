@@ -94,6 +94,23 @@ Real stepPast(const Mesh& mesh) {
 
 }  // namespace
 
+std::vector<Index> texelOwners(const Mesh& source, const Mesh& processed, const MappingImage& mapping) {
+    std::vector<Index> owner(mapping.triangle.size(), kInvalidIndex);
+    std::vector<Real> nearest(owner.size(), std::numeric_limits<Real>::infinity());
+    const Real same = stepPast(source);
+    forEachAtlasTexel(processed, mapping.width, mapping.height, [&](uint32_t x, uint32_t y, Index t, Real u, Real v) {
+        if (!mapping.mapped(x, y)) return;
+        const size_t texel = size_t(y) * mapping.width + x;
+        const Index* c = &processed.indices[size_t(t) * 3];
+        const Vec3 p = processed.positions[c[0]] * (Real(1) - u - v) + processed.positions[c[1]] * u + processed.positions[c[2]] * v;
+        const Real away = length(mapping.sourcePoint(source, x, y) - p);
+        if (owner[texel] != kInvalidIndex && !(away + same < nearest[texel])) return;
+        nearest[texel] = away;
+        owner[texel] = t;
+    });
+    return owner;
+}
+
 void buildMappingImage(const Mesh& processed, const Mesh& source, const MeshQuery& sourceQuery,
                        const MappingSettings& settings, MappingImage& mapping) {
     if (mapping.width == 0 || mapping.height == 0) return;
@@ -443,8 +460,9 @@ bool bakeNormals(const Mesh& source, const Mesh& processed, const MappingImage& 
         for (uint32_t k = 0; k < 3; ++k) q[k] = {processed.corner[size_t(pUvIdx)].at(t, k)[0], processed.corner[size_t(pUvIdx)].at(t, k)[1]};
         return true;
     });
+    const std::vector<Index> owner = texelOwners(source, processed, mapping);
     forEachAtlasTexel(processed, mapping.width, mapping.height, [&](uint32_t x, uint32_t y, Index t, Real pu, Real pv) {
-        if (!mapping.mapped(x, y)) return;
+        if (owner[size_t(y) * mapping.width + x] != t) return;
         // Interpolate processed normal & orthonormalise tangent frame.
         const Vec3 N = normalAt(processed, pNormIdx, t, pu, pv, triN[t]);
         Vec3 along = triT[t];
@@ -472,7 +490,10 @@ bool bakeNormals(const Mesh& source, const Mesh& processed, const MappingImage& 
                                           source.positions[source.indices[st * 3 + 2]]));
         }
         if (dot(sN, sN) < Real(0.5)) sN = N;
-        if (sourceNormals && dot(sN, N) < Real(0)) sN = -sN;  // the back of a sheet
+        if (dot(sN, N) < Real(0)) {  // the back of a sheet, unless only the normal leans over in a steep place
+            const Index* c = &source.indices[size_t(mapping.triangle[size_t(y) * mapping.width + x]) * 3];
+            if (dot(triangleNormal(source.positions[c[0]], source.positions[c[1]], source.positions[c[2]]), N) < Real(0)) sN = -sN;
+        }
 
         Vec3 ts = normalize({dot(sN, T), dot(sN, B), dot(sN, N)});
         // B follows +V, which points down in the image; green points up unless flipped.
@@ -494,21 +515,16 @@ bool bakeDisplacement(const Mesh& source, const Mesh& processed, const MappingIm
     const int normals = processed.findAttribute(attr::kNormal);
     std::vector<Real> distance(size_t(mapping.width) * mapping.height, Real(0));
     MappingImage measured(mapping.width, mapping.height);  // texels that have a distance
-    std::vector<Real> nearest(distance.size(), std::numeric_limits<Real>::infinity());
-    const Real same = stepPast(source);
+    const std::vector<Index> owner = texelOwners(source, processed, mapping);
     forEachAtlasTexel(processed, mapping.width, mapping.height, [&](uint32_t x, uint32_t y, Index t, Real u, Real v) {
-        if (!mapping.mapped(x, y)) return;
         const size_t texel = size_t(y) * mapping.width + x;
+        if (owner[texel] != t) return;
         const Vec3 a = processed.positions[processed.indices[t * 3]], b = processed.positions[processed.indices[t * 3 + 1]],
                    c = processed.positions[processed.indices[t * 3 + 2]];
         const Vec3 p = a * (Real(1) - u - v) + b * u + c * v;
         const Vec3 n = normalAt(processed, normals, t, u, v, normalize(triangleNormal(a, b, c)));
-        const Vec3 d = mapping.sourcePoint(source, x, y) - p;
-        // Of parts stacked on one texel, the one that was mapped; the first of equals, as in the mapping.
-        if (length(d) + same >= nearest[texel]) return;
-        nearest[texel] = length(d);
         measured.triangle[texel] = t;
-        distance[texel] = dot(d, n);
+        distance[texel] = dot(mapping.sourcePoint(source, x, y) - p, n);
     });
     if (!(scale > Real(0))) {
         scale = Real(0);

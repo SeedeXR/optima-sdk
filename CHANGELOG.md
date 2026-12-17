@@ -17,6 +17,7 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
 
 - **bytes** Normal maps use directions that are blended over the edges, as engines do, so coarse models show no facets.
   All bakes prefer a surface that faces the same way when both sides of a thin wall are near.
+  The back of a sheet is no longer black, and parts that share a place in the image get the normals of the one that was mapped.
 - **bytes** `remesh` treats cloth, leaves, bowls and other open parts that enclose nothing and stand alone on their own
   surface instead of in voxels, and gives them a back joined along the border. The two sides no longer cut each other (a
   cloth had 2,010 cuts in 1,328 triangles), and borders are up to ten times closer to the original. Parts whose gaps and

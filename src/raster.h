@@ -96,8 +96,13 @@ void forEachAtlasTexel(const Mesh& mesh, uint32_t width, uint32_t height, Fn&& f
     });
 }
 
-/// Directions of +U at the corners of the triangles for which `uvOf(triangle, coordinates)` is true. Viewers blend those of the triangles around a
-/// vertex, weighted by angle; the same has to happen here, or the edges of a coarse model show. Zero where there are none.
+/// The triangle of `processed` that each mapped texel belongs to. Of parts stacked on one texel that is the one that was
+/// mapped, the first of equals.
+std::vector<Index> texelOwners(const Mesh& source, const Mesh& processed, const MappingImage& mapping);
+
+/// Directions of +U at the corners of the triangles for which `uvOf(triangle, coordinates)` is true. Viewers blend
+/// those of the triangles around a vertex, weighted by angle; the same has to happen here, or the edges of a coarse model
+/// show. Zero where there are none.
 template <class Fn>
 std::vector<Vec3> smoothTangents(const Mesh& mesh, const Fn& uvOf) {
     const int normals = mesh.findAttribute(attr::kNormal);

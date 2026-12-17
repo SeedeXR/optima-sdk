@@ -2994,3 +2994,45 @@ OPTIMA_TEST(pipeline, combined_materials_keep_sides_colours_and_strengths) {
         if (front) CHECK(std::fabs(n[0] * 2 - 1 - want.x) < Real(0.02) && std::fabs(n[1] * 2 - 1 - want.y) < Real(0.02));
     }
 }
+
+// Older files say how glossy a surface is instead of how rough: the factor times the alpha of the image.
+OPTIMA_TEST(pipeline, glossiness_becomes_roughness) {
+    const GltfAppearance::Image gloss = picture(8, [](Real, Real) { return std::array<Real, 4>{1, 1, 1, Real(0.4)}; });
+    Mesh processed = texturedSquare(1, 0, true);
+    const MeshLoadInfo result = combine(texturedSquare(2, 0, true), lookFrom(R"({"materials": [{"extensions": {"KHR_materials_pbrSpecularGlossiness": {"glossinessFactor": 0.5, "specularGlossinessTexture": {"index": 0}}}}], "textures": [{"source": 0}]})", {gloss}), processed, 32);
+    const Image image = combinedImage(result, result.appearance->materials.items[0].find("pbrMetallicRoughness")->find("metallicRoughnessTexture"));
+    CHECK(!image.empty());
+    Real texel[4] = {};
+    if (!image.empty()) image.texelClamped(16, 16, texel);
+    CHECK_NEAR(texel[1], 0.8, 0.01);
+    CHECK_EQ(texel[2], Real(0));
+}
+
+// The back of a sheet has the light of its own side, and two halves that share their place in the image the normals of the
+// half that was mapped. Both came out as normals that point into the surface or along it.
+OPTIMA_TEST(pipeline, baked_normals_point_out_of_the_surface) {
+    auto bake = [](const Mesh& source, const Mesh& processed, Vec3 want = {0, 0, 1}) {
+        MeshQuery query;
+        query.build(source);
+        MappingImage map(32, 32);
+        buildMappingImage(processed, source, query, {}, map);
+        Image image;
+        CHECK(bakeNormals(source, processed, map, {}, image));
+        Real texel[4];
+        image.texelClamped(16, 16, texel);
+        CHECK(length(Vec3{texel[0] * 2 - 1, texel[1] * 2 - 1, texel[2] * 2 - 1} - want) < Real(0.02));
+    };
+    bake(texturedSquare(2, 0, true), texturedSquare(1, 0, false));
+    Mesh roof = texturedSquare(2, 0, true), other = roof;
+    for (Vec3& p : other.positions) p = {2, p.y, p.x - 1};  // a wall beside it
+    computeNormals(other);
+    Mesh both = roof;
+    both.append(other);
+    bake(both, both);
+    bake(other, both);  // the first part has no source here, so the place belongs to the second
+    Mesh steep = texturedSquare(2, 0, true);  // only its normals lean over: no back, so they do not jump to the other side
+    CornerAttribute& normals = steep.corner[size_t(steep.findAttribute(attr::kNormal))];
+    const Vec3 over = normalize(Vec3{1, 0, Real(-0.1)});
+    for (size_t i = 0; i < normals.data.size(); i += 3) std::copy_n(&over.x, 3, &normals.data[i]);
+    bake(steep, texturedSquare(1, 0, true), over);
+}
