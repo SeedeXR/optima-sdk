@@ -203,7 +203,7 @@ SurfaceChange measureChange(const Mesh& original, const Mesh& result, Index samp
         return count;
     };
     const size_t count = measure(original, result, before, [&](Index t, Real u, Real v, Index hit, Real hu, Real hv) {
-        sumAngle += fp::acos(std::clamp(double(dot(normalOf(original, t, u, v), normalOf(result, hit, hu, hv))), -1.0, 1.0));
+        sumAngle += fp::acos(std::clamp(dot(normalOf(original, t, u, v), normalOf(result, hit, hu, hv)), Real(-1), Real(1)));
         if (!uvBefore || !uvAfter) return;
         double was[2], is[2];
         valueAt(*uvBefore, t, u, v, was);

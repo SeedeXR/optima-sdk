@@ -1,9 +1,10 @@
 // optima - open-source geometry optimisation. Copyright (c) 2026 Seede XR & Contributors. MIT license.
-#include <map>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <map>
 #include <string>
 #include <vector>
 

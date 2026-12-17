@@ -266,19 +266,19 @@ void buildMappingImage(const Mesh& processed, const Mesh& source, const MeshQuer
                             Vec3 from = pos - dir * step;
                             Real gone = -step;
                             while (gone < reach) {
-                                SurfaceHit hit;
-                                hit.t = reach - gone;
-                                if (!sourceQuery.raycast(from, dir, hit)) break;
-                                gone += hit.t;
-                                const Index* c = &source.indices[size_t(hit.triangle) * 3];
+                                SurfaceHit met;
+                                met.t = reach - gone;
+                                if (!sourceQuery.raycast(from, dir, met)) break;
+                                gone += met.t;
+                                const Index* c = &source.indices[size_t(met.triangle) * 3];
                                 if (dot(triangleNormal(source.positions[c[0]], source.positions[c[1]], source.positions[c[2]]), nrm) > Real(0)) {
                                     reach = std::fabs(gone);
-                                    srcTri = hit.triangle;
-                                    su = hit.u;
-                                    sv = hit.v;
+                                    srcTri = met.triangle;
+                                    su = met.u;
+                                    sv = met.v;
                                     break;
                                 }
-                                from = from + dir * (hit.t + step);
+                                from = from + dir * (met.t + step);
                                 gone += step;
                             }
                         }
