@@ -34,6 +34,8 @@ glTF and GLB, and a priority queue verified in Lean 4.
 - **bytes** The simplifier reused edge ids that other vertices still listed, so it could merge vertices
   that are not neighbours and lose valid edges. Closed meshes could change topology, and detailed meshes
   stopped far above low targets.
+- **bytes** Remeshing could lose a flat side that fell exactly on a voxel plane and return a hollow
+  model: 70 of 200 plain boxes had 1 to 11% of their volume.
 - **bytes** Mirrored glTF nodes (negative scale) were loaded inside out, normals included.
 - Damaged PLY, glTF, PNG and TGA files could crash the reader or make it allocate many gigabytes.
 - Large PNG files decoded in quadratic time with libc++.

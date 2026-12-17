@@ -88,6 +88,7 @@ None was requested; listed so that the distance to large commercial tools is kno
 | R4 | SIMD 4-wide BVH | Estimate: 2.0-3.2x on ray casts and AO |
 | R5 | Parallel independent-set edge collapses | Estimate: 3-5x on meshes of several million triangles |
 | R6 | As-rigid-as-possible UV relaxation | Estimate: 3-5x fewer charts |
+| R9 | Make the quadric deviation estimate conservative, as its comment says | Measured 2026-12-17: remeshing with `geometricalAccuracy` 1 cuts a corner off 10 of 200 boxes (29% of the volume); 0.25 cuts none |
 | R7 | Floating-point interval proofs in Lean 4 | Research item |
 | ~~R8~~ | ~~Reach very low ratios on detailed meshes~~ | Done 2026-12-17. The cause was a defect, not a limit: recycled edge ids (`CHANGELOG.md`) |
 

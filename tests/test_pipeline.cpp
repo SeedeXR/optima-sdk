@@ -429,6 +429,22 @@ OPTIMA_TEST(pipeline, interior_removal_takes_only_what_cannot_be_reached) {
     CHECK_EQ(removeInteriorTriangles(overlap, 64), 0u);
 }
 
+OPTIMA_TEST(pipeline, remesh_keeps_boxes_solid) {
+    Random rng(5);
+    for (int i = 0; i < 24; ++i) {
+        const Vec3 half{rng.range(Real(0.3), 2), rng.range(Real(0.3), 2), rng.range(Real(0.3), 2)};
+        Mesh m = boxMesh(1, true), out;
+        for (Vec3& p : m.positions) p = Vec3{p.x * half.x, p.y * half.y, p.z * half.z};
+        RemeshSettings rs;
+        rs.onScreenSize = 40;
+        rs.geometricalAccuracy = Real(0.25);
+        rs.holeFilling = HoleFilling(i % 4);
+        remesh(m, out, rs);
+        const double ratio = Topology::enclosedVolume(out) / (8.0 * half.x * half.y * half.z);
+        CHECK_MSG(ratio > 0.8 && ratio < 1.2, "box " + std::to_string(i) + ": " + std::to_string(ratio));
+    }
+}
+
 // Flat faces may fall exactly on a voxel plane, and far from the origin the voxels approach the spacing
 // of floats. Neither may cost a visible triangle or let the flood in.
 OPTIMA_TEST(pipeline, interior_removal_never_takes_a_visible_side) {

@@ -183,7 +183,7 @@ RemeshResult remesh(const Mesh& input, Mesh& output, const RemeshSettings& setti
                                                                     : 3;
 
     // 1. Conservative surface voxelisation.
-    const VoxelShell shell = voxelizeSurface(input, h, pad, Real(0));
+    const VoxelShell shell = voxelizeSurface(input, h, pad, kVoxelMargin);
     h = shell.h;
     const uint32_t nx = shell.nx, ny = shell.ny, nz = shell.nz;
     const Vec3 origin = shell.origin;
