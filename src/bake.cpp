@@ -83,15 +83,6 @@ Vec3 normalAt(const Mesh& mesh, int normalIndex, Index t, Real u, Real v, Vec3 f
     return dot(n, n) > Real(1e-12) ? normalize(n) : flat;
 }
 
-/// Distance to move past a surface so that a ray does not meet it again: small next to the model, but not
-/// lost in the precision of its coordinates.
-Real stepPast(const Mesh& mesh) {
-    const AABB b = mesh.bounds();
-    Real largest = Real(0);
-    for (int k = 0; k < 3; ++k) largest = std::max({largest, std::fabs(b.mn[k]), std::fabs(b.mx[k])});
-    return std::max(Real(1e-5) * b.diagonal(), Real(4) * std::numeric_limits<Real>::epsilon() * largest);
-}
-
 }  // namespace
 
 std::vector<Index> texelOwners(const Mesh& source, const Mesh& processed, const MappingImage& mapping) {

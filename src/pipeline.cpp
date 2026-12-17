@@ -94,6 +94,11 @@ PipelineRunResult runPipeline(const Json& spec, const std::string& baseDir) {
                     sr.set("components", Json::number_(double(orep.components)));
                     sr.set("flippedTriangles", Json::number_(double(orep.flippedTriangles)));
                 }
+                if (const double rays = st.getNumber("hiddenRays", 0); rays > 0) {
+                    VisibilitySettings vs = loadInfo.appearance ? visibilityOf(*loadInfo.appearance) : VisibilitySettings{};
+                    vs.rays = uint32_t(std::min(rays, 1e6));
+                    sr.set("hiddenTriangles", Json::number_(double(removeHiddenTriangles(current, vs))));
+                }
                 if (st.getBool("computeNormals", true)) {
                     NormalSettings ns;
                     ns.hardAngleDegrees = Real(st.getNumber("hardAngleDegrees", 60.0));

@@ -12,6 +12,12 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
 - JPEG images can be read, baseline and progressive, with the pixels of the reference decoder (`bake --color-in`, `loadImage`).
   Not CMYK, 12 bits, or arithmetic coding. Progressive files without their fine passes are read without the smoothing
   that the reference decoder adds.
+- `repair --remove-hidden <n>` removes the triangles that cannot be seen from outside, from any direction, as in an
+  engine: glass and cut-outs hide nothing, one-sided faces only what is behind them. Parts that reach into each other and
+  the insides of housings go; what shows through slits, grilles and windows and deep in pipes stays, as neighbours of what
+  is seen try the same viewer. A detailed machine of 381,000 triangles lost 16% in 10 s with 128 rays, and renders
+  through a window, a grille and a slit of 1 cm were the same to the pixel. It samples: a part seen only through a very
+  small opening can still lose triangles (`removeHiddenTriangles`, pipelines: `hiddenRays`).
 
 ### Changed
 

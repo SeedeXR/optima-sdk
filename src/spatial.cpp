@@ -576,7 +576,7 @@ OcclusionQuery::OcclusionQuery(const MeshQuery& query) : query_(query) {
     }
 }
 
-bool OcclusionQuery::occluded(Vec3 origin, Vec3 dir, Real maxT) const {
+bool OcclusionQuery::occluded(Vec3 origin, Vec3 dir, Real maxT, bool fromBehind) const {
     if (nodes_.empty()) return false;
     const Vec3 inverse = inverseDirection(dir);
     const Four most = all(maxT * kBoxRounding);  // a box is not to be lost when the ray ends at what it contains
@@ -589,8 +589,9 @@ bool OcclusionQuery::occluded(Vec3 origin, Vec3 dir, Real maxT) const {
             const Index start = query_.starts_[at & ~kLeafBit], count = query_.counts_[at & ~kLeafBit];
             for (Index i = start; i < start + count; ++i) {
                 const Index t = query_.triangles_[i];
+                const Vec3 a = query_.a_[t], b = query_.b_[t], c = query_.c_[t];
                 Real rt, ru, rv;
-                if (intersectRayTriangle(origin, dir, query_.a_[t], query_.b_[t], query_.c_[t], rt, ru, rv) && rt <= maxT) return true;
+                if (intersectRayTriangle(origin, dir, a, b, c, rt, ru, rv) && rt <= maxT && (!fromBehind || dot(cross(b - a, c - a), dir) > Real(0))) return true;
             }
             continue;
         }

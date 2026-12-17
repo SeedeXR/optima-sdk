@@ -121,11 +121,12 @@ private:
 
 /// Answers only whether anything is in the way up to and including `maxT`. Finds what `MeshQuery::raycast` finds, in half to
 /// two thirds of the time: it stops at the first hit and tests four boxes at once. For very many rays against one mesh.
-/// A `maxT` that is not a number, or negative, means no hit. Refers to the query it is made from.
+/// A `maxT` that is not a number, or negative, means no hit. With `fromBehind`, only triangles that the ray leaves through
+/// their back count, as seen by a viewer at its end. Refers to the query it is made from.
 class OcclusionQuery {
 public:
     explicit OcclusionQuery(const MeshQuery& query);
-    bool occluded(Vec3 origin, Vec3 dir, Real maxT = std::numeric_limits<Real>::infinity()) const;
+    bool occluded(Vec3 origin, Vec3 dir, Real maxT = std::numeric_limits<Real>::infinity(), bool fromBehind = false) const;
 
 private:
     struct Node {

@@ -1,6 +1,7 @@
 // optima - open-source geometry optimisation (reduction, remeshing, baking, LODs).
 // Copyright (c) 2026 Seede XR & Contributors. Licensed under the MIT license (see LICENSE).
 #include "optima/io.h"
+#include "optima/simplify.h"
 #include "fbx.h"
 #include "optima/optima.h"  // versionString
 
@@ -2134,6 +2135,16 @@ bool saveMeshFile(const std::string& path, const Mesh& mesh, const MeshSaveOptio
     std::vector<uint8_t> buf;
     if (!saveMesh(mesh, opts, buf, error)) return false;
     return writeFile(path, buf.data(), buf.size(), error);
+}
+
+VisibilitySettings visibilityOf(const GltfAppearance& look) {
+    VisibilitySettings settings;
+    for (const Json& material : look.materials.items) {
+        const Json* extensions = material.find("extensions");
+        settings.seeThrough.push_back(material.getString("alphaMode", "OPAQUE") != "OPAQUE" || (extensions && extensions->find("KHR_materials_transmission")));
+        settings.twoSided.push_back(material.getBool("doubleSided", false));
+    }
+    return settings;
 }
 
 }  // namespace optima

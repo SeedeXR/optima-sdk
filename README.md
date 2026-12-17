@@ -80,7 +80,7 @@ machine, the cost of reproducible floating point, and the effect of the allocato
 | UV atlases | New charts that are large, barely stretched and never cover themselves, or existing islands packed again |
 | Materials | Kept as they are, or combined into one set of textures for new UVs |
 | Baking | Normal, ambient-occlusion, colour and vertex-colour maps; closest-point or ray-cast projection |
-| Repair | Welding, T-junction and interior removal, orientation, hard-angle normals, validation |
+| Repair | Welding, T-junction, interior and hidden-triangle removal, orientation, hard-angle normals, validation |
 | Formats | OBJ, PLY, STL, glTF 2.0, GLB; PNG, TGA, BMP, and JPEG for reading |
 
 Materials, textures and images of glTF files are kept as they are. FBX works in builds with the

@@ -34,7 +34,7 @@ in the files named on the command line.
 | `fpmath.cpp` | `fpmath.h` | `acos sin cos exp log pow cbrt` with fixed bit patterns | - |
 | `spatial.cpp` | `spatial.h` | BVH build and queries, sampled Hausdorff distance | math, platform |
 | `simplify.cpp` | `simplify.h` | Quadric edge collapse | mesh, spatial, report |
-| `remesh.cpp` | `simplify.h` | Voxel remeshing, then reduction; interior removal on the same grid | spatial, simplify |
+| `remesh.cpp` | `simplify.h` | Voxel remeshing, then reduction; interior removal on the same grid, hidden-triangle removal by rays | spatial, simplify |
 | `atlas.cpp` | `bake.h` | Charts, stretch, packing | mesh |
 | `cards.cpp` | `cards.h` (internal) | Finds leaf cards, keeps some and enlarges them | mesh |
 | `flat_map.h` | internal | Hash map in one array for the simplifier | |

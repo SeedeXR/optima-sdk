@@ -119,6 +119,33 @@ Openings wider than about two voxels count as open, so a larger
 .Ar n
 removes less; use one if parts are meant to show through slits or a grille.
 Try 256.
+.It Fl -remove-hidden Ar n
+Remove the triangles that cannot be seen from outside, from any direction and
+distance, such as the inner parts of an engine under its hood, the sunk half of a
+rivet or a pipe through a wall.
+A triangle stays when a line from outside meets it, when one of
+.Ar n
+rays from points on it gets out, when it reaches a viewer from which a neighbour is
+seen, or when it touches such a triangle.
+That keeps what shows through slits, grilles, windows and deep into pipes.
+It samples: a part seen only through an opening that is very small from where it
+is can lose triangles, fewer with a larger
+.Ar n .
+128 found everything in the tests; 32 takes half as long.
+The time grows with
+.Ar n
+and with the hidden surface: a machine of 381,000 triangles took 10 s at 128, one
+of 4.3 million 135 s.
+Small separate parts behind a grille or a keyhole are found by the rays alone and
+are the first to lose triangles.
+Materials of glTF and FBX files decide what hides what: transparent and cut-out
+materials and glass hide nothing, and one-sided ones only what is behind their
+front, as engines draw them.
+Other formats have no materials here: all of their faces hide, also glass, so
+glass of an OBJ file hides what is behind it.
+Lights inside the model count as viewers only if they shine through: a lamp in a
+closed housing lights it differently afterwards, as the removed triangles cast no
+shadows.
 .El
 .It Cm simplify Ar mesh Fl o Ar out
 Reduce the triangle count by quadric-error edge collapses.
@@ -375,6 +402,8 @@ false,
 .Cm tJunctionDistance
 0,
 .Cm interiorResolution
+0 (off),
+.Cm hiddenRays
 0 (off),
 .Cm fixOrientation
 true,

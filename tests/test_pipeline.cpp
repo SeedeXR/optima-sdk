@@ -5,6 +5,8 @@
 #include <cstdio>
 #include <functional>
 #include <limits>
+#include <set>
+#include <numeric>
 #include <map>
 #include <memory>
 #include <string>
@@ -482,6 +484,271 @@ OPTIMA_TEST(pipeline, remesh_keeps_boxes_solid) {
         const double ratio = Topology::enclosedVolume(out) / (8.0 * half.x * half.y * half.z);
         CHECK_MSG(ratio > 0.8 && ratio < 1.2, "box " + std::to_string(i) + ": " + std::to_string(ratio));
     }
+}
+
+namespace {
+/// A square of `n` x `n` quads in the plane z with "uv" over the whole image and "uv1" turned by a quarter, V downwards.
+Mesh texturedSquare(int n, Real z, bool facingUp) {
+    Mesh m;
+    const int uv = m.requireAttribute(attr::kUv, 2), uv1 = m.requireAttribute(attr::kUv1, 2);
+    for (int y = 0; y <= n; ++y) for (int x = 0; x <= n; ++x) m.addVertex({Real(x) / Real(n), Real(y) / Real(n), z});
+    for (int y = 0; y < n; ++y) {
+        for (int x = 0; x < n; ++x) {
+            const Index a = Index(y * (n + 1) + x), b = a + 1, c = b + Index(n) + 1, d = a + Index(n) + 1;
+            for (const std::array<Index, 3>& t : {std::array<Index, 3>{a, b, c}, {a, c, d}}) {
+                const Index id = m.addTriangle(t[0], facingUp ? t[1] : t[2], facingUp ? t[2] : t[1]);
+                for (Index k = 0; k < 3; ++k) {
+                    const Vec3 at = m.positions[m.indices[id * 3 + k]];
+                    Real *p = m.corner[size_t(uv)].at(id, k), *q = m.corner[size_t(uv1)].at(id, k);
+                    p[0] = at.x;
+                    p[1] = 1 - at.y;
+                    q[0] = at.y;
+                    q[1] = at.x;
+                }
+            }
+        }
+    }
+    computeNormals(m);
+    return m;
+}
+
+GltfAppearance::Image picture(uint32_t size, const std::function<std::array<Real, 4>(Real, Real)>& colourAt) {
+    Image image(size, size, 4);
+    for (uint32_t y = 0; y < size; ++y) {
+        for (uint32_t x = 0; x < size; ++x) image.setTexel(int(x), int(y), colourAt((Real(x) + Real(0.5)) / Real(size), (Real(y) + Real(0.5)) / Real(size)).data());
+    }
+    GltfAppearance::Image kept;
+    kept.properties = Json::object();
+    std::vector<uint8_t> bytes;
+    CHECK(saveImage(image, ImageFormat::PNG, {}, bytes, nullptr));
+    kept.bytes = std::make_shared<const std::vector<uint8_t>>(std::move(bytes));
+    return kept;
+}
+
+GltfAppearance lookFrom(const std::string& document, std::vector<GltfAppearance::Image> images) {
+    Json root;
+    std::string error;
+    CHECK_MSG(parseJson(document.data(), document.size(), root, error), error);
+    GltfAppearance look;
+    look.materials = *root.find("materials");
+    look.textures = root.find("textures") ? *root.find("textures") : Json::array();
+    look.samplers = root.find("samplers") ? *root.find("samplers") : Json::array();
+    look.images = std::move(images);
+    return look;
+}
+
+/// The image of the combined materials that `reference` names, or an empty one.
+Image combinedImage(const MeshLoadInfo& result, const Json* reference) {
+    Image image;
+    if (!reference) return image;
+    const Json& texture = result.appearance->textures.items[size_t(reference->getNumber("index", 0))];
+    const auto& bytes = *result.appearance->images[size_t(texture.getNumber("source", 0))].bytes;
+    CHECK(loadImage(bytes.data(), bytes.size(), image, {}, nullptr));
+    return image;
+}
+
+MeshLoadInfo combine(const Mesh& source, const GltfAppearance& look, Mesh& processed, uint32_t size) {
+    MeshQuery query;
+    query.build(source);
+    MappingImage map(size, size);
+    buildMappingImage(processed, source, query, {}, map);
+    MeshLoadInfo result;
+    std::string error;
+    CHECK_MSG(bakeMaterials(source, look, query, map, {}, processed, result, error), error);
+    return result;
+}
+}  // namespace
+
+// What a viewer sees is the first triangle whose front a ray from outside meets, or either side of a two-sided one.
+OPTIMA_TEST(pipeline, hidden_removal_changes_nothing_that_can_be_seen) {
+    auto ball = [](int n, Vec3 at, Real radius) {
+        Mesh m;
+        for (int y = 0; y <= n; ++y) {
+            for (int x = 0; x < 2 * n; ++x) {
+                const Real a = Real(3.14159265) * Real(x) / Real(n), b = Real(3.14159265) * Real(y) / Real(n);
+                m.addVertex(at + Vec3{fp::sin(b) * fp::cos(a), fp::sin(b) * fp::sin(a), fp::cos(b)} * radius);
+            }
+        }
+        for (int y = 0; y < n; ++y) {
+            for (int x = 0; x < 2 * n; ++x) {
+                const Index a = Index(y * 2 * n + x), b = Index(y * 2 * n + (x + 1) % (2 * n)), c = a + Index(2 * n), d = b + Index(2 * n);
+                if (y > 0) m.addTriangle(a, c, b);
+                if (y < n - 1) m.addTriangle(b, c, d);
+            }
+        }
+        return m;
+    };
+    // Balls that reach into each other, a small one inside, and a plate that cuts through.
+    Mesh m = ball(24, {0, 0, 0}, 1);
+    CHECK(m.append(ball(24, {Real(0.9), Real(0.2), 0}, Real(0.8))));
+    CHECK(m.append(ball(8, {Real(0.1), 0, 0}, Real(0.3))));
+    const Index outer = m.triangleCount() - 2 * 2 * 8 * 7;
+    Mesh plate = texturedSquare(20, Real(0.1), true);
+    plate.corner.clear();
+    CHECK(m.append(plate));
+    Mesh less = m;
+    const Index removed = removeHiddenTriangles(less);
+    CHECK_EQ(less.triangleCount() + removed, m.triangleCount());
+    CHECK_MSG(removed > 224 + outer / 8, std::to_string(removed));  // all of the small ball, and what is inside of the others
+    MeshQuery before, after;
+    before.build(m);
+    after.build(less);
+    Random rng(3);
+    int met = 0, changed = 0;
+    for (int i = 0; i < 200000; ++i) {
+        const Vec3 from = normalize(Vec3{rng.range(-1, 1), rng.range(-1, 1), rng.range(-1, 1)}) * 5, to{rng.range(-1, 2), rng.range(-1, 1), rng.range(-1, 1)};
+        SurfaceHit a, b;
+        const bool was = before.raycast(from, to - from, a, true), is = after.raycast(from, to - from, b, true);
+        met += was;
+        changed += was != is || (was && a.t != b.t);
+    }
+    CHECK(met > 50000);
+    CHECK_EQ(changed, 0);
+}
+
+// A closed box with a slit of a hundredth of its height, finely divided walls inside and things standing about: what
+// shows through the slit to a viewer close by stays.
+OPTIMA_TEST(pipeline, hidden_removal_keeps_what_shows_through_a_slit) {
+    Mesh m;
+    const Real gap = Real(0.01), depth = Real(0.04);  // a tunnel, as through a wall
+    for (const auto& [low, high] : {std::pair<Real, Real>{-1, -gap / 2}, {gap / 2, 1}}) {  // the front wall in two parts, thin boxes
+        Mesh part = boxMesh(Real(0.5), true);
+        for (Vec3& p : part.positions) p = {p.x * 2, -1 + (p.y + Real(0.5)) * depth, low + (p.z + Real(0.5)) * (high - low)};
+        CHECK(m.append(part));
+    }
+    for (int side = 0; side < 5; ++side) {  // the other walls, seen from inside, each 60 x 60 quads
+        Mesh wall = texturedSquare(60, 0, true);
+        wall.corner.clear();
+        for (Vec3& p : wall.positions) {
+            const Vec3 q{p.x * 2 - 1, p.y * 2 - 1, Real(-1)};
+            p = side == 0 ? Vec3{q.x, -q.z, q.y} : side == 1 ? Vec3{q.z, q.x, q.y} : side == 2 ? Vec3{-q.z, -q.x, q.y} : side == 3 ? Vec3{q.x, q.y, q.z} : Vec3{-q.x, q.y, -q.z};
+        }
+        CHECK(m.append(wall));
+    }
+    Random rng(11);
+    for (int i = 0; i < 12; ++i) {
+        Mesh thing = detailedSphere(16);
+        const Vec3 at{rng.range(Real(-0.7), Real(0.7)), rng.range(Real(-0.6), Real(0.7)), rng.range(Real(-0.7), Real(0.7))};
+        for (Vec3& p : thing.positions) p = at + p * Real(0.15);
+        CHECK(m.append(thing));
+    }
+    Mesh less = m;
+    const Index removed = removeHiddenTriangles(less);
+    CHECK(removed > 0);
+    MeshQuery before, after;
+    before.build(m);
+    after.build(less);
+    int through = 0, changed = 0;
+    for (int e = 0; e < 25; ++e) {
+        const Vec3 eye{Real(e % 5 - 2) * Real(0.4), Real(-1.2), Real(e / 5 - 2) * Real(0.01)};
+        for (int i = 0; i < 200; ++i) {
+            for (int j = 0; j < 200; ++j) {  // toward points on the plane of the slit, and on
+                const Vec3 at{Real(j) / 100 - 1, Real(-1) + depth, (Real(i) / 100 - 1) * gap};
+                SurfaceHit a, b;
+                if (!before.raycast(eye, at - eye, a, true) || a.t < Real(1.1)) continue;  // not through
+                ++through;
+                changed += !after.raycast(eye, at - eye, b, true) || a.t != b.t;
+            }
+        }
+    }
+    CHECK(through > 100000);
+    CHECK_EQ(changed, 0);
+}
+
+// Seen only through a window or deep in a pipe: neighbours of what is seen find their way out too.
+OPTIMA_TEST(pipeline, hidden_removal_finds_the_way_through_openings) {
+    auto box = [](Mesh& m, Vec3 a, Vec3 b) {
+        Mesh one = boxMesh(Real(0.5), true);
+        for (Vec3& p : one.positions) p = a + Vec3{(p.x + Real(0.5)) * (b.x - a.x), (p.y + Real(0.5)) * (b.y - a.y), (p.z + Real(0.5)) * (b.z - a.z)};
+        CHECK(m.append(one));
+    };
+    // How many triangles that a viewer at one of `eyes` sees first, toward one of `targets`, are gone.
+    auto lost = [](const Mesh& m, const std::vector<Vec3>& eyes, const std::vector<Vec3>& targets) {
+        Mesh less = m;
+        less.materials.resize(less.triangleCount());
+        std::iota(less.materials.begin(), less.materials.end(), 0u);
+        removeHiddenTriangles(less);
+        std::vector<uint8_t> gone(m.triangleCount(), 1);
+        for (Index id : less.materials) gone[id] = 0;
+        MeshQuery query;
+        query.build(m);
+        std::set<Index> seen;
+        for (const Vec3& eye : eyes) {
+            for (const Vec3& at : targets) {
+                SurfaceHit hit;
+                if (query.raycast(eye, at - eye, hit, true) && gone[hit.triangle]) seen.insert(hit.triangle);
+            }
+        }
+        return seen.size();
+    };
+    Random rng(5);
+    // A pipe 30 times as long as wide, closed at the far end: all of its inside shows to viewers in front of it.
+    Mesh pipe;
+    for (Real r : {Real(1), Real(1.2)}) {
+        Mesh wall;
+        for (int k = 0; k <= 60; ++k) {
+            for (int s = 0; s < 32; ++s) wall.addVertex({r * fp::cos(Real(s) * Real(0.19634954)), Real(k) / 2, r * fp::sin(Real(s) * Real(0.19634954))});
+        }
+        for (Index k = 0; k < 60; ++k) {
+            for (Index s = 0; s < 32; ++s) {
+                const Index a = k * 32 + s, b = k * 32 + (s + 1) % 32, c = a + 32, d = b + 32;
+                if (r > 1) wall.addTriangle(a, c, b), wall.addTriangle(b, c, d);
+                else wall.addTriangle(a, b, c), wall.addTriangle(b, d, c);
+            }
+        }
+        CHECK(pipe.append(wall));
+    }
+    box(pipe, {Real(-1.3), 30, Real(-1.3)}, {Real(1.3), Real(30.3), Real(1.3)});
+    std::vector<Vec3> eyes, targets;
+    for (int i = 0; i < 40; ++i) eyes.push_back({rng.range(Real(-0.8), Real(0.8)), rng.range(Real(-3.5), Real(-0.5)), rng.range(Real(-0.8), Real(0.8))});
+    for (int i = 0; i < 5000; ++i) {
+        const Real a = rng.range(0, Real(6.2831853));
+        targets.push_back({Real(0.999) * fp::cos(a), rng.range(2, Real(30)), Real(0.999) * fp::sin(a)});
+    }
+    CHECK_EQ(lost(pipe, eyes, targets), 0u);
+    // A room of 10 x 10 m with one window of 1 x 1 m in a wall of 20 cm, and balls standing about in it.
+    Mesh room;
+    const Real w = Real(0.2);
+    box(room, {-5 - w, -5 - w, -w}, {5 + w, 5 + w, 0});
+    box(room, {-5 - w, -5 - w, 3}, {5 + w, 5 + w, 3 + w});
+    box(room, {-5 - w, -5, 0}, {-5, 5, 3});
+    box(room, {5, -5, 0}, {5 + w, 5, 3});
+    box(room, {-5 - w, 5, 0}, {5 + w, 5 + w, 3});
+    box(room, {-5 - w, -5 - w, 0}, {Real(-0.5), -5, 3});
+    box(room, {Real(0.5), -5 - w, 0}, {5 + w, -5, 3});
+    box(room, {Real(-0.5), -5 - w, 0}, {Real(0.5), -5, 1});
+    box(room, {Real(-0.5), -5 - w, 2}, {Real(0.5), -5, 3});
+    for (int i = 0; i < 30; ++i) {
+        Mesh ball = detailedSphere(6);
+        const Vec3 at{rng.range(-4, 4), rng.range(-3, 5), rng.range(Real(0.3), Real(2.3))};
+        for (Vec3& p : ball.positions) p = at + p * Real(0.25);
+        CHECK(room.append(ball));
+    }
+    eyes.clear();
+    targets.clear();
+    for (int i = 0; i < 60; ++i) eyes.push_back({rng.range(-3, 3), rng.range(Real(-9.5), Real(-5.5)), rng.range(0, 3)});
+    for (int i = 0; i < 5000; ++i) targets.push_back({rng.range(-5, 5), rng.range(-5, 5), rng.range(0, 3)});
+    CHECK_EQ(lost(room, eyes, targets), 0u);
+}
+
+OPTIMA_TEST(pipeline, hidden_removal_looks_through_glass_and_backs) {
+    const Index inside = 12;  // triangles of the box within
+    auto left = [&](const char* material, bool inwards) {
+        Mesh m = boxMesh(1, true);
+        if (inwards) for (size_t i = 0; i < m.indices.size(); i += 3) std::swap(m.indices[i + 1], m.indices[i + 2]);
+        m.materials.assign(m.triangleCount(), 0);
+        Mesh inner = boxMesh(Real(0.4), true);
+        inner.materials.assign(inner.triangleCount(), 1);
+        CHECK(m.append(inner));
+        removeHiddenTriangles(m, visibilityOf(lookFrom(std::string(R"({"materials": [)") + material + "]}", {})));
+        return m.triangleCount();
+    };
+    CHECK_EQ(left("{}", false), 12u);
+    CHECK_EQ(left(R"({"alphaMode": "BLEND"})", false), 12u + inside);
+    CHECK_EQ(left(R"({"alphaMode": "MASK"})", false), 12u + inside);
+    CHECK_EQ(left(R"({"extensions": {"KHR_materials_transmission": {}}})", false), 12u + inside);
+    CHECK_EQ(left("{}", true), 12u + inside);  // engines do not draw the near walls: one looks into the box
+    CHECK_EQ(left(R"({"doubleSided": true})", true), 12u);
 }
 
 // Flat faces may fall exactly on a voxel plane, and far from the origin the voxels approach the spacing
@@ -2743,79 +3010,6 @@ OPTIMA_TEST(pipeline, materials_combine_into_one_set_of_images) {
     CHECK(!bakeMaterials(source, look, query, map, {}, processed, result, error));
     CHECK(error.find("image 3") != std::string::npos);
 }
-
-namespace {
-/// A square of `n` x `n` quads in the plane z with "uv" over the whole image and "uv1" turned by a quarter, V downwards.
-Mesh texturedSquare(int n, Real z, bool facingUp) {
-    Mesh m;
-    const int uv = m.requireAttribute(attr::kUv, 2), uv1 = m.requireAttribute(attr::kUv1, 2);
-    for (int y = 0; y <= n; ++y) for (int x = 0; x <= n; ++x) m.addVertex({Real(x) / Real(n), Real(y) / Real(n), z});
-    for (int y = 0; y < n; ++y) {
-        for (int x = 0; x < n; ++x) {
-            const Index a = Index(y * (n + 1) + x), b = a + 1, c = b + Index(n) + 1, d = a + Index(n) + 1;
-            for (const std::array<Index, 3>& t : {std::array<Index, 3>{a, b, c}, {a, c, d}}) {
-                const Index id = m.addTriangle(t[0], facingUp ? t[1] : t[2], facingUp ? t[2] : t[1]);
-                for (Index k = 0; k < 3; ++k) {
-                    const Vec3 at = m.positions[m.indices[id * 3 + k]];
-                    Real *p = m.corner[size_t(uv)].at(id, k), *q = m.corner[size_t(uv1)].at(id, k);
-                    p[0] = at.x;
-                    p[1] = 1 - at.y;
-                    q[0] = at.y;
-                    q[1] = at.x;
-                }
-            }
-        }
-    }
-    computeNormals(m);
-    return m;
-}
-
-GltfAppearance::Image picture(uint32_t size, const std::function<std::array<Real, 4>(Real, Real)>& colourAt) {
-    Image image(size, size, 4);
-    for (uint32_t y = 0; y < size; ++y) {
-        for (uint32_t x = 0; x < size; ++x) image.setTexel(int(x), int(y), colourAt((Real(x) + Real(0.5)) / Real(size), (Real(y) + Real(0.5)) / Real(size)).data());
-    }
-    GltfAppearance::Image kept;
-    kept.properties = Json::object();
-    std::vector<uint8_t> bytes;
-    CHECK(saveImage(image, ImageFormat::PNG, {}, bytes, nullptr));
-    kept.bytes = std::make_shared<const std::vector<uint8_t>>(std::move(bytes));
-    return kept;
-}
-
-GltfAppearance lookFrom(const std::string& document, std::vector<GltfAppearance::Image> images) {
-    Json root;
-    std::string error;
-    CHECK_MSG(parseJson(document.data(), document.size(), root, error), error);
-    GltfAppearance look;
-    look.materials = *root.find("materials");
-    look.textures = root.find("textures") ? *root.find("textures") : Json::array();
-    look.samplers = root.find("samplers") ? *root.find("samplers") : Json::array();
-    look.images = std::move(images);
-    return look;
-}
-
-/// The image of the combined materials that `reference` names, or an empty one.
-Image combinedImage(const MeshLoadInfo& result, const Json* reference) {
-    Image image;
-    if (!reference) return image;
-    const Json& texture = result.appearance->textures.items[size_t(reference->getNumber("index", 0))];
-    const auto& bytes = *result.appearance->images[size_t(texture.getNumber("source", 0))].bytes;
-    CHECK(loadImage(bytes.data(), bytes.size(), image, {}, nullptr));
-    return image;
-}
-
-MeshLoadInfo combine(const Mesh& source, const GltfAppearance& look, Mesh& processed, uint32_t size) {
-    MeshQuery query;
-    query.build(source);
-    MappingImage map(size, size);
-    buildMappingImage(processed, source, query, {}, map);
-    MeshLoadInfo result;
-    std::string error;
-    CHECK_MSG(bakeMaterials(source, look, query, map, {}, processed, result, error), error);
-    return result;
-}
-}  // namespace
 
 // Roughness and metal are gradients over the image, so that each texel tells which place was read.
 OPTIMA_TEST(pipeline, combined_materials_read_textures_as_gltf_says) {

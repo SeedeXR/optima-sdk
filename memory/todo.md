@@ -66,7 +66,11 @@ None was requested; listed so that the distance to large commercial tools is kno
 - [x] Aggregation of materials (`bake ... -o`, `src/materials.cpp`, 2026-12-17). Readers join all meshes of a file already.
   Open: several files into one; images in WebP, KTX2 and AVIF cannot be combined
 - [x] Removal of enclosed triangles (`repair --remove-interior`, 2026-12-17)
-- [ ] View-based hidden-triangle removal, occlusion meshes, billboards, impostors
+- [x] Hidden-triangle removal from every view (`repair --remove-hidden`, 2026-12-18). Views from a limited range of
+  directions, as for buildings seen only from above, would remove more
+  - Small separate parts behind a grille or keyhole depend on the rays alone: 62 of 2,000 cubes behind 1 cm slits lost
+    triangles at 128 rays, none at 512. Spreading between parts that are near each other, not only joined ones, would help
+- [ ] Occlusion meshes, billboards, impostors
 - [x] As-rigid-as-possible parameterization (R6, `src/unwrap.cpp`, 2026-12-17)
 - [x] Displacement and opacity bakes, 16-bit PNG (`bake --displacement`, `--opacity`, 2026-12-17)
 - [x] T-junction removal (`repair --t-junctions`, 2026-12-17)

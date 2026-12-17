@@ -8,6 +8,8 @@
 
 namespace optima {
 
+struct GltfAppearance;  // optima/io.h
+
 // ---------------------------------------------------------------- reduction
 
 /// How the targets combine: stop when any target is reached, or only when all are.
@@ -145,5 +147,22 @@ RemeshResult remesh(const Mesh& input, Mesh& output, const RemeshSettings& setti
 /// In doubt it stays: a part that comes within about a voxel of the outer surface is kept.
 /// Degenerate triangles go too. Returns the number removed.
 Index removeInteriorTriangles(Mesh& mesh, uint32_t resolution = 256);
+
+/// By material id; materials beyond the end are opaque and one-sided.
+struct VisibilitySettings {
+    uint32_t rays = 128;              ///< for each point and side; points are a 256th of the diagonal apart, three or more
+    std::vector<uint8_t> seeThrough;  ///< hides nothing: glass, leaves with holes
+    std::vector<uint8_t> twoSided;    ///< hides what is on either side; others only what is behind them, as engines draw them
+};
+/// What the materials of a glTF file say about that.
+VisibilitySettings visibilityOf(const GltfAppearance& look);
+
+/// Removes the triangles that cannot be seen from outside, wherever the viewer stands: those that no line from outside
+/// meets first and from which no ray gets out on either side. Neighbours of a visible triangle try to reach the same
+/// viewer, or one beside it, so that what shows through a window or deep in a pipe is found from what shows near it;
+/// one ring around all visible triangles stays as well. It samples: a part seen only through an opening that is very
+/// small from where it is can still lose triangles, fewer with more rays. Unlike `removeInteriorTriangles` it also cuts
+/// parts that only reach inside. Returns the number removed, degenerate ones included.
+Index removeHiddenTriangles(Mesh& mesh, const VisibilitySettings& settings = {});
 
 }  // namespace optima

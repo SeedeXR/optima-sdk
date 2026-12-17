@@ -16,6 +16,15 @@
 
 namespace optima {
 
+/// Distance to move past a surface so that a ray does not meet it again: small next to the model, but not
+/// lost in the precision of its coordinates.
+inline Real stepPast(const Mesh& mesh) {
+    const AABB b = mesh.bounds();
+    Real largest = Real(0);
+    for (int k = 0; k < 3; ++k) largest = std::max({largest, std::fabs(b.mn[k]), std::fabs(b.mx[k])});
+    return std::max(Real(1e-5) * b.diagonal(), Real(4) * std::numeric_limits<Real>::epsilon() * largest);
+}
+
 inline Real edgeFn(Vec2 a, Vec2 b, Vec2 p) {
     return (p.x - a.x) * (b.y - a.y) - (p.y - a.y) * (b.x - a.x);
 }

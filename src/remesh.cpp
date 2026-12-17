@@ -14,6 +14,7 @@
 
 #include "optima/platform.h"
 #include "optima/spatial.h"
+#include "raster.h"
 
 namespace optima {
 
@@ -684,6 +685,17 @@ RemeshResult remesh(const Mesh& input, Mesh& output, const RemeshSettings& setti
     return res;
 }
 
+namespace {
+/// For each vertex the first one at the same position.
+std::vector<Index> firstAtPosition(const Mesh& mesh) {
+    std::vector<Index> first(mesh.vertexCount());
+    std::unordered_map<Vec3, Index, PositionHash> firstAt;
+    firstAt.reserve(first.size());
+    for (Index v = 0; v < first.size(); ++v) first[v] = firstAt.emplace(mesh.positions[v], v).first->second;
+    return first;
+}
+}  // namespace
+
 Index removeInteriorTriangles(Mesh& mesh, uint32_t resolution) {
     const Index degenerate = mesh.removeDegenerateTriangles();  // they would tie separate parts together
     if (mesh.empty()) return degenerate;
@@ -708,14 +720,11 @@ Index removeInteriorTriangles(Mesh& mesh, uint32_t resolution) {
     // for whole parts: triangles that share a position stay together when any of them is reachable.
     // Positions, not indices, because seams and unwelded files repeat vertices.
     const Index tCount = mesh.triangleCount();
-    std::vector<Index> part(mesh.vertexCount());
+    std::vector<Index> part = firstAtPosition(mesh);
     auto partOf = [&](Index v) {
         while (part[v] != v) v = part[v] = part[part[v]];
         return v;
     };
-    std::unordered_map<Vec3, Index, PositionHash> firstAt;
-    firstAt.reserve(part.size());
-    for (Index v = 0; v < part.size(); ++v) part[v] = firstAt.emplace(mesh.positions[v], v).first->second;
     for (Index t = 0; t < tCount; ++t) {
         const Index a = partOf(mesh.indices[t * 3]);
         part[partOf(mesh.indices[t * 3 + 1])] = a;
@@ -739,6 +748,188 @@ Index removeInteriorTriangles(Mesh& mesh, uint32_t resolution) {
     for (Index t = 0; t < tCount; ++t) {
         Index* v = &mesh.indices[size_t(t) * 3];
         if (!reachable[partOf(v[0])]) v[1] = v[2] = v[0];  // marks it for removal below
+    }
+    const Index removed = mesh.removeDegenerateTriangles();
+    if (removed > 0) mesh.compact();
+    return degenerate + removed;
+}
+
+Index removeHiddenTriangles(Mesh& mesh, const VisibilitySettings& settings) {
+    const Index degenerate = mesh.removeDegenerateTriangles();
+    if (mesh.empty()) return degenerate;
+    const Index count = mesh.triangleCount();
+    auto is = [&](const std::vector<uint8_t>& list, Index t) { return t < mesh.materials.size() && mesh.materials[t] < list.size() && list[mesh.materials[t]]; };
+    Mesh walls;  // what hides something, from behind only: two-sided triangles are there twice
+    std::vector<Index> wallOf;
+    walls.positions = mesh.positions;
+    for (Index t = 0; t < count; ++t) {
+        const Index* v = &mesh.indices[size_t(t) * 3];
+        if (is(settings.seeThrough, t)) continue;
+        walls.addTriangle(v[0], v[1], v[2]);
+        wallOf.push_back(t);
+        if (is(settings.twoSided, t)) {
+            walls.addTriangle(v[0], v[2], v[1]);
+            wallOf.push_back(t);
+        }
+    }
+    MeshQuery query;
+    query.build(walls);
+    const OcclusionQuery blocked(query);
+
+    const Real step = stepPast(mesh), spacing = mesh.bounds().diagonal() / Real(256);
+    const Vec3 middle = mesh.bounds().center();
+    const Real radius = mesh.bounds().diagonal() * Real(0.5001);
+    const uint32_t rays = std::max<uint32_t>(settings.rays, 1);
+    auto corner = [&](Index t, int k) { return mesh.positions[mesh.indices[size_t(t) * 3 + size_t(k)]]; };
+    auto pointCount = [&](Index t) { return std::max<uint32_t>(3, uint32_t(length(cross(corner(t, 1) - corner(t, 0), corner(t, 2) - corner(t, 0))) / (2 * spacing * spacing))); };
+    // Evenly spread points of triangle `t`, each with its own turn for the directions tried from it.
+    auto pointOf = [&](Index t, uint32_t i, double& turn) {
+        double u = 0.5 + (i + 1) * 0.7548776662466927, v = 0.5 + (i + 1) * 0.5698402909980532;
+        turn = (i + 1) * 0.6180339887498949 + t * 0.4142135623730951;
+        u -= std::floor(u);
+        v -= std::floor(v);
+        turn -= std::floor(turn);
+        if (u + v > 1) {
+            u = 1 - u;
+            v = 1 - v;
+        }
+        return corner(t, 0) + (corner(t, 1) - corner(t, 0)) * Real(u) + (corner(t, 2) - corner(t, 0)) * Real(v);
+    };
+    // Whether the way from `p` on a triangle with normal `n` to `to`, outside the model, is free.
+    auto reaches = [&](Vec3 p, Vec3 n, Vec3 to) {
+        const Vec3 from = p + n * (dot(to - p, n) < Real(0) ? -step : step);
+        return !blocked.occluded(from, to - from, 1, true);
+    };
+    // Where a viewer sees each visible triangle from: there, or near it, its neighbours may be seen too.
+    std::vector<uint8_t> visible(count, 0);
+    std::vector<Vec3> viewer(count);
+    auto seen = [&](Index t) {
+        const Vec3 n = normalize(triangleNormal(corner(t, 0), corner(t, 1), corner(t, 2))), side = normalize(corner(t, 1) - corner(t, 0)), other = cross(n, side);
+        for (uint32_t i = 0, points = pointCount(t); i < points; ++i) {
+            double turn;
+            const Vec3 p = pointOf(t, i, turn);
+            for (uint32_t j = 0; j < rays; ++j) {
+                const Real up = Real((j + turn) / rays), out = std::sqrt(1 - up * up), angle = Real(j) * Real(2.39996322972865332223) + Real(6.28318530717958647692 * turn);
+                const Vec3 along = side * (out * fp::cos(angle)) + other * (out * fp::sin(angle));
+                for (Real way : {Real(1), Real(-1)}) {
+                    if (reaches(p, n * way, p + (along + n * (way * up)) * (4 * radius))) {
+                        viewer[t] = p + (along + n * (way * up)) * (4 * radius);
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    };
+
+    // Triangles that share a position, in order.
+    const std::vector<Index> place = firstAtPosition(mesh);
+    std::vector<Index> start(place.size() + 1, 0), around(mesh.indices.size());
+    for (size_t i = 0; i < mesh.indices.size(); ++i) ++start[place[mesh.indices[i]] + 1];
+    for (size_t v = 0; v < place.size(); ++v) start[v + 1] += start[v];
+    std::vector<Index> filled(start.begin(), start.end() - 1);
+    for (size_t i = 0; i < mesh.indices.size(); ++i) around[filled[place[mesh.indices[i]]]++] = Index(i / 3);
+    // From the triangles just found visible to their neighbours, until no more are: seen from the same viewer, or from
+    // one a little beside it, so that the way follows a pipe or the edge of a window.
+    platform::ThreadPool pool(platform::hardwareThreads());
+    auto spread = [&](std::vector<Index> found) {
+        while (!found.empty()) {
+            std::vector<Index> next;
+            for (Index f : found) {
+                for (int k = 0; k < 3; ++k) {
+                    const Index v = place[mesh.indices[size_t(f) * 3 + size_t(k)]];
+                    for (Index i = start[v]; i < start[v + 1]; ++i) if (!visible[around[i]]) next.push_back(around[i]);
+                }
+            }
+            std::sort(next.begin(), next.end());
+            next.erase(std::unique(next.begin(), next.end()), next.end());
+            std::vector<uint8_t> now(next.size(), 0);
+            pool.parallelFor(next.size(), 16, [&](uint64_t begin, uint64_t end) {
+                for (uint64_t c = begin; c < end; ++c) {
+                    const Index t = next[c];
+                    const Vec3 n = normalize(triangleNormal(corner(t, 0), corner(t, 1), corner(t, 2)));
+                    int tried = 0;  // a fan of thousands around one point would take thousands each
+                    for (int k = 0; k < 3 && !now[c]; ++k) {
+                        const Index v = place[mesh.indices[size_t(t) * 3 + size_t(k)]];
+                        for (Index a = start[v]; a < start[v + 1] && !now[c] && tried < 16; ++a) {
+                            if (!visible[around[a]]) continue;
+                            ++tried;
+                            const Vec3 to = viewer[around[a]];
+                            for (uint32_t i = 0, points = std::min<uint32_t>(pointCount(t), 8); i < points && !now[c]; ++i) {
+                                double turn;
+                                const Vec3 p = pointOf(t, i, turn), d = normalize(to - p), x = normalize(cross(std::fabs(d.z) < Real(0.9) ? Vec3{0, 0, 1} : Vec3{1, 0, 0}, d)), y = cross(d, x);
+                                for (int j = 0; j < 9 && !now[c]; ++j) {
+                                    const Real tilt = j == 0 ? Real(0) : j < 5 ? Real(0.02) : Real(0.1), angle = Real(1.5707963267948966) * Real(j) + Real(6.28318530717958647692 * turn);
+                                    const Vec3 at = j == 0 ? to : p + (d + (x * fp::cos(angle) + y * fp::sin(angle)) * tilt) * (4 * radius);
+                                    if (reaches(p, n, at)) {
+                                        now[c] = 1;
+                                        viewer[t] = at;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+            found.clear();
+            for (size_t c = 0; c < next.size(); ++c) {
+                if (now[c]) {
+                    visible[next[c]] = 1;
+                    found.push_back(next[c]);
+                }
+            }
+        }
+    };
+
+    // First what lines from outside meet, which is quick, then rays from the others, which do not get out mostly.
+    const uint64_t lines = std::min<uint64_t>(uint64_t(count) * 1000, 16000000);
+    auto line = [&](uint64_t i, Vec3& d) {  // where line `i` starts, and its direction
+        double q[4] = {0.8566748838545029, 0.7338918566271260, 0.6287067210378087, 0.5385972572236101};  // evenly spread in 4 dimensions
+        for (double& k : q) k = 0.5 + double(i + 1) * k - std::floor(0.5 + double(i + 1) * k);
+        const Real z = Real(1 - 2 * q[0]), r = std::sqrt(1 - z * z), f = Real(6.283185307179586 * q[1]);
+        d = {r * fp::cos(f), r * fp::sin(f), z};
+        const Vec3 x = normalize(cross(std::fabs(z) < Real(0.9) ? Vec3{0, 0, 1} : Vec3{1, 0, 0}, d)), y = cross(d, x);
+        const Real w = radius * Real(std::sqrt(q[2])), h = Real(6.283185307179586 * q[3]);
+        return middle - d * (2 * radius) + x * (w * fp::cos(h)) + y * (w * fp::sin(h));
+    };
+    std::vector<Index> met(lines, kInvalidIndex);
+    pool.parallelFor(lines, 1024, [&](uint64_t begin, uint64_t end) {
+        for (uint64_t i = begin; i < end; ++i) {
+            Vec3 d;
+            const Vec3 from = line(i, d);
+            SurfaceHit hit;
+            if (query.raycast(from, d, hit, true)) met[i] = wallOf[hit.triangle];
+        }
+    });
+    std::vector<Index> found;
+    for (uint64_t i = 0; i < lines; ++i) {
+        if (met[i] != kInvalidIndex && !visible[met[i]]) {
+            Vec3 d;
+            visible[met[i]] = 1;
+            viewer[met[i]] = line(i, d);
+            found.push_back(met[i]);
+        }
+    }
+    spread(found);
+    std::vector<uint8_t> now(count, 0);
+    pool.parallelFor(count, 16, [&](uint64_t begin, uint64_t end) {
+        for (uint64_t t = begin; t < end; ++t) now[t] = !visible[t] && seen(Index(t));
+    });
+    found.clear();
+    for (Index t = 0; t < count; ++t) {
+        if (now[t]) {
+            visible[t] = 1;
+            found.push_back(t);
+        }
+    }
+    spread(found);
+
+    // And the ring around them, for what the rays still missed.
+    std::vector<uint8_t> touched(place.size(), 0);
+    for (size_t i = 0; i < mesh.indices.size(); ++i) touched[place[mesh.indices[i]]] |= visible[i / 3];
+    for (size_t i = 0; i < mesh.indices.size(); ++i) visible[i / 3] |= touched[place[mesh.indices[i]]];
+    for (Index t = 0; t < count; ++t) {
+        if (!visible[t]) mesh.indices[size_t(t) * 3 + 1] = mesh.indices[size_t(t) * 3 + 2] = mesh.indices[size_t(t) * 3];  // marks it for removal below
     }
     const Index removed = mesh.removeDegenerateTriangles();
     if (removed > 0) mesh.compact();

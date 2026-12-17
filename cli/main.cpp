@@ -25,6 +25,7 @@ void printHelp() {
         << "             --weld-distance <f>      Weld distance (default 0 = 1e-6 of the diagonal)\n"
         << "             --t-junctions <f>        Split edges at vertices up to <f> away (0 = 1e-6 of the diagonal)\n"
         << "             --remove-interior <n>    Remove parts enclosed by others, n voxels per diagonal\n"
+        << "             --remove-hidden <n>      Remove triangles that cannot be seen from outside, n rays per point (128)\n"
         << "  simplify <in> -o <out> [opts]       QEM edge-collapse reduction\n"
         << "             --ratio <f>              Target triangle ratio (default 0.5)\n"
         << "             --triangles <n>          Target triangle count\n"
@@ -74,7 +75,7 @@ struct Command {
 const Command kCommands[] = {
     {"info", 1, ""},
     {"validate", 1, ""},
-    {"repair", 1, "-o:m --output:m --weld-distance:z --t-junctions:z --remove-interior:n"},
+    {"repair", 1, "-o:m --output:m --weld-distance:z --t-junctions:z --remove-interior:n --remove-hidden:n"},
     {"simplify", 1, "-o:m --output:m --ratio:r --triangles:n --max-deviation:f --on-screen-size:n --quadric-dev:- "
                     "--original-verts:- --symmetry:- --no-boundary:- --no-cards:-"},
     {"remesh", 1, "-o:m --output:m --on-screen-size:n --voxel-size:z --hole-filling:h --max-triangles:N"},
@@ -290,12 +291,14 @@ int run(int argc, char** argv) {
     if (cmd == "repair") {
         Real weldDist = Real(0), tDist = Real(-1);
         uint32_t interior = 0;
+        uint32_t rays = 0;
         for (int i = 3; i < argc; ++i) {
             std::string a = argv[i];
             if (a == "-o" || a == "--output") outPath = getArg(i);
             else if (a == "--weld-distance") weldDist = Real(std::atof(getArg(i).c_str()));
             else if (a == "--t-junctions") tDist = Real(std::atof(getArg(i).c_str()));
             else if (a == "--remove-interior") interior = uint32_t(std::atoi(getArg(i).c_str()));
+            else if (a == "--remove-hidden") rays = uint32_t(std::atoi(getArg(i).c_str()));
         }
         if (outPath.empty()) { std::cerr << "missing -o <out>\n"; return 1; }
         Mesh m; MeshLoadInfo info; std::string err;
@@ -307,12 +310,16 @@ int run(int argc, char** argv) {
         if (tDist >= Real(0)) tj = removeTJunctions(m, tDist);
         const Index hidden = interior > 0 ? removeInteriorTriangles(m, interior) : 0;
         auto orep = fixOrientation(m);
+        VisibilitySettings vs = info.appearance ? visibilityOf(*info.appearance) : VisibilitySettings{};
+        vs.rays = rays;
+        const Index unseen = rays > 0 ? removeHiddenTriangles(m, vs) : 0;
         computeNormals(m);
         if (!saveResult(outPath, m, info)) return 1;
         std::cout << "repaired: welded=" << welded << " flipped=" << orep.flippedTriangles
                   << " tris=" << m.triangleCount();
         if (tDist >= Real(0)) std::cout << " splitEdges=" << tj.splitEdges << " skippedEdges=" << tj.skippedEdges;
         if (interior > 0) std::cout << " interior=" << hidden;
+        if (rays > 0) std::cout << " hidden=" << unseen;
         std::cout << "\n";
         return 0;
     }
