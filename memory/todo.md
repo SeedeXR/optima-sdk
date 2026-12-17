@@ -52,7 +52,7 @@
 | L2 | Proofs cover the heap, the queue's invalidation policy, quadric algebra over the reals and the collapse condition. Not the Lean compiler and runtime, the C++ shim, rounding, or any other module |
 | L3 | `acos`, `sin`, `cos` are correctly rounded on every input tested; `log`, `exp`, `pow`, `cbrt` are within half a unit. `sin` and `cos` above 1e6 use the C library; the engine never passes such values |
 | L4 | Reproducible floating point costs 3-5% in simplification and 6-9% in the AO bake |
-| L5 | The verified heap costs 1.49-1.58x end to end, 3.06-3.64x on the queue alone |
+| L5 | The verified heap costs about 1.7x end to end, 3.3-4.2x on the queue alone |
 | L6 | No Draco or meshopt, skins or animation in glTF. ~~Or textures~~: materials, textures and images travel through unchanged since 2026-12-17 |
 
 ## 4. Feature gaps
@@ -80,7 +80,7 @@ None was requested; listed so that the distance to large commercial tools is kno
 |---|---|---|
 | ~~R1~~ | ~~Arena allocation for the simplifier, on Linux~~ | Done as flat tables, see D1 |
 | ~~R2~~ | ~~Refuse an atlas that cannot hold its charts~~ | Done (D2) |
-| R3 | 4-ary cache-line heap | Estimate: 1.3-1.6x fewer cache misses while sifting |
+| ~~R3~~ | ~~4-ary cache-line heap~~ | Done 2026-12-17 in another way. Four children would order equal keys differently from the proved heap, and both must give the same file. The binary heap keeps its order but carries entries instead of swapping, with the keys by themselves, no branch for the smaller child, and prefetching: a million triangles to 10% take about a sixth less time on an Apple M4, 2 to 4% less with GCC on Linux |
 | R4 | SIMD 4-wide BVH | Estimate: 2.0-3.2x on ray casts and AO |
 | R5 | Parallel independent-set edge collapses | Estimate: 3-5x on meshes of several million triangles |
 | ~~R6~~ | ~~As-rigid-as-possible UV relaxation~~ | Done 2026-12-17. Charts are relaxed (local/global), split while they flip or cover themselves, and joined with neighbours. 7 to 13 times fewer charts, about half the seams, a third of the mean stretch or less |

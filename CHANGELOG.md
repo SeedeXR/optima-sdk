@@ -13,6 +13,8 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
   Holes of about 3 to 8 voxels across are filled less than before. Jagged borders now keep their teeth and need more
   triangles; a larger `geometricalAccuracy`, which allows more deviation, or a number of triangles limits that.
   A cloth of a million triangles takes 7 s instead of 1 s at 200 pixels, and half as long as before at 800.
+- The native priority queue is faster, with the same order among equal costs. Reducing a million triangles to 10% takes
+  about a sixth less time on an Apple M4 and 2 to 4% less with GCC on Linux; small models take as long as before.
 
 ## 0.2.0 (2026-12-17)
 

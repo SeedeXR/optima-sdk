@@ -32,6 +32,7 @@ Items in `todo.md` are approved, including those that change output bytes; each 
 | 15:20:35 | R17: thin fins no longer vanish in one collapse. Cause and generator from the research session; the price was derived, not tuned (a sixth of area times distance squared) |
 | 17:32:41 | glTF materials and images, report of what changed, thin fins, leaves and FBX are on `main`; each was reviewed independently, and each review found something worth fixing. 0.2.0 measured: 28 of 28 outputs identical on six toolchains |
 | 18:00:49 | R16: remeshed sheets no longer cut themselves. No new way to extract surfaces was needed: what encloses nothing is left to the simplifier |
+| 20:22:01 | R3: the native queue saves about a sixth of the time on large models on macOS, little on Linux, and keeps the order of the proved one, also among equal keys; a test now checks that order. Standard headers: MSVC brings none along by accident, so check each `std::` name for its header before a push |
 
 ---
 

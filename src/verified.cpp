@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Seede XR & Contributors. Licensed under the MIT license (see LICENSE).
 #include "optima/verified.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include <mutex>
@@ -16,35 +17,56 @@
 
 namespace {
 
-struct NativeEntry {
-    uint64_t key;
-    uint32_t id;
-    uint64_t ver;
-};
-
+/// The same order as in the proved heap, also among equal keys, so that both give the same output: every entry ends where
+/// its swaps would put it. Here the entry is carried, and the others move by one. The keys are by themselves, as the search
+/// for a place needs nothing else.
 struct NativeHeap {
-    std::vector<NativeEntry> a;
+    struct Payload {
+        uint64_t ver;
+        uint32_t id;
+    };
+    std::vector<uint64_t> keys;
+    std::vector<Payload> payloads;  ///< at least as many as keys
 
-    void siftUp(size_t i) {
-        while (i > 0) {
-            size_t p = (i - 1) / 2;
-            if (a[p].key <= a[i].key) break;
-            std::swap(a[p], a[i]);
-            i = p;
-        }
+    void push(uint64_t key, Payload payload) {
+        size_t i = keys.size();
+        payloads.resize(i + 1);  // first, so that a failed allocation leaves the heap as it was
+        keys.push_back(key);
+        uint64_t* const k = keys.data();
+        Payload* const p = payloads.data();
+        auto move = [&](size_t from) { k[i] = k[from]; p[i] = p[from]; i = from; };
+        while (i > 0 && k[(i - 1) / 2] > key) move((i - 1) / 2);
+        k[i] = key;
+        p[i] = payload;
     }
 
-    void siftDown(size_t i) {
-        const size_t n = a.size();
-        for (;;) {
-            size_t l = 2 * i + 1;
-            if (l >= n) break;
-            size_t r = l + 1;
-            size_t m = (r < n && a[r].key < a[l].key) ? r : l;
-            if (!(a[m].key < a[i].key)) break;
-            std::swap(a[i], a[m]);
-            i = m;
+    void pop() {
+        const uint64_t key = keys.back();
+        keys.pop_back();
+        const size_t n = keys.size();
+        const Payload payload = payloads[n];
+        if (n == 0) return;
+        // Which child is smaller cannot be predicted, so that is computed without a branch.
+        uint64_t* const k = keys.data();
+        Payload* const p = payloads.data();
+        size_t i = 0;
+        auto move = [&](size_t from) { k[i] = k[from]; p[i] = p[from]; i = from; };
+        for (size_t left = 1; left + 1 < n; left = 2 * i + 1) {
+            prefetch(k + std::min(4 * left + 3, n - 1));  // two steps ahead
+            prefetch(p + std::min(2 * left + 1, n - 1));
+            const size_t child = left + size_t(k[left + 1] < k[left]);
+            if (k[child] >= key) break;
+            move(child);
         }
+        if (2 * i + 2 == n && k[n - 1] < key) move(n - 1);  // a last child without a sibling
+        k[i] = key;
+        p[i] = payload;
+    }
+
+    static void prefetch([[maybe_unused]] const void* p) {
+#if defined(__GNUC__)
+        __builtin_prefetch(p);
+#endif
     }
 };
 
@@ -137,7 +159,8 @@ OptimaPq* optima_native_pq_create(uint32_t capacity) {
     auto* h = new (std::nothrow) NativeHeap();
     if (!h) return nullptr;
     try {
-        h->a.reserve(capacity);
+        h->keys.reserve(capacity);
+        h->payloads.reserve(capacity);
     } catch (...) {
         delete h;
         return nullptr;
@@ -151,46 +174,38 @@ void optima_native_pq_destroy(OptimaPq* q) {
 
 OptimaPq* optima_native_pq_push(OptimaPq* q, uint32_t id, uint64_t key, uint64_t ver) {
     if (!q) return nullptr;
-    auto* h = reinterpret_cast<NativeHeap*>(q);
-    h->a.push_back(NativeEntry{key, id, ver});
-    h->siftUp(h->a.size() - 1);
+    reinterpret_cast<NativeHeap*>(q)->push(key, {ver, id});
     return q;
 }
 
 OptimaPq* optima_native_pq_pop(OptimaPq* q) {
     if (!q) return nullptr;
     auto* h = reinterpret_cast<NativeHeap*>(q);
-    if (h->a.size() > 1) {
-        h->a[0] = h->a.back();
-        h->a.pop_back();
-        h->siftDown(0);
-    } else if (h->a.size() == 1) {
-        h->a.pop_back();
-    }
+    if (!h->keys.empty()) h->pop();
     return q;
 }
 
 uint32_t optima_native_pq_size(const OptimaPq* q) {
     if (!q) return 0;
-    return static_cast<uint32_t>(reinterpret_cast<const NativeHeap*>(q)->a.size());
+    return static_cast<uint32_t>(reinterpret_cast<const NativeHeap*>(q)->keys.size());
 }
 
 uint64_t optima_native_pq_top_key(const OptimaPq* q) {
     if (!q) return 0;
     const auto* h = reinterpret_cast<const NativeHeap*>(q);
-    return h->a.empty() ? 0 : h->a[0].key;
+    return h->keys.empty() ? 0 : h->keys[0];
 }
 
 uint32_t optima_native_pq_top_id(const OptimaPq* q) {
     if (!q) return 0;
     const auto* h = reinterpret_cast<const NativeHeap*>(q);
-    return h->a.empty() ? 0 : h->a[0].id;
+    return h->keys.empty() ? 0 : h->payloads[0].id;
 }
 
 uint64_t optima_native_pq_top_ver(const OptimaPq* q) {
     if (!q) return 0;
     const auto* h = reinterpret_cast<const NativeHeap*>(q);
-    return h->a.empty() ? 0 : h->a[0].ver;
+    return h->keys.empty() ? 0 : h->payloads[0].ver;
 }
 
 // ---------------------------------------------------------------- active backend

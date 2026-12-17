@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <map>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "optima/optima.h"
@@ -102,6 +103,47 @@ OPTIMA_TEST(queue, differential_lean_vs_native_and_oracle) {
     }
     CHECK(oracle.empty());
     CHECK_EQ(active.size(), 0u);
+}
+
+// Equal costs are common (flat areas, symmetric models), and their order decides which triangles stay. So the heaps have to
+// agree entry by entry, and with the plain textbook heap whose swaps the proofs are about.
+OPTIMA_TEST(queue, equal_keys_leave_every_heap_in_the_same_order) {
+    struct Entry { uint64_t key; uint32_t id; uint64_t ver; };
+    Random rng(77);
+    for (uint32_t keys : {1u, 2u, 5u, 100u}) {
+        std::vector<Entry> plain;
+        OptimaPq* active = optima_pq_create(4);
+        OptimaPq* native = optima_native_pq_create(4);
+        for (uint32_t step = 0; step < 6000; ++step) {
+            if (step < 4000 && rng.below(5) < 3) {
+                plain.push_back({rng.below(keys), step, uint64_t(step) << 33});
+                active = optima_pq_push(active, step, plain.back().key, plain.back().ver);
+                native = optima_native_pq_push(native, step, plain.back().key, plain.back().ver);
+                for (size_t i = plain.size() - 1; i > 0 && plain[(i - 1) / 2].key > plain[i].key; i = (i - 1) / 2) std::swap(plain[(i - 1) / 2], plain[i]);
+            } else {
+                active = optima_pq_pop(active);
+                native = optima_native_pq_pop(native);
+                if (!plain.empty()) {
+                    std::swap(plain.front(), plain.back());
+                    plain.pop_back();
+                }
+                for (size_t i = 0;;) {
+                    size_t child = 2 * i + 1;
+                    if (child >= plain.size()) break;
+                    if (child + 1 < plain.size() && plain[child + 1].key < plain[child].key) ++child;
+                    if (!(plain[child].key < plain[i].key)) break;
+                    std::swap(plain[i], plain[child]);
+                    i = child;
+                }
+            }
+            const Entry top = plain.empty() ? Entry{0, 0, 0} : plain[0];
+            CHECK(optima_pq_size(active) == plain.size() && optima_native_pq_size(native) == plain.size());
+            CHECK(optima_pq_top_key(active) == top.key && optima_pq_top_id(active) == top.id && optima_pq_top_ver(active) == top.ver);
+            CHECK(optima_native_pq_top_key(native) == top.key && optima_native_pq_top_id(native) == top.id && optima_native_pq_top_ver(native) == top.ver);
+        }
+        optima_pq_destroy(active);
+        optima_native_pq_destroy(native);
+    }
 }
 
 OPTIMA_TEST(queue, multithreaded_isolated_heaps) {

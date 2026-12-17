@@ -113,7 +113,7 @@ Good to know:
 ## Build with the verified heap
 
 The simplifier can run on the priority queue that is proved correct in Lean 4. The output is the same;
-simplification takes about 1.5 times as long. macOS and Linux only.
+simplification takes about 1.7 times as long. macOS and Linux only.
 
 ```bash
 curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh   # Lean's installer
