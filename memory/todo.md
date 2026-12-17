@@ -7,10 +7,7 @@
 
 ## 1. Decisions for the owner
 
-- [ ] **D1 Arena allocator in the engine.** On a 1,046,528-triangle mesh it would save 22.3% and 18.5% of
-  the simplification time on Linux, 9.0% and 5.5% on macOS (`docs/results/ab/README.md`). Takes
-  size-class free lists per run, the context passed explicitly (never thread-local), allocator-aware
-  hash containers, and a repeat of verification and benchmarks.
+- [x] **D1** Arena allocator. ~~Size-class free lists per run.~~ Flat tables instead (`src/flat_map.h`): 45 to 48% faster on Linux, 28 to 35% on macOS, same bytes (2026-12-17, `docs/results/ab/README.md`).
 - [x] **D2 Refuse an atlas that cannot hold its charts.** ~~`generateAtlas` returns normally with a fill of
   0.~~ `AtlasResult::fits` reports it, and the CLI and pipelines fail with a message (2026-12-17). Output
   bytes are unchanged. Merging small charts instead of failing would be new work
@@ -19,8 +16,7 @@
   `SeedeXR/optima-sdk`, made public by the owner on 2026-12-17.
 - [x] **D4 Form of the Windows binary.** ~~MinGW static, MinGW with DLLs, or MSVC.~~ MSVC with the static
   runtime (`scripts/build.ps1`): it needs no extra DLLs, and MSVC is what CI tests.
-- [ ] **D5 Huge pages and memory-mapped input.** `platform::adviseHugePages()` and `platform::FileView`
-  exist and nothing calls them. Measure inputs of several million triangles first, or delete them.
+- [x] **D5** Huge pages and memory-mapped input. Measured and deleted: 4 to 10% and 3% at most (2026-12-17, `docs/results/ab/README.md`).
 - [ ] **D6 `/site-usage`.** Needs a sign-in only the owner can do. Unrelated to this repository.
 - [x] **P1 One copyright holder.** Seede XR & Contributors, in `LICENSE` and every source file (owner, 2026-12-17).
 
@@ -81,7 +77,7 @@ None was requested; listed so that the distance to large commercial tools is kno
 
 | ID | Item | Basis |
 |---|---|---|
-| R1 | Arena allocation for the simplifier, on Linux | Measured (D1) |
+| ~~R1~~ | ~~Arena allocation for the simplifier, on Linux~~ | Done as flat tables, see D1 |
 | ~~R2~~ | ~~Refuse an atlas that cannot hold its charts~~ | Done (D2) |
 | R3 | 4-ary cache-line heap | Estimate: 1.3-1.6x fewer cache misses while sifting |
 | R4 | SIMD 4-wide BVH | Estimate: 2.0-3.2x on ray casts and AO |

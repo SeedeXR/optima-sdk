@@ -9,8 +9,9 @@
 #include <initializer_list>
 #include <limits>
 #include <unordered_map>
-#include <unordered_set>
+#include <utility>
 
+#include "flat_map.h"
 #include "optima/platform.h"
 #include "optima/report.h"
 #include "optima/spatial.h"
@@ -274,11 +275,13 @@ struct TriKey {
     bool operator==(const TriKey& o) const { return a == o.a && b == o.b && c == o.c; }
 };
 
-struct TriKeyHash {
-    size_t operator()(const TriKey& k) const noexcept {
-        uint64_t h = uint64_t(k.a) * 73856093ULL ^ uint64_t(k.b) * 19349663ULL ^ uint64_t(k.c) * 83492791ULL;
-        return static_cast<size_t>(h ^ (h >> 33));
-    }
+inline uint64_t mixed(uint64_t h) {  // neighbours in the mesh have similar keys: spread all bits
+    h = (h ^ (h >> 32)) * 0x9E3779B97F4A7C15ULL;
+    return h ^ (h >> 29);
+}
+struct KeyHash {
+    uint64_t operator()(uint64_t edge) const { return mixed(edge); }
+    uint64_t operator()(const TriKey& k) const { return mixed(((uint64_t(k.a) << 32) | k.b) ^ (uint64_t(k.c) * 0xC2B2AE3D27D4EB4FULL)); }
 };
 
 inline TriKey makeTriKey(Index a, Index b, Index c) {
@@ -348,16 +351,17 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
     const int uvAttrIdx = input.findAttribute(attr::kUv);
     const int colAttrIdx = input.findAttribute(attr::kColor);
 
-    std::unordered_map<uint64_t, std::vector<Index>> edgeToTris;
-    edgeToTris.reserve(size_t(tCount) * 3 / 2 + 1);
-    // Edge keys in first-insertion order (triangle order, then corner order). The two loops
-    // below walk this vector instead of the hash map: they assign edge numbers, queue
-    // insertion order and quadric accumulation order, all of which must depend on the mesh
-    // alone and not on the hash-table implementation of the C++ library.
-    std::vector<uint64_t> edgeOrder;
-    edgeOrder.reserve(size_t(tCount) * 3 / 2 + 1);
-    std::unordered_set<TriKey, TriKeyHash> liveTriSet;
-    liveTriSet.reserve(size_t(tCount) * 2 + 1);
+    // Edges in the order of their first triangle and corner: numbers, the order in the queue and sums must
+    // depend on the mesh alone.
+    struct EdgeUse {
+        uint64_t key;
+        Index count, first, second;  // triangles: how many, and the first two
+    };
+    std::vector<EdgeUse> edgeUses;
+    edgeUses.reserve(size_t(tCount) * 3 / 2 + 1);
+    constexpr uint64_t kNoEdge = ~uint64_t(0);
+    FlatMap<uint64_t, Index, KeyHash> edgeMap(size_t(tCount) * 3 / 2 + 1, kNoEdge);  // edge number
+    FlatMap<TriKey, char, KeyHash> liveTriSet(tCount, TriKey{kInvalidIndex, kInvalidIndex, kInvalidIndex});
 
     uint32_t liveTris = 0;
     for (Index t = 0; t < tCount; ++t) {
@@ -389,26 +393,26 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
             quad[vi] += q;
             areaWeightSum[vi] += w;
             vTris[vi].push_back(t);
-            auto [it, inserted] = edgeToTris.try_emplace(edgeKey(tris[t].v[k], tris[t].v[(k + 1) % 3]));
-            if (inserted) edgeOrder.push_back(it->first);
-            it->second.push_back(t);
+            const uint64_t key = edgeKey(tris[t].v[k], tris[t].v[(k + 1) % 3]);
+            const auto [place, inserted] = edgeMap.insert(key, Index(edgeUses.size()));
+            if (inserted) edgeUses.push_back({key, 1, t, kInvalidIndex});
+            else if (EdgeUse& use = edgeUses[*place]; ++use.count == 2) use.second = t;
         }
-        liveTriSet.insert(makeTriKey(a, b, c));
+        liveTriSet.insert(makeTriKey(a, b, c), 1);
     }
 
     // Add boundary and material-seam preservation planes.
     std::vector<uint8_t> vMatSeam(vCount, 0);
-    for (uint64_t ek : edgeOrder) {
-        const auto& inc = edgeToTris.find(ek)->second;
-        Index a = static_cast<Index>(ek >> 32);
-        Index b = static_cast<Index>(ek & 0xFFFFFFFFu);
+    for (const EdgeUse& use : edgeUses) {
+        Index a = static_cast<Index>(use.key >> 32);
+        Index b = static_cast<Index>(use.key & 0xFFFFFFFFu);
         Vec3 eVec = pos[b] - pos[a];
         double eLen = double(length(eVec));
-        if (inc.size() == 1) {
+        if (use.count == 1) {
             vBoundary[a] = 1;
             vBoundary[b] = 1;
             if (settings.preserveBoundary && eLen > 1e-15) {
-                Vec3 wallN = normalize(cross(eVec, tris[inc[0]].normal));
+                Vec3 wallN = normalize(cross(eVec, tris[use.first].normal));
                 if (dot(wallN, wallN) > Real(0.5)) {
                     double d = double(dot(wallN, pos[a]));
                     double w = 100.0 * double(std::max(settings.geometryImportance, Real(1e-4))) * eLen * eLen;
@@ -417,11 +421,11 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
                     quad[b] += bq;
                 }
             }
-        } else if (inc.size() == 2 && hasMats && tris[inc[0]].mat != tris[inc[1]].mat) {
+        } else if (use.count == 2 && hasMats && tris[use.first].mat != tris[use.second].mat) {
             vMatSeam[a] = 1;
             vMatSeam[b] = 1;
             if (eLen > 1e-15) {
-                Vec3 wallN = normalize(cross(eVec, tris[inc[0]].normal));
+                Vec3 wallN = normalize(cross(eVec, tris[use.first].normal));
                 if (dot(wallN, wallN) > Real(0.5)) {
                     double d = double(dot(wallN, pos[a]));
                     double w = 10.0 * double(std::max(settings.geometryImportance, Real(1e-4))) * eLen * eLen;
@@ -474,13 +478,11 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
 
     // Edge registry + Lean-verified PriorityQueue with reusable edge IDs.
     std::vector<EdgeRec> edges;
-    edges.reserve(edgeToTris.size() + 16);
-    std::unordered_map<uint64_t, Index> edgeMap;
-    edgeMap.reserve(edgeToTris.size() * 2 + 16);
+    edges.reserve(edgeUses.size() + 16);
     std::vector<std::vector<Index>> vEdges(vCount);
     std::vector<Index> freeEdgeIds;
 
-    PriorityQueue pq(static_cast<uint32_t>(edgeToTris.size() + 64));
+    PriorityQueue pq(static_cast<uint32_t>(edgeUses.size() + 64));
 
     auto attrPenalty = [&](Index u, Index v, double edgeLen2) -> double {
         double pen = 0.0;
@@ -663,11 +665,21 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
         return true;
     };
 
+    auto startEdge = [&](Index eid, Index a, Index b) {
+        EdgeRec& er = edges[eid];
+        er.u = a;
+        er.v = b;
+        er.alive = true;
+        vEdges[a].push_back(eid);
+        vEdges[b].push_back(eid);
+        if (evaluateEdge(er)) {
+            pq.push(eid, priorityKeyOf(er.cost));
+        }
+    };
     auto registerEdge = [&](Index a, Index b) -> Index {
         if (a > b) std::swap(a, b);
         uint64_t k = edgeKey(a, b);
-        auto it = edgeMap.find(k);
-        if (it != edgeMap.end()) return it->second;
+        if (const Index* known = edgeMap.find(k)) return *known;
 
         Index eid;
         if (!freeEdgeIds.empty()) {
@@ -678,24 +690,16 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
             if (eid >= pq.capacity()) return kInvalidIndex;
             edges.emplace_back();
         }
-        EdgeRec& er = edges[eid];
-        er.u = a;
-        er.v = b;
-        er.alive = true;
-        edgeMap[k] = eid;
-        vEdges[a].push_back(eid);
-        vEdges[b].push_back(eid);
-        if (evaluateEdge(er)) {
-            pq.push(eid, priorityKeyOf(er.cost));
-        }
+        edgeMap.insert(k, eid);
+        startEdge(eid, a, b);
         return eid;
     };
 
-    for (uint64_t ek : edgeOrder) {
-        Index a = static_cast<Index>(ek >> 32);
-        Index b = static_cast<Index>(ek & 0xFFFFFFFFu);
-        registerEdge(a, b);
+    edges.resize(edgeUses.size());  // numbered as in edgeUses, which is what edgeMap holds already
+    for (Index eid = 0; eid < edgeUses.size(); ++eid) {
+        startEdge(eid, static_cast<Index>(edgeUses[eid].key >> 32), static_cast<Index>(edgeUses[eid].key & 0xFFFFFFFFu));
     }
+    std::vector<EdgeUse>().swap(edgeUses);
 
     // Topological + geometric validity test for collapsing `v` onto `u` at `newPos`.
     // Directly enforces Optima.Collapse.Proofs:
@@ -705,6 +709,8 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
     //   3. Link condition: common neighbors of u and v must form a shared triangle (u,v,w),
     //      preventing non-manifold pinches.
     //   4. No surviving triangle around u or v flips its normal or collapses to zero area.
+    std::vector<uint32_t> ringMark(vCount, 0);  // `ring`: a neighbour of u; `ring + 1`: opposite the edge (u, v)
+    uint32_t ring = 0;
     auto checkCollapseValid = [&](Index u, Index v, Vec3 newPos) -> bool {
         // Prevent boundary-to-boundary pinch unless u and v share a boundary edge.
         if (settings.preserveBoundary && vBoundary[u] && vBoundary[v]) {
@@ -717,15 +723,18 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
         }
 
         // Gather 1-ring neighbor vertices of u and v, and vertices of shared triangles (u,v,w).
-        std::unordered_set<Index> nbrU, sharedOpp;
+        if ((ring += 2) == 0) {  // marks of earlier calls are void, also after four billion of them
+            std::fill(ringMark.begin(), ringMark.end(), 0u);
+            ring = 2;
+        }
         for (Index t : vTris[u]) {
             if (!tris[t].alive) continue;
             bool hasV = (tris[t].v[0] == v || tris[t].v[1] == v || tris[t].v[2] == v);
             for (int k = 0; k < 3; ++k) {
                 Index w = tris[t].v[k];
                 if (w != u && w != v) {
-                    nbrU.insert(w);
-                    if (hasV) sharedOpp.insert(w);
+                    if (hasV) ringMark[w] = ring + 1;
+                    else if (ringMark[w] != ring + 1) ringMark[w] = ring;
                 }
             }
         }
@@ -739,12 +748,12 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
             for (int k = 0; k < 3; ++k) {
                 if (nv[k] == v) nv[k] = u;
             }
-            if (liveTriSet.find(makeTriKey(nv[0], nv[1], nv[2])) != liveTriSet.end()) return false;
+            if (liveTriSet.find(makeTriKey(nv[0], nv[1], nv[2]))) return false;
 
             // Link condition: any neighbor w of v that is also a neighbor of u must be opposite (u,v).
             for (int k = 0; k < 3; ++k) {
                 Index w = tris[t].v[k];
-                if (w != v && nbrU.count(w) && !sharedOpp.count(w)) return false;
+                if (w != v && ringMark[w] == ring) return false;
             }
         }
 
@@ -756,8 +765,10 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
             });
         };
         if (vLocked[u] && !remains(u) && !remains(v)) return false;
-        for (Index w : sharedOpp) {
-            if (vLocked[w] && !remains(w)) return false;
+        for (Index t : vTris[u]) {
+            for (Index w : tris[t].v) {
+                if (tris[t].alive && vLocked[w] && ringMark[w] == ring + 1 && !remains(w)) return false;
+            }
         }
 
         // Normal flip & zero-area check for every surviving triangle incident to u or v.
@@ -808,6 +819,8 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
         Vec3 target;
     };
     // Measures what one collapse, or a symmetric pair applied together, does to the surface.
+    std::vector<uint32_t> triMark;  // `seen`: met in this call
+    uint32_t seen = 0;
     auto measureDeviation = [&](std::initializer_list<Move> moves, Handover& after) -> Real {
         after.survivors.clear();
         after.holders.clear();
@@ -848,9 +861,14 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
             }
         }
         if (moves.size() > 1 || twoSided) {  // each triangle once, in the order found
-            std::unordered_set<Index> known;
-            std::erase_if(after.survivors, [&](const Survivor& n) { return !known.insert(n.triangle).second; });
-            std::erase_if(vanishing, [&](Index t) { return !known.insert(t).second; });
+            triMark.resize(tCount, 0);
+            if (++seen == 0) {  // after four billion calls the old marks would count again
+                std::fill(triMark.begin(), triMark.end(), 0u);
+                seen = 1;
+            }
+            auto again = [&](Index t) { return std::exchange(triMark[t], seen) == seen; };
+            std::erase_if(after.survivors, [&](const Survivor& n) { return again(n.triangle); });
+            std::erase_if(vanishing, again);
         }
         // Also check the centroids of modified triangles so large curved spans are caught.
         for (const Survivor& n : after.survivors) {
@@ -995,20 +1013,17 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
 
     // Cleans the edge list of u and gives every edge in it its new cost.
     auto updateEdges = [&](Index u) {
-        std::vector<Index> cleanEdges;
-        cleanEdges.reserve(vEdges[u].size());
+        std::erase_if(vEdges[u], [&](Index eid) { return !ownsEdge(u, eid); });
         for (Index eid : vEdges[u]) {
-            if (!ownsEdge(u, eid)) continue;
-            cleanEdges.push_back(eid);
             if (evaluateEdge(edges[eid])) {
                 pq.push(eid, priorityKeyOf(edges[eid].cost));
             } else {
                 pq.remove(eid);
             }
         }
-        vEdges[u] = std::move(cleanEdges);
     };
 
+    std::vector<Index> reconnect;
     auto applyCollapse = [&](Index u, Index v, Vec3 newPos) {
         pos[u] = newPos;
         quad[u] += quad[v];
@@ -1031,25 +1046,21 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
                 for (int k = 0; k < 3; ++k) {
                     if (tris[t].v[k] == v) tris[t].v[k] = u;
                 }
-                liveTriSet.insert(makeTriKey(tris[t].v[0], tris[t].v[1], tris[t].v[2]));
+                liveTriSet.insert(makeTriKey(tris[t].v[0], tris[t].v[1], tris[t].v[2]), 1);
                 vTris[u].push_back(t);
             }
         }
         vTris[v].clear();
 
         // Compact vTris[u] and refresh normals of all surviving triangles around u.
-        std::vector<Index> cleanTris;
-        cleanTris.reserve(vTris[u].size());
+        std::erase_if(vTris[u], [&](Index t) { return !tris[t].alive; });
         for (Index t : vTris[u]) {
-            if (!tris[t].alive) continue;
-            cleanTris.push_back(t);
             Vec3 n = normalize(triangleNormal(pos[tris[t].v[0]], pos[tris[t].v[1]], pos[tris[t].v[2]]));
             if (dot(n, n) > Real(0.5)) tris[t].normal = n;
         }
-        vTris[u] = std::move(cleanTris);
 
         // Retire all edges incident to v, collecting surviving neighbor vertices to connect to u.
-        std::vector<Index> reconnect;
+        reconnect.clear();
         for (Index eid : vEdges[v]) {
             if (!ownsEdge(v, eid)) continue;
             Index other = (edges[eid].u == v) ? edges[eid].v : edges[eid].u;
@@ -1113,7 +1124,7 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
         if (paired) {
             partner = {mirrorVert[u], mirrorVert[v], acrossPlane(er.targetPos)};
             if (vLocked[u] || settings.placement == Placement::OriginalVertices) partner.target = pos[partner.u];
-            if (!edgeMap.count(edgeKey(partner.u, partner.v)) || !pairIsValid(move, partner)) {
+            if (!edgeMap.find(edgeKey(partner.u, partner.v)) || !pairIsValid(move, partner)) {
                 ++res.rejectedByValidity;
                 if (hasCountStop && !hasDevStop) {
                     // Maybe possible on this side alone. It waits until the others cost clearly more: without

@@ -69,8 +69,8 @@ the proofs. `lake exe audit` must still report 30 theorems on the three standard
 ## 6. Optimisation
 
 Measure first with `optima_bench`, change one variable, alternate builds in one session, quote minima,
-store the log in `docs/results/`. Simplification of large meshes is limited by the allocator (`D1`),
-baking by ray casts (`R4`).
+store the log in `docs/results/`. Simplification is sequential (`R5`), baking is limited by ray casts
+(`R4`).
 
 ## 7. Continuous integration
 

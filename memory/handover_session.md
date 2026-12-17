@@ -22,6 +22,8 @@ Items in `todo.md` are approved, including those that change output bytes; each 
 | 10:45:42 | Symmetry of partly symmetric models: both sides of a pair are priced, single pairs give way, locks are released. Found by the research session. `--symmetry` takes about 15% longer. Beware: `make` on macOS compares whole seconds, so sources swapped within a second are not rebuilt; keep old and new in separate build directories. |
 | 11:11:23 | R13: the mirror plane is found by votes of the vertices, so a part on one side no longer turns symmetry off. Idea and test case from the research session. |
 | 12:02:35 | Symmetry along split seams: partners by place and side, planes ranked by mutual partners. Found by the cross-compiler check (its sphere is split along a seam); the review found three flaws in the first version. |
+| 11:55:47 | D1: flat tables and marks instead of an arena. 21 million requests for memory became 5; a third to a half less time. The research session found where they came from. |
+| 11:55:47 | D5: huge pages and mapped files measured, not worth their code; the unused platform functions are gone. |
 
 ---
 

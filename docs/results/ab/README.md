@@ -97,3 +97,21 @@ How to read it:
   allocator's minima were stable within 4% between the runs of this session; the recycling
   arena's minimum on Linux moved between 3.07 s and 3.34 s (ratio 0.25) in three runs, which is
   the spread quoted above.
+
+## Outcome (2026-12-17): flat tables instead of an arena
+
+The allocations came from three hash containers and from small sets made anew at every collapse. With one
+open-addressing table type (`src/flat_map.h`) and marks per vertex instead of sets, most of them are gone, and with them
+more time than the arena saved. Same mesh (1,046,528 triangles), same output bytes, minimum of 4 runs on macOS and 5 on
+Linux (Debian 12, arm64, GCC 12); both machines were in use.
+
+| | Requests for memory | macOS time | macOS peak | Linux time | Linux peak |
+|---|---:|---:|---:|---:|---:|
+| ratio 0.25, before | 21.0 M | 4.21 s | 732 MiB | 4.49 s | 726 MiB |
+| ratio 0.25, flat tables | 5.2 M | 2.73 s (-35%) | 756 MiB | 2.32 s (-48%) | 622 MiB |
+| ratio 0.10, before | 22.5 M | 5.75 s | 746 MiB | 5.70 s | 725 MiB |
+| ratio 0.10, flat tables | 4.9 M | 4.14 s (-28%) | 683 MiB | 3.15 s (-45%) | 621 MiB |
+
+Huge pages: with them switched off for the process (`PR_SET_THP_DISABLE`), the same run takes 4% longer by minimum and 10% by
+median. Where a distribution does not use them by default, `GLIBC_TUNABLES=glibc.malloc.hugetlb=1` does it without
+any code here. Mapping input files: reading 90 MB takes 0.026 s of the 0.93 s that loading takes.

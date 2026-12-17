@@ -20,16 +20,11 @@
 #endif
 #include <windows.h>
 #include <psapi.h>
-#include <malloc.h>
 #if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
 #include <intrin.h>
 #endif
 #else
-#include <cerrno>
-#include <fcntl.h>
-#include <sys/mman.h>
 #include <sys/resource.h>
-#include <sys/stat.h>
 #include <unistd.h>
 #if defined(__APPLE__)
 #include <mach/mach.h>
@@ -328,131 +323,6 @@ void ThreadPool::parallelRegions(uint32_t regions, const std::function<void(uint
     parallelFor(regions, 1, [&](uint64_t b, uint64_t e) {
         for (uint64_t i = b; i < e; ++i) fn(static_cast<uint32_t>(i));
     });
-}
-
-void ThreadPool::parallelIndex(uint64_t count, uint64_t grain,
-                               const std::function<void(uint64_t)>& fn) {
-    parallelFor(count, grain, [&](uint64_t b, uint64_t e) {
-        for (uint64_t i = b; i < e; ++i) fn(i);
-    });
-}
-
-// ---------------------------------------------------------------- FileView
-
-FileView::~FileView() {
-#if defined(_WIN32)
-    if (data_) UnmapViewOfFile(data_);
-    if (handle_) CloseHandle(static_cast<HANDLE>(handle_));
-#else
-    if (data_ && size_ > 0) {
-        munmap(const_cast<uint8_t*>(data_), size_);
-    }
-#endif
-    data_ = nullptr;
-    size_ = 0;
-    handle_ = nullptr;
-}
-
-bool FileView::open(const std::string& path, std::string* error) {
-    if (data_ || handle_) {
-        this->~FileView();
-    }
-#if defined(_WIN32)
-    HANDLE fh = CreateFileA(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
-                            FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (fh == INVALID_HANDLE_VALUE) {
-        if (error) *error = "cannot open file: " + path;
-        return false;
-    }
-    LARGE_INTEGER sz{};
-    if (!GetFileSizeEx(fh, &sz)) {
-        CloseHandle(fh);
-        if (error) *error = "cannot stat file: " + path;
-        return false;
-    }
-    size_ = static_cast<size_t>(sz.QuadPart);
-    if (size_ == 0) {
-        CloseHandle(fh);
-        data_ = nullptr;
-        return true;
-    }
-    HANDLE mh = CreateFileMappingA(fh, nullptr, PAGE_READONLY, 0, 0, nullptr);
-    CloseHandle(fh);
-    if (!mh) {
-        if (error) *error = "CreateFileMapping failed: " + path;
-        return false;
-    }
-    void* ptr = MapViewOfFile(mh, FILE_MAP_READ, 0, 0, 0);
-    if (!ptr) {
-        CloseHandle(mh);
-        if (error) *error = "MapViewOfFile failed: " + path;
-        return false;
-    }
-    handle_ = mh;
-    data_ = static_cast<const uint8_t*>(ptr);
-    return true;
-#else
-    int fd = ::open(path.c_str(), O_RDONLY);
-    if (fd < 0) {
-        if (error) *error = "cannot open file '" + path + "': " + std::strerror(errno);
-        return false;
-    }
-    struct stat st{};
-    if (fstat(fd, &st) != 0) {
-        ::close(fd);
-        if (error) *error = "cannot stat file '" + path + "': " + std::strerror(errno);
-        return false;
-    }
-    size_ = static_cast<size_t>(st.st_size);
-    if (size_ == 0) {
-        ::close(fd);
-        data_ = nullptr;
-        return true;
-    }
-    void* ptr = mmap(nullptr, size_, PROT_READ, MAP_PRIVATE, fd, 0);
-    ::close(fd);
-    if (ptr == MAP_FAILED) {
-        size_ = 0;
-        if (error) *error = "mmap failed for '" + path + "': " + std::strerror(errno);
-        return false;
-    }
-    data_ = static_cast<const uint8_t*>(ptr);
-    return true;
-#endif
-}
-
-// ---------------------------------------------------------------- memory
-
-void* allocateAligned(size_t size, size_t alignment) {
-    if (size == 0) return nullptr;
-    if (alignment < sizeof(void*)) alignment = sizeof(void*);
-#if defined(_WIN32)
-    return _aligned_malloc(size, alignment);
-#else
-    void* ptr = nullptr;
-    if (posix_memalign(&ptr, alignment, size) != 0) return nullptr;
-    return ptr;
-#endif
-}
-
-void freeAligned(void* p) noexcept {
-    if (!p) return;
-#if defined(_WIN32)
-    _aligned_free(p);
-#else
-    std::free(p);
-#endif
-}
-
-void adviseHugePages(void* address, size_t size) noexcept {
-#if defined(__linux__) && defined(MADV_HUGEPAGE)
-    if (address && size >= (2u << 20)) {
-        (void)madvise(address, size, MADV_HUGEPAGE);
-    }
-#else
-    (void)address;
-    (void)size;
-#endif
 }
 
 }  // namespace optima::platform

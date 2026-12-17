@@ -36,6 +36,7 @@ in the files named on the command line.
 | `simplify.cpp` | `simplify.h` | Quadric edge collapse | mesh, spatial, report |
 | `remesh.cpp` | `simplify.h` | Voxel remeshing, then reduction; interior removal on the same grid | spatial, simplify |
 | `atlas.cpp` | `bake.h` | Charts, stretch, packing | mesh |
+| `flat_map.h` | internal | Hash map in one array for the simplifier | |
 | `bake.cpp` | `bake.h` | Texel mapping, normal, AO and colour bakes, LOD chains | spatial, image, simplify |
 | `image.cpp` | `image.h` | PNG, TGA, BMP, deflate and inflate | - |
 | `io.cpp` | `io.h` | JSON, OBJ, PLY, STL, glTF, GLB | mesh |
@@ -115,5 +116,4 @@ the executable and manual only, because its library refers to archives inside th
 |---|---|
 | 2^32 vertices and triangles | 32-bit indices |
 | Simplification is single-threaded | `R5` |
-| Up to a quarter of the simplification time is the allocator on Linux | `D1`, `R1` |
 | Voxel remeshing grows with the cube of the resolution | dense grid |

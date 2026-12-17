@@ -26,6 +26,10 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
   faces the same way. It took the first one met from outside, which could be another layer.
 - **bytes** `--symmetry` finds the mirror plane also when a part or a bump on one side moves the bounding box.
   It prefers the plane in which a texture seam lies, and pairs the split vertices along it side by side.
+- Simplification takes about a third less time on macOS and 45 to 48% less on Linux, and 7 to 20% less memory, for the
+  same output.
+- Removed from `optima/platform.h`, where nothing used them: `FileView`, `adviseHugePages`, `allocateAligned`,
+  `freeAligned` and `ThreadPool::parallelIndex`.
 
 ### Fixed
 

@@ -45,8 +45,6 @@ public:
     void parallelFor(uint64_t count, uint64_t grain, const std::function<void(uint64_t, uint64_t)>& fn);
     /// Runs `fn(i)` once per region on up to `threadCount()` threads. Blocks until all finished.
     void parallelRegions(uint32_t regions, const std::function<void(uint32_t)>& fn);
-    /// Runs `fn(i)` for i in [0,count) on worker threads when count >= grain, otherwise inline.
-    void parallelIndex(uint64_t count, uint64_t grain, const std::function<void(uint64_t)>& fn);
 
     uint32_t threadCount() const { return threads_; }
     /// 0-based index of the calling worker thread, or `threadCount()` on a foreign thread.
@@ -57,29 +55,5 @@ private:
     std::unique_ptr<Impl> impl_;
     uint32_t threads_ = 1;
 };
-
-/// Read-only view of a whole file (memory-mapped where the OS supports it).
-class FileView {
-public:
-    ~FileView();
-    FileView() = default;
-    FileView(const FileView&) = delete;
-    FileView& operator=(const FileView&) = delete;
-    bool open(const std::string& path, std::string* error);
-    const uint8_t* data() const { return data_; }
-    size_t size() const { return size_; }
-
-private:
-    const uint8_t* data_ = nullptr;
-    size_t size_ = 0;
-    void* handle_ = nullptr;
-};
-
-/// Aligned allocation (any size; `alignment` must be a power of two).
-void* allocateAligned(size_t size, size_t alignment);
-void freeAligned(void* p) noexcept;
-/// Best-effort huge-page hint for a freshly mapped region. A no-op where the OS has no user-space
-/// equivalent (macOS); never fails.
-void adviseHugePages(void* address, size_t size) noexcept;
 
 }  // namespace optima::platform
