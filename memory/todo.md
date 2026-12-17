@@ -66,7 +66,7 @@ None was requested; listed so that the distance to large commercial tools is kno
 - [ ] Aggregation of several meshes and materials into one
 - [x] Removal of enclosed triangles (`repair --remove-interior`, 2026-12-17)
 - [ ] View-based hidden-triangle removal, occlusion meshes, billboards, impostors
-- [ ] As-rigid-as-possible parameterization (see R6)
+- [x] As-rigid-as-possible parameterization (R6, `src/unwrap.cpp`, 2026-12-17)
 - [x] Displacement and opacity bakes, 16-bit PNG (`bake --displacement`, `--opacity`, 2026-12-17)
 - [x] T-junction removal (`repair --t-junctions`, 2026-12-17)
 - [ ] FBX, OpenEXR
@@ -82,11 +82,11 @@ None was requested; listed so that the distance to large commercial tools is kno
 | R3 | 4-ary cache-line heap | Estimate: 1.3-1.6x fewer cache misses while sifting |
 | R4 | SIMD 4-wide BVH | Estimate: 2.0-3.2x on ray casts and AO |
 | R5 | Parallel independent-set edge collapses | Estimate: 3-5x on meshes of several million triangles |
-| R6 | As-rigid-as-possible UV relaxation | Estimate: 3-5x fewer charts |
+| ~~R6~~ | ~~As-rigid-as-possible UV relaxation~~ | Done 2026-12-17. Charts are relaxed (local/global), split while they flip or cover themselves, and joined with neighbours. 7 to 13 times fewer charts, about half the seams, a third of the mean stretch or less |
 | ~~R9~~ | ~~Make the quadric deviation estimate conservative~~ | Done differently, 2026-12-17: the estimate is an average and cannot be a bound. The remesher now also measures (`DeviationMode::ExactAndEstimate`). Measuring alone also fixed it and gave 6 to 14 times fewer triangles, but 12 to 36% more mean error: rejected, because relief goes first |
 | ~~R10~~ | ~~Remeshed output is not always manifold~~ | Done 2026-12-17 for edges. The pass that filled pinches chose an already solid voxel in half of the cases. Filling the right one closed narrow gaps, so touching parts now get separate vertices instead. Single vertices may still join two sheets |
 | ~~R11~~ | ~~Exact symmetry~~ | Done 2026-12-17. Both halves are one change, judged together on the triangles around them; plane, locks and placement are part of the cost. When a model is not symmetric enough for the requested count, the count goes first and `symmetryKept` is false. Partly symmetric models lost up to 2.5 times the worst distance at first; since the same day single pairs give way instead, and both sides of a pair are priced |
-| R12 | Charts that overlap themselves | Measured 2026-12-17: 0.01 to 0.4% of the covered texels belong to two surfaces, because a curled chart folds over when it is projected. Every bake is wrong there. Part of R6 |
+| ~~R12~~ | ~~Charts that overlap themselves~~ | Done 2026-12-17 with R6: no texel belongs to two places on any test model |
 | ~~R13~~ | ~~Symmetry plane by voting~~ | Done 2026-12-17. Vertices vote for the plane, the candidates and the centre are counted; 2 to 4 times faster than before on symmetric models |
 | R14 | Watertight rays | A slanted ray aimed exactly at a vertex can miss all triangles around it by rounding in the barycentric test. Seen on a synthetic grid, no hole seen in 200 bakes |
 | ~~R15~~ | ~~Small parts of the quadric minimum~~ | Done 2026-12-17: no absolute thresholds left in the choice of positions, and attributes count as distances on the surface. The same model in five units gives the same result |

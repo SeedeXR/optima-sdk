@@ -38,6 +38,12 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
   20% less memory, for models without attributes.
 - Removed from `optima/platform.h`, where nothing used them: `FileView`, `adviseHugePages`, `allocateAligned`,
   `freeAligned` and `ThreadPool::parallelIndex`.
+- **bytes** New UV charts are relaxed as rigidly as possible and joined with their neighbours. On five test models there
+  are 7 to 15 times fewer charts and about half the length of seams, so engines split fewer vertices and bakes show
+  fewer edges. The mean stretch falls to a quarter or less, and 8 to 90% more of the texture is used. It takes longer:
+  0.17 s for 50,000 triangles, 1 s for 250,000.
+- **bytes** Atlases with 257 to 2,048 charts are packed as tightly as smaller ones; they used to go on shelves and fill a
+  third less. Existing islands can end up in other places than before, packed as tightly.
 
 ### Fixed
 
@@ -54,6 +60,8 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
 - Rays missed triangles smaller than about a tenth of a millimetre in a model in metres, whatever the size of the
   model. The limit now follows the triangle.
 - glTF buffers with encoded characters in their name, such as `my%20mesh.bin`, are found.
+- **bytes** New charts never cover themselves. Up to 0.4% of the covered texels belonged to two places on the surface,
+  and every bake was wrong there.
 
 ## 0.1.0 (2026-12-17)
 

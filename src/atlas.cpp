@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "optima/platform.h"
+#include "unwrap.h"
 
 namespace optima {
 
@@ -114,10 +115,13 @@ struct Rect {
     int x, y, w, h;
 };
 
-// MaxRects best-short-side-fit packer (with O(C) shelf fast-path for > 256 tiny charts).
+constexpr size_t kShelves = 2048;
+
+// MaxRects best-short-side-fit packer. Its time grows with the square of the number of charts, so thousands of
+// them, as in a soup of separate triangles, go on shelves instead.
 bool packRects(std::vector<Chart>& charts, const std::vector<size_t>& order, double scale, int atlasW, int atlasH,
                int gutter, bool allowRotation) {
-    if (order.size() > 256) {
+    if (order.size() > kShelves) {
         int curX = 0, curY = 0, shelfH = 0;
         for (size_t idx : order) {
             Chart& ch = charts[idx];
@@ -144,7 +148,7 @@ bool packRects(std::vector<Chart>& charts, const std::vector<size_t>& order, dou
         return true;
     }
 
-    std::vector<Rect> freeRects;
+    std::vector<Rect> freeRects, pieces;
     freeRects.push_back({0, 0, atlasW, atlasH});
 
     for (size_t idx : order) {
@@ -189,42 +193,28 @@ bool packRects(std::vector<Chart>& charts, const std::vector<size_t>& order, dou
         ch.py = bestPlaced.y;
         ch.rotated = bestRot;
 
-        // Split all overlapping free rectangles.
-        std::vector<Rect> nextFree;
-        nextFree.reserve(freeRects.size() + 4);
-        for (const Rect& fr : freeRects) {
-            if (bestPlaced.x >= fr.x + fr.w || bestPlaced.x + bestPlaced.w <= fr.x ||
-                bestPlaced.y >= fr.y + fr.h || bestPlaced.y + bestPlaced.h <= fr.y) {
-                nextFree.push_back(fr);
-                continue;
+        // Split all free rectangles it overlaps. What is left of one is part of it, so only these pieces can lie
+        // inside another free rectangle, and only they are checked.
+        pieces.clear();
+        std::erase_if(freeRects, [&](const Rect& fr) {
+            const Rect& p = bestPlaced;
+            if (p.x >= fr.x + fr.w || p.x + p.w <= fr.x || p.y >= fr.y + fr.h || p.y + p.h <= fr.y) return false;
+            if (p.x > fr.x) pieces.push_back({fr.x, fr.y, p.x - fr.x, fr.h});
+            if (p.x + p.w < fr.x + fr.w) pieces.push_back({p.x + p.w, fr.y, fr.x + fr.w - (p.x + p.w), fr.h});
+            if (p.y > fr.y) pieces.push_back({fr.x, fr.y, fr.w, p.y - fr.y});
+            if (p.y + p.h < fr.y + fr.h) pieces.push_back({fr.x, p.y + p.h, fr.w, fr.y + fr.h - (p.y + p.h)});
+            return true;
+        });
+        auto inside = [](const Rect& a, const Rect& b) {
+            return a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h;
+        };
+        const size_t old = freeRects.size();
+        for (size_t i = 0; i < pieces.size(); ++i) {
+            bool needed = std::none_of(freeRects.begin(), freeRects.begin() + std::ptrdiff_t(old), [&](const Rect& r) { return inside(pieces[i], r); });
+            for (size_t k = 0; k < pieces.size() && needed; ++k) {
+                needed = k == i || !inside(pieces[i], pieces[k]) || (inside(pieces[k], pieces[i]) && i < k);
             }
-            if (bestPlaced.x > fr.x) nextFree.push_back({fr.x, fr.y, bestPlaced.x - fr.x, fr.h});
-            if (bestPlaced.x + bestPlaced.w < fr.x + fr.w)
-                nextFree.push_back({bestPlaced.x + bestPlaced.w, fr.y,
-                                    (fr.x + fr.w) - (bestPlaced.x + bestPlaced.w), fr.h});
-            if (bestPlaced.y > fr.y) nextFree.push_back({fr.x, fr.y, fr.w, bestPlaced.y - fr.y});
-            if (bestPlaced.y + bestPlaced.h < fr.y + fr.h)
-                nextFree.push_back({fr.x, bestPlaced.y + bestPlaced.h, fr.w,
-                                    (fr.y + fr.h) - (bestPlaced.y + bestPlaced.h)});
-        }
-
-        // Prune contained free rectangles to keep freeRects small.
-        freeRects.clear();
-        for (size_t i = 0; i < nextFree.size(); ++i) {
-            const Rect& a = nextFree[i];
-            if (a.w <= 0 || a.h <= 0) continue;
-            bool contained = false;
-            for (size_t j = 0; j < nextFree.size(); ++j) {
-                if (i == j) continue;
-                const Rect& b = nextFree[j];
-                if (a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h) {
-                    if (a.x > b.x || a.y > b.y || a.w < b.w || a.h < b.h || j < i) {
-                        contained = true;
-                        break;
-                    }
-                }
-            }
-            if (!contained) freeRects.push_back(a);
+            if (needed) freeRects.push_back(pieces[i]);
         }
     }
     return true;
@@ -422,7 +412,16 @@ AtlasResult generateAtlas(Mesh& mesh, const AtlasSettings& settings) {
             cosCone = std::clamp(target, Real(0.5), Real(0.98));
         }
 
-        for (Index seed = 0; seed < tCount; ++seed) {
+        // A triangle without height has no normal worth the name, only rounding. It goes with its neighbours,
+        // and starts a chart only when nothing else takes it.
+        auto isFlat = [&](Index t) {
+            const Vec3 a = mesh.positions[mesh.indices[t * 3]], b = mesh.positions[mesh.indices[t * 3 + 1]], c = mesh.positions[mesh.indices[t * 3 + 2]];
+            return length(triangleNormal(a, b, c)) <= Real(1e-4) * std::max({dot(b - a, b - a), dot(c - b, c - b), dot(a - c, a - c)});
+        };
+        std::vector<Index> seeds(tCount);
+        std::iota(seeds.begin(), seeds.end(), Index{0});
+        std::stable_partition(seeds.begin(), seeds.end(), [&](Index t) { return !isFlat(t); });
+        for (Index seed : seeds) {
             if (visited[seed]) continue;
             Chart ch;
             Vec3 chartN = faceN[seed];
@@ -436,6 +435,11 @@ AtlasResult generateAtlas(Mesh& mesh, const AtlasSettings& settings) {
                 ch.tris.push_back(t);
                 for (Index nb : adj[t]) {
                     if (visited[nb]) continue;
+                    if (isFlat(nb)) {
+                        visited[nb] = 1;
+                        q.push(nb);
+                        continue;
+                    }
                     if (dot(faceN[nb], chartN) < cosCone) continue;
                     Vec3 nextSum = sumN + faceN[nb];
                     Vec3 nextN = normalize(nextSum);
@@ -457,7 +461,7 @@ AtlasResult generateAtlas(Mesh& mesh, const AtlasSettings& settings) {
                 const Vec3 projectionN = chartProjectionNormal(mesh, kept);
                 size_t write = 0;
                 for (Index t : kept) {
-                    if (dot(faceN[t], projectionN) >= cosCone) kept[write++] = t;
+                    if (isFlat(t) || dot(faceN[t], projectionN) >= cosCone) kept[write++] = t;
                 }
                 const size_t removed = kept.size() - write;
                 kept.resize(write);
@@ -483,6 +487,21 @@ AtlasResult generateAtlas(Mesh& mesh, const AtlasSettings& settings) {
             visited[t] = 1;
             projectChartPlanar(mesh, ch);
             charts.push_back(std::move(ch));
+        }
+    }
+
+    if (!preserve) {
+        std::vector<FlatChart> flat;
+        for (Chart& c : charts) flat.push_back({std::move(c.tris), std::move(c.cornerUv)});
+        charts.clear();
+        for (FlatChart& f : refineCharts(mesh, std::move(flat), settings.maxStretch > Real(0) ? settings.maxStretch : Real(0.3), hasMat)) {
+            Chart c;
+            c.tris = std::move(f.triangles);
+            c.cornerUv = std::move(f.uv);
+            for (const Vec2& p : c.cornerUv) { c.w = std::max(c.w, p.x); c.h = std::max(c.h, p.y); }
+            c.w = std::max(c.w, Real(1e-6));
+            c.h = std::max(c.h, Real(1e-6));
+            charts.push_back(std::move(c));
         }
     }
 
@@ -522,7 +541,7 @@ AtlasResult generateAtlas(Mesh& mesh, const AtlasSettings& settings) {
     while (packRects(charts, order, hi, atlasW, atlasH, gutter, settings.allowRotation)) {
         lo = hi;
         hi *= 1.5;
-        if (hi > 1e9) break;
+        if (!(hi > 0) || hi > 1e9) break;  // also when a size is infinite or not a number
     }
 
     // Binary search largest fitting uniform scale.

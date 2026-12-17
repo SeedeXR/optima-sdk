@@ -1861,3 +1861,174 @@ OPTIMA_TEST(pipeline, imperfect_attributes_do_no_harm) {
     }
     CHECK_MSG(least > Real(0.85), "a normal is " + std::to_string(std::acos(double(least)) * 57.3) + " degrees off its face");
 }
+
+// ---------------------------------------------------------------- charts of regenerated atlases
+namespace {
+/// A grid of `rows` by `columns` quads, its columns closed to a ring when `around`, also its rows when `along`.
+Mesh sweep(int rows, int columns, bool around, bool along, Vec3 (*at)(double, double)) {
+    Mesh m;
+    const int w = around ? columns : columns + 1, h = along ? rows : rows + 1;
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) m.addVertex(at(double(x) / columns, double(y) / rows));
+    }
+    auto id = [&](int y, int x) { return Index((y % h) * w + x % w); };
+    for (int y = 0; y < rows; ++y) {
+        for (int x = 0; x < columns; ++x) {
+            m.addTriangle(id(y, x), id(y, x + 1), id(y + 1, x + 1));
+            m.addTriangle(id(y, x), id(y + 1, x + 1), id(y + 1, x));
+        }
+    }
+    return m;
+}
+constexpr double kTurn = 6.283185307179586;
+Vec3 onTube(double u, double v) { return {Real(fp::cos(kTurn * u)), Real(fp::sin(kTurn * u)), Real(4 * v)}; }
+Vec3 onCone(double u, double v) {
+    const double r = 0.2 + 0.7 * v;
+    return {Real(r * fp::cos(kTurn * u)), Real(r * fp::sin(kTurn * u)), Real(3 * v)};
+}
+Vec3 onTorus(double u, double v) {
+    const double r = 2 + 0.7 * fp::cos(kTurn * u);
+    return {Real(r * fp::cos(kTurn * v)), Real(r * fp::sin(kTurn * v)), Real(0.7 * fp::sin(kTurn * u))};
+}
+
+AtlasResult regenerate(Mesh& m, uint32_t size = 512) {
+    AtlasSettings as;
+    as.width = as.height = size;
+    as.mode = ChartMode::Regenerate;
+    return generateAtlas(m, as);
+}
+
+/// Texels of a size x size atlas whose centre lies inside two triangles; `flipped` counts triangles that
+/// have an area on the surface but none, or a negative one, in the atlas.
+size_t texelsUsedTwice(const Mesh& m, int size, size_t& flipped) {
+    const CornerAttribute& uv = m.corner[size_t(m.findAttribute(attr::kUv))];
+    std::vector<uint8_t> used(size_t(size) * size, 0);
+    size_t twice = 0;
+    flipped = 0;
+    bool first = true, positive = true;
+    for (Index t = 0; t < m.triangleCount(); ++t) {
+        double x[3], y[3];
+        for (uint32_t k = 0; k < 3; ++k) { x[k] = double(uv.at(t, k)[0]) * size; y[k] = double(uv.at(t, k)[1]) * size; }
+        const double area = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]);
+        const Index* c = &m.indices[size_t(t) * 3];
+        if (triangleArea(m.positions[c[0]], m.positions[c[1]], m.positions[c[2]]) > Real(1e-9)) {
+            if (first) { positive = area > 0; first = false; }
+            flipped += area == 0 || (area > 0) != positive;
+        }
+        if (area == 0) continue;
+        const int x0 = std::max(0, int(std::min({x[0], x[1], x[2]}))), x1 = std::min(size - 1, int(std::max({x[0], x[1], x[2]})));
+        const int y0 = std::max(0, int(std::min({y[0], y[1], y[2]}))), y1 = std::min(size - 1, int(std::max({y[0], y[1], y[2]})));
+        for (int j = y0; j <= y1; ++j) {
+            for (int i = x0; i <= x1; ++i) {
+                bool inside = true;
+                for (int k = 0; k < 3 && inside; ++k) {
+                    const int n = (k + 1) % 3;
+                    inside = ((x[n] - x[k]) * (j + 0.5 - y[k]) - (y[n] - y[k]) * (i + 0.5 - x[k])) / area > 1e-3;
+                }
+                if (!inside) continue;
+                twice += used[size_t(j) * size + i];
+                used[size_t(j) * size + i] = 1;
+            }
+        }
+    }
+    return twice;
+}
+}  // namespace
+
+// A sheet that is only bent needs no more than one cut, and nothing is stretched.
+OPTIMA_TEST(pipeline, bent_sheets_unroll_into_one_chart) {
+    const Mesh shapes[] = {sweep(20, 32, true, false, onTube), sweep(20, 32, true, false, onCone)};
+    for (Mesh m : shapes) {
+        const AtlasResult r = regenerate(m);
+        CHECK_EQ(r.charts, 1u);
+        CHECK_MSG(r.maxStretch < Real(0.01), std::to_string(r.maxStretch));
+    }
+}
+
+// A plate with many boxes: a large sheet that can take none of its neighbours must not try them all. And many
+// charts are still packed tightly.
+OPTIMA_TEST(pipeline, many_charts_are_found_fast_and_packed_tightly) {
+    const int boxes = 40;
+    Mesh m;
+    std::vector<std::vector<Index>> low(3 * boxes + 1), high = low;
+    for (int y = 0; y <= 3 * boxes; ++y) {
+        for (int x = 0; x <= 3 * boxes; ++x) {
+            low[y].push_back(m.addVertex({Real(x), Real(y), 0}));
+            high[y].push_back(x % 3 != 0 && y % 3 != 0 ? m.addVertex({Real(x), Real(y), 1}) : kInvalidIndex);
+        }
+    }
+    auto quad = [&](Index a, Index b, Index c, Index d) { m.addTriangle(a, b, c); m.addTriangle(a, c, d); };
+    for (int y = 0; y < 3 * boxes; ++y) {
+        for (int x = 0; x < 3 * boxes; ++x) {
+            const bool top = x % 3 == 1 && y % 3 == 1;
+            auto& level = top ? high : low;
+            quad(level[y][x], level[y][x + 1], level[y + 1][x + 1], level[y + 1][x]);
+            if (!top) continue;
+            const int cx[5] = {x, x + 1, x + 1, x, x}, cy[5] = {y, y, y + 1, y + 1, y};
+            for (int k = 0; k < 4; ++k) quad(low[cy[k]][cx[k]], low[cy[k + 1]][cx[k + 1]], high[cy[k + 1]][cx[k + 1]], high[cy[k]][cx[k]]);
+        }
+    }
+    const AtlasResult r = regenerate(m, 2048);
+    size_t flipped = 0;
+    CHECK_EQ(texelsUsedTwice(m, 2048, flipped), size_t(0));
+    CHECK_EQ(flipped, size_t(0));
+    std::printf("   [info] plate with %d boxes: %u charts, fill %.2f, %.2f s\n", boxes * boxes, r.charts, double(r.fillRatio), r.seconds);
+    CHECK(r.charts > 256);
+    CHECK(r.fillRatio > Real(0.4));
+}
+
+// Every texel belongs to one place on the surface, or a bake would mix two of them.
+OPTIMA_TEST(pipeline, charts_never_flip_or_cover_themselves) {
+    Mesh lumpy = makeDenseSphere(48, 64, Real(1)), spiky = makeDenseSphere(24, 32, Real(1));
+    for (Vec3& p : lumpy.positions) p = p * Real(1 + 0.25 * fp::sin(7.0 * p.x) * fp::sin(6.0 * p.y + 1) * fp::sin(8.0 * p.z));
+    for (Index i = 0; i < spiky.vertexCount(); ++i) spiky.positions[i] = spiky.positions[i] * (i % 3 == 0 ? Real(1.6) : Real(1));
+    Mesh painted = lumpy;
+    painted.materials.assign(painted.triangleCount(), 0);
+    for (Index t = 0; t < painted.triangleCount(); ++t) painted.materials[t] = painted.positions[painted.indices[t * 3]].y > 0;
+    Mesh broken = sweep(12, 24, true, true, onTorus);  // a fin on an edge, two parts that touch in a point, slivers
+    const Index tip = broken.addVertex({0, 0, 3});
+    broken.addTriangle(0, 1, tip);
+    const Index far1 = broken.addVertex({5, 5, 5}), far2 = broken.addVertex({5, 6, 5});
+    broken.addTriangle(tip, far1, far2);
+    broken.addTriangle(0, 1, 1);
+    broken.addTriangle(2, 3, broken.addVertex((broken.positions[2] + broken.positions[3]) * Real(0.5) + Vec3(0, 0, Real(5e-4))));
+
+    // Closed T-junctions, as `repair` leaves them: a triangle without area fills each one.
+    const Mesh hills = sweep(20, 20, false, false, [](double u, double v) {
+        auto onGrid = [](double x) { return Real(int(x * 1024 + 2048.5) - 2048) / Real(1024); };  // so that middles are exact
+        return Vec3{onGrid(4 * u), onGrid(4 * v), onGrid(0.4 * fp::sin(5 * u) * fp::cos(6 * v))};
+    });
+    Mesh closed;
+    closed.positions = hills.positions;
+    for (Index t = 0; t < hills.triangleCount(); ++t) {
+        const Index a = hills.indices[t * 3], b = hills.indices[t * 3 + 1], c = hills.indices[t * 3 + 2];
+        if (t % 3 != 0) { closed.addTriangle(a, b, c); continue; }
+        const Index middle = closed.addVertex((closed.positions[a] + closed.positions[b]) * Real(0.5));
+        closed.addTriangle(a, middle, c);
+        closed.addTriangle(middle, b, c);
+        closed.addTriangle(a, b, middle);
+    }
+    // Twice around a point: flat everywhere, but no flat sheet.
+    Mesh winding;
+    winding.addVertex({0, 0, 0});
+    for (int k = 0; k < 16; ++k) winding.addVertex({Real(fp::cos(k * 0.7853981633974483)), Real(fp::sin(k * 0.7853981633974483)), 0});
+    for (Index k = 0; k < 16; ++k) winding.addTriangle(0, 1 + k, 1 + (k + 1) % 16);
+
+    struct Case { const char* name; Mesh mesh; uint32_t most; };
+    Case cases[] = {{"sphere", makeDenseSphere(24, 32, Real(1)), 8}, {"torus", sweep(16, 32, true, true, onTorus), 8},
+                    {"lumpy", lumpy, 40}, {"spiky", spiky, 400}, {"painted", painted, 50}, {"broken", broken, 16},
+                    {"closed", closed, 16}, {"winding", winding, 4}};
+    for (Case& c : cases) {
+        const AtlasResult r = regenerate(c.mesh, 1024);
+        size_t flipped = 0;
+        const size_t twice = texelsUsedTwice(c.mesh, 1024, flipped);
+        std::printf("   [info] %s: %u triangles in %u charts, fill %.2f, stretch %.3f at most\n", c.name, c.mesh.triangleCount(),
+                    r.charts, double(r.fillRatio), double(r.maxStretch));
+        CHECK_MSG(twice == 0, std::string(c.name) + ": " + std::to_string(twice) + " texels used twice");
+        CHECK_MSG(flipped == 0, std::string(c.name) + ": " + std::to_string(flipped) + " flipped triangles");
+        CHECK_EQ(r.mappedTriangles, c.mesh.triangleCount());
+        CHECK_MSG(r.charts <= c.most, std::string(c.name) + ": " + std::to_string(r.charts) + " charts");
+        CHECK_MSG(r.maxStretch <= Real(0.31), std::string(c.name) + ": stretch " + std::to_string(r.maxStretch));
+        if (c.mesh.materials.size() == c.mesh.triangleCount()) CHECK(r.charts >= 2);
+    }
+}

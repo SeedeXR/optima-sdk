@@ -26,7 +26,7 @@ struct AtlasSettings {
     ChartMode mode = ChartMode::PreserveIslands;
     bool separateByMaterial = true;      ///< charts never span two materials
     bool allowRotation = true;           ///< try right-angle rotations to tighten the layout
-    Real maxStretch = Real(0);           ///< Regenerate: split charts whose stretch exceeds this (0 = off)
+    Real maxStretch = Real(0);           ///< Regenerate: largest stretch within a chart (0 = 0.3)
     uint32_t seedLimit = 0;              ///< Regenerate: chart seeds per unit of normal spread (0 = auto)
 };
 

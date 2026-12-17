@@ -80,7 +80,7 @@ differential fuzzing, and brute-force oracles:
 
 ## 2. Build, test, and sanitizer matrix
 
-The test suite had **30 tests in 8 suites** when the matrix below was recorded. It now has 88 in 9
+The test suite had **30 tests in 8 suites** when the matrix below was recorded. It now has 91 in 9
 suites, plus the end-to-end test of the executable ([`tests/README.md`](../tests/README.md)):
 
 | Suite | Tests |

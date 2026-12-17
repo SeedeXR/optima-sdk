@@ -25,6 +25,7 @@ Items in `todo.md` are approved, including those that change output bytes; each 
 | 11:55:47 | D1: flat tables and marks instead of an arena. 21 million requests for memory became 5; a third to a half less time. The research session found where they came from. |
 | 11:55:47 | D5: huge pages and mapped files measured, not worth their code; the unused platform functions are gone. |
 | 12:30:24 | Textures follow the surface: attributes used to keep their old values when a vertex moved, also in v0.1.0 (found by the research session; the draft release must not be published). New cost for attributes, texture seams protected, given normals kept, results independent of the unit (R15). |
+| 11:29:55 | R6 and R12: new charts (`src/unwrap.cpp`). A mesh of a million triangles takes about 6 s to unwrap, 250,000 take 1 s: the solver dominates, and the last joins of very large charts run one after another. The review found overlaps at triangles without area, quadratic joins and a hang; all fixed and tested. |
 
 ---
 
