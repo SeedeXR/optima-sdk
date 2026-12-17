@@ -115,7 +115,7 @@ PipelineRunResult runPipeline(const Json& spec, const std::string& baseDir) {
                     ss.onScreenSize = uint32_t(st.getNumber("onScreenSize", 200));
                 }
                 ss.preserveBoundary = st.getBool("preserveBoundary", true);
-                ss.recomputeNormals = st.getBool("recomputeNormals", true);
+                ss.recomputeNormals = st.getBool("recomputeNormals", false);
                 if (st.getString("deviationMode", empty) == "quadric") {
                     ss.deviationMode = DeviationMode::QuadricEstimate;
                 }

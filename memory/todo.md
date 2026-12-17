@@ -89,7 +89,7 @@ None was requested; listed so that the distance to large commercial tools is kno
 | R12 | Charts that overlap themselves | Measured 2026-12-17: 0.01 to 0.4% of the covered texels belong to two surfaces, because a curled chart folds over when it is projected. Every bake is wrong there. Part of R6 |
 | ~~R13~~ | ~~Symmetry plane by voting~~ | Done 2026-12-17. Vertices vote for the plane, the candidates and the centre are counted; 2 to 4 times faster than before on symmetric models |
 | R14 | Watertight rays | A slanted ray aimed exactly at a vertex can miss all triangles around it by rounding in the barycentric test. Seen on a synthetic grid, no hole seen in 200 bakes |
-| R15 | Small parts of the quadric minimum | `Quadric::minimum` compares with an absolute 1e-10 (`max(1.0, trace)`), so the best position may be skipped on models whose triangles are tiny in their unit. To be measured: the same model in metres and millimetres must give the same result |
+| ~~R15~~ | ~~Small parts of the quadric minimum~~ | Done 2026-12-17: no absolute thresholds left in the choice of positions, and attributes count as distances on the surface. The same model in five units gives the same result |
 | R7 | Floating-point interval proofs in Lean 4 | Research item |
 | ~~R8~~ | ~~Reach very low ratios on detailed meshes~~ | Done 2026-12-17. The cause was a defect, not a limit: recycled edge ids (`CHANGELOG.md`) |
 

@@ -1583,3 +1583,281 @@ OPTIMA_TEST(pipeline, locked_vertices_survive_every_reduction) {
     }
     CHECK_MSG(lost == 0, std::to_string(lost) + " locked vertices lost in " + std::to_string(runs) + " runs");
 }
+
+// A texture must stay where it is on the surface, whatever the simplifier does to the vertices below it.
+OPTIMA_TEST(pipeline, textures_and_colours_stay_in_place) {
+    const Index n = 60;
+    Mesh m;
+    for (Index y = 0; y <= n; ++y) {
+        for (Index x = 0; x <= n; ++x) m.addVertex({Real(x) / n, Real(y) / n, 0});
+    }
+    const int uv = m.requireAttribute(attr::kUv, 2), colour = m.requireAttribute(attr::kColor, 4);
+    for (Index y = 0; y < n; ++y) {
+        for (Index x = 0; x < n; ++x) {
+            const Index a = y * (n + 1) + x;
+            m.addTriangle(a, a + 1, a + n + 2);
+            m.addTriangle(a, a + n + 2, a + n + 1);
+        }
+    }
+    // Two islands: right of x = 0.5 the texture starts again elsewhere.
+    for (Index c = 0; c < m.indices.size(); ++c) {
+        const Vec3 p = m.positions[m.indices[c]];
+        const Real shift = c / 3 % (2 * n) >= n ? Real(3) : Real(0);
+        Real* t = m.corner[size_t(uv)].at(c / 3, c % 3);
+        t[0] = p.x + shift;
+        t[1] = p.y;
+        Real* k = m.corner[size_t(colour)].at(c / 3, c % 3);
+        k[0] = p.x; k[1] = p.y; k[2] = 0; k[3] = 1;
+    }
+    Mesh split = m;
+    splitVertexSeams(split);
+    const Index seamVertices = split.vertexCount() - m.vertexCount();
+    for (Placement placement : {Placement::Optimal, Placement::OriginalVertices}) {
+        for (Real ratio : {Real(0.5), Real(0.1), Real(0.02)}) {
+            SimplifySettings ss;
+            ss.triangleRatio = ratio;
+            ss.placement = placement;
+            Mesh out;
+            simplify(m, out, ss);
+            Real worstUv = 0, worstColour = 0;
+            for (Index c = 0; c < out.indices.size(); ++c) {
+                const Vec3 p = out.positions[out.indices[c]];
+                const Real* t = out.corner[size_t(out.findAttribute(attr::kUv))].at(c / 3, c % 3);
+                const Real shift = t[0] > Real(1.75) ? Real(3) : Real(0);
+                worstUv = std::max({worstUv, std::fabs(t[0] - shift - p.x), std::fabs(t[1] - p.y)});
+                const Real* k = out.corner[size_t(out.findAttribute(attr::kColor))].at(c / 3, c % 3);
+                worstColour = std::max({worstColour, std::fabs(k[0] - p.x), std::fabs(k[1] - p.y)});
+            }
+            const std::string where = " at ratio " + std::to_string(ratio);
+            CHECK_MSG(worstUv < Real(1e-3), "texture moved by " + std::to_string(worstUv) + where);
+            CHECK_MSG(worstColour < Real(1e-3), "colour moved by " + std::to_string(worstColour) + where);
+            split = out;
+            splitVertexSeams(split);
+            CHECK_MSG(split.vertexCount() - out.vertexCount() <= seamVertices, "more seams than before" + where);
+        }
+    }
+}
+
+// A model cut into many texture islands must not lose its shape to its seams.
+OPTIMA_TEST(pipeline, many_texture_seams_cost_little_shape) {
+    Mesh plain = makeDenseSphere(96, 128, Real(1));
+    for (Vec3& p : plain.positions) p = p * Real(1 + 0.2 * fp::sin(5.0 * p.x) * fp::sin(6.0 * p.y + 1) * fp::sin(7.0 * p.z));
+    Mesh cut = plain;  // a texture island for every 8 x 8 quads
+    const int uv = cut.requireAttribute(attr::kUv, 2);
+    for (Index t = 0; t < cut.triangleCount(); ++t) {
+        const Vec3 a = cut.positions[cut.indices[t * 3]], b = cut.positions[cut.indices[t * 3 + 1]], c = cut.positions[cut.indices[t * 3 + 2]];
+        const Vec3 middle = (a + b + c) * Real(1.0 / 3);
+        const Real island = std::floor(middle.x * 4) * 7 + std::floor(middle.y * 4) * 70 + std::floor(middle.z * 4) * 700;
+        for (int k = 0; k < 3; ++k) {
+            const Vec3 p = cut.positions[cut.indices[t * 3 + Index(k)]];
+            cut.corner[size_t(uv)].at(t, k)[0] = p.x + Real(0.3) * p.z + island;
+            cut.corner[size_t(uv)].at(t, k)[1] = p.y - Real(0.2) * p.z;
+        }
+    }
+    double error[2] = {0, 0};
+    for (int k = 0; k < 2; ++k) {
+        SimplifySettings ss;
+        ss.triangleRatio = Real(0.1);
+        Mesh out;
+        simplify(k ? cut : plain, out, ss);
+        MeshQuery reduced;
+        reduced.build(out);
+        for (const Vec3& p : plain.positions) error[k] += double(reduced.distanceToPoint(p)) / plain.vertexCount();
+    }
+    std::printf("   [info] many seams: error %.6f, without any %.6f\n", error[1], error[0]);
+    CHECK(error[1] < error[0] * 1.6);
+}
+
+// Models come in metres, millimetres or inches. The same one must be reduced equally well in each.
+OPTIMA_TEST(pipeline, the_unit_of_a_model_does_not_matter) {
+    Mesh m = makeDenseSphere(48, 64, Real(1));
+    const int uv = m.requireAttribute(attr::kUv, 2);
+    for (Vec3& p : m.positions) p = p * Real(1 + 0.2 * fp::sin(5.0 * p.x) * fp::sin(6.0 * p.y + 1) * fp::sin(7.0 * p.z));
+    for (Index c = 0; c < m.indices.size(); ++c) {
+        const Vec3 p = m.positions[m.indices[c]];
+        Real* t = m.corner[size_t(uv)].at(c / 3, c % 3);
+        t[0] = p.x + Real(0.3) * p.z;
+        t[1] = p.y - Real(0.2) * p.z;
+    }
+    computeNormals(m);
+    double least = 1e9, most = 0;
+    for (Real size : {Real(1.0 / 1024), Real(1.0 / 32), Real(1), Real(4096), Real(1 << 20)}) {  // powers of two: no rounding
+        Mesh scaled = m, out;
+        for (Vec3& p : scaled.positions) p = p * size;
+        SimplifySettings ss;
+        ss.triangleRatio = Real(0.1);
+        simplify(scaled, out, ss);
+        for (Vec3& p : out.positions) p = p / size;
+        MeshQuery reduced;
+        reduced.build(out);
+        double error = 0;
+        for (const Vec3& p : m.positions) error += double(reduced.distanceToPoint(p)) / m.vertexCount();
+        least = std::min(least, error);
+        most = std::max(most, error);
+    }
+    std::printf("   [info] the same model in five units: error %.6f to %.6f\n", least, most);
+    CHECK(most <= least * 1.02);
+}
+
+namespace {
+/// An open column along z with `sides` flat sides, each `across` quads wide and `up` quads high.
+Mesh sweepColumn(int sides, int across, int up) {
+    Mesh m;
+    const int around = sides * across;
+    for (int z = 0; z <= up; ++z) {
+        for (int i = 0; i < around; ++i) {
+            const double turn = 6.283185307179586 / sides, a = turn * (i / across), b = a + turn, w = double(i % across) / across;
+            m.addVertex({Real((1 - w) * fp::cos(a) + w * fp::cos(b)), Real((1 - w) * fp::sin(a) + w * fp::sin(b)), Real(z) * Real(0.1)});
+        }
+    }
+    for (int z = 0; z < up; ++z) {
+        for (int i = 0; i < around; ++i) {
+            const Index a = Index(z * around + i), b = Index(z * around + (i + 1) % around), c = b + Index(around), d = a + Index(around);
+            m.addTriangle(a, b, c);
+            m.addTriangle(a, c, d);
+        }
+    }
+    return m;
+}
+}  // namespace
+
+// Normals that came with the model stay: hard edges hard, also shallow ones, and smooth surfaces smooth, also when
+// they are only dense and shaded flat.
+OPTIMA_TEST(pipeline, given_normals_keep_edges_and_smoothness) {
+    auto flatShaded = [](Mesh m) {
+        const int ni = m.requireAttribute(attr::kNormal, 3);
+        for (Index t = 0; t < m.triangleCount(); ++t) {
+            const Index* c = &m.indices[size_t(t) * 3];
+            const Vec3 n = normalize(triangleNormal(m.positions[c[0]], m.positions[c[1]], m.positions[c[2]]));
+            for (int k = 0; k < 3; ++k) std::copy_n(&n.x, 3, m.corner[size_t(ni)].at(t, k));
+        }
+        return m;
+    };
+    auto worstAngle = [](const Mesh& out, auto&& expected) {  // degrees
+        Real least = 1;
+        const CornerAttribute& normals = out.corner[size_t(out.findAttribute(attr::kNormal))];
+        for (Index t = 0; t < out.triangleCount(); ++t) {
+            const Index* c = &out.indices[size_t(t) * 3];
+            for (int k = 0; k < 3; ++k) {
+                const Real* n = normals.at(t, k);
+                const Vec3 face = normalize(triangleNormal(out.positions[c[0]], out.positions[c[1]], out.positions[c[2]]));
+                least = std::min(least, dot(normalize(Vec3{n[0], n[1], n[2]}), expected(out.positions[c[k]], face)));
+            }
+        }
+        return std::acos(std::clamp(double(least), -1.0, 1.0)) * 57.29578;
+    };
+    SimplifySettings ss;
+    ss.triangleRatio = Real(0.1);
+    Mesh out;
+    // A column with twelve flat sides, thirty degrees apart.
+    const Mesh column = flatShaded(sweepColumn(12, 8, 40));
+    simplify(column, out, ss);
+    CHECK_MSG(worstAngle(out, [](Vec3, Vec3 face) { return face; }) < 1, "the sides of the column are no longer flat");
+    // A dense sphere, shaded flat: steps of about two degrees.
+    simplify(flatShaded(makeDenseSphere(96, 128, Real(1))), out, ss);
+    const double off = worstAngle(out, [](Vec3 p, Vec3) { return normalize(p); });
+    CHECK_MSG(off < 4, "normals of the sphere are off by " + std::to_string(off) + " degrees");
+}
+
+// Attributes as files really bring them: missing, short, noisy, without influence, and on edges of three triangles.
+OPTIMA_TEST(pipeline, imperfect_attributes_do_no_harm) {
+    auto sheet = [] {
+        Mesh m = symmetricRelief(20, 40, false, [](double x, double y) { return 0.8 * fp::sin(x * 0.3) * fp::cos(y * 0.25); });
+        const int uv = m.requireAttribute(attr::kUv, 2);
+        for (Index c = 0; c < m.indices.size(); ++c) {
+            m.corner[size_t(uv)].at(c / 3, c % 3)[0] = m.positions[m.indices[c]].x / 40;
+            m.corner[size_t(uv)].at(c / 3, c % 3)[1] = m.positions[m.indices[c]].y / 40;
+        }
+        return m;
+    };
+    SimplifySettings ss;
+    ss.triangleRatio = Real(0.1);
+    auto reduced = [&](const Mesh& m) {
+        Mesh out;
+        simplify(m, out, ss);
+        CHECK_EQ(validate(out), 0u);
+        return out;
+    };
+    auto normalsAreUnit = [](const Mesh& m) {
+        const CornerAttribute& n = m.corner[size_t(m.findAttribute(attr::kNormal))];
+        for (Index c = 0; c < m.indices.size(); ++c) {
+            const Real* p = n.at(c / 3, c % 3);
+            if (!(std::fabs(length(Vec3{p[0], p[1], p[2]}) - 1) < Real(0.01))) return false;
+        }
+        return true;
+    };
+    const Mesh plain = sheet();
+
+    Mesh some = plain;  // normals on every other triangle, some not a number, some not of length one
+    const int ni = some.requireAttribute(attr::kNormal, 3);
+    for (Index t = 0; t < some.triangleCount(); ++t) {
+        for (int k = 0; k < 3; ++k) some.corner[size_t(ni)].at(t, k)[2] = t % 2 == 0 ? Real(0) : t % 7 == 0 ? std::numeric_limits<Real>::quiet_NaN() : Real(1.3);
+    }
+    CHECK(normalsAreUnit(reduced(some)));
+    some.corner[size_t(ni)].data.resize(some.corner[size_t(ni)].data.size() / 2);  // and an array that is too short
+    CHECK(normalsAreUnit(reduced(some)));
+
+    Mesh noisy = plain;
+    for (size_t i = 0; i < noisy.corner[0].data.size(); ++i) noisy.corner[0].data[i] += Real(1e-7) * Real((i * 2654435761u >> 16) % 3);
+    Mesh bare = plain, ignored = plain;
+    bare.corner.clear();
+    for (Index c = 0; c < ignored.indices.size(); ++c) ignored.corner[0].at(c / 3, c % 3)[0] += Real(c / 3 % 5);  // seams everywhere
+    MeshQuery q[3];
+    double error[3] = {0, 0, 0};
+    const Mesh a = reduced(plain), b = reduced(noisy);
+    ss.textureImportance = 0;
+    const Mesh c = reduced(ignored), d = reduced(bare);
+    CHECK(c.positions == d.positions && c.indices == d.indices);
+    q[0].build(a);
+    q[1].build(b);
+    for (const Vec3& p : plain.positions) {
+        for (int k = 0; k < 2; ++k) error[k] += double(q[k].distanceToPoint(p));
+    }
+    CHECK(error[1] < error[0] * 1.1);
+    ss.textureImportance = 1;
+
+    // A wall stands on a floor: the edge has three triangles, and the texture of the floor runs on below it.
+    Mesh room = symmetricRelief(20, 40, false, [](double, double) { return 0.0; });
+    const Index floor = room.triangleCount();
+    for (Index x = 5; x < 35; ++x) {
+        const Index low = 20 * 41 + x, high = room.addVertex(room.positions[low] + Vec3(0, 0, 5)), next = room.addVertex(room.positions[low + 1] + Vec3(0, 0, 5));
+        room.addTriangle(low, low + 1, next);
+        room.addTriangle(low, next, high);
+    }
+    const int ui = room.requireAttribute(attr::kUv, 2);
+    for (Index k = 0; k < room.indices.size(); ++k) {
+        const Vec3 p = room.positions[room.indices[k]];
+        room.corner[size_t(ui)].at(k / 3, k % 3)[0] = p.x / 40 + (k / 3 < floor ? Real(0) : Real(7));
+        room.corner[size_t(ui)].at(k / 3, k % 3)[1] = (p.y + p.z) / 40;
+    }
+    const Mesh less = reduced(room);
+    for (Index k = 0; k < less.indices.size(); ++k) {
+        const Vec3 p = less.positions[less.indices[k]];
+        const Real* t = less.corner[size_t(less.findAttribute(attr::kUv))].at(k / 3, k % 3);
+        if (t[0] < 3) CHECK_MSG(std::fabs(t[0] - p.x / 40) + std::fabs(t[1] - (p.y + p.z) / 40) < Real(2e-3), "the floor is torn");
+    }
+
+    // The tip of a cone: each step around it is small, but they go all the way round.
+    Mesh cone;
+    for (int ring = 0; ring <= 30; ++ring) {
+        for (int i = 0; i < 60; ++i) cone.addVertex({Real(ring * fp::cos(i * 0.10471975511966)), Real(ring * fp::sin(i * 0.10471975511966)), Real(-ring)});
+    }
+    for (Index r = 0; r < 30; ++r) {
+        for (Index i = 0; i < 60; ++i) {
+            const Index p0 = r * 60 + i, p1 = r * 60 + (i + 1) % 60, p2 = p1 + 60, p3 = p0 + 60;
+            cone.addTriangle(p0, p3, p2);
+            if (r > 0) cone.addTriangle(p0, p2, p1);
+        }
+    }
+    weldVertices(cone);
+    computeNormals(cone);
+    ss.triangleRatio = Real(0.3);
+    const Mesh tip = reduced(cone);
+    Real least = 1;
+    for (Index k = 0; k < tip.indices.size(); ++k) {
+        const Index* i = &tip.indices[size_t(k) / 3 * 3];
+        const Real* n = tip.corner[size_t(tip.findAttribute(attr::kNormal))].at(k / 3, k % 3);
+        least = std::min(least, dot(Vec3{n[0], n[1], n[2]}, normalize(triangleNormal(tip.positions[i[0]], tip.positions[i[1]], tip.positions[i[2]]))));
+    }
+    CHECK_MSG(least > Real(0.85), "a normal is " + std::to_string(std::acos(double(least)) * 57.3) + " degrees off its face");
+}

@@ -24,6 +24,7 @@ Items in `todo.md` are approved, including those that change output bytes; each 
 | 12:02:35 | Symmetry along split seams: partners by place and side, planes ranked by mutual partners. Found by the cross-compiler check (its sphere is split along a seam); the review found three flaws in the first version. |
 | 11:55:47 | D1: flat tables and marks instead of an arena. 21 million requests for memory became 5; a third to a half less time. The research session found where they came from. |
 | 11:55:47 | D5: huge pages and mapped files measured, not worth their code; the unused platform functions are gone. |
+| 12:30:24 | Textures follow the surface: attributes used to keep their old values when a vertex moved, also in v0.1.0 (found by the research session; the draft release must not be published). New cost for attributes, texture seams protected, given normals kept, results independent of the unit (R15). |
 
 ---
 

@@ -13,6 +13,14 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
 
 ### Changed
 
+- **bytes** The simplifier judges what a collapse does to texture, normals and colours, not how much they differ between
+  two vertices. At equal triangle count, on five models: 22% less mean distance to the original, 10 to 25 times less
+  slip of the texture, half the error of normals, and a quarter to a third of the vertices in an engine. Texture seams
+  are held lightly, because models are full of them: at 10% they drift by up to 0.4% of the size of their island, at 1%
+  by up to 3%. On textured models this takes a quarter to a third more time, which is about as long as v0.1.0.
+- **bytes** Normals that come with a model are kept (`recomputeNormals` is now false by default), so shallow edges stay
+  sharp. Steps of less than ten degrees, as on dense models shaded flat, become smooth. Corners and models without normals
+  get computed ones.
 - **bytes** `--symmetry` keeps symmetric models exactly symmetric: no vertex is left without its mirrored partner (v0.1.0:
   23 to 59 on a head of 251,904 triangles). Locks, original positions and edges beside the mirror plane are
   respected. `SimplifyResult::symmetryKept` and a note say when the model was not symmetric enough.
@@ -26,13 +34,18 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
   faces the same way. It took the first one met from outside, which could be another layer.
 - **bytes** `--symmetry` finds the mirror plane also when a part or a bump on one side moves the bounding box.
   It prefers the plane in which a texture seam lies, and pairs the split vertices along it side by side.
-- Simplification takes about a third less time on macOS and 45 to 48% less on Linux, and 7 to 20% less memory, for the
-  same output.
+- The tables of the simplifier are flat arrays: about a third less time on macOS and 45 to 48% less on Linux, and 7 to
+  20% less memory, for models without attributes.
 - Removed from `optima/platform.h`, where nothing used them: `FileView`, `adviseHugePages`, `allocateAligned`,
   `freeAligned` and `ThreadPool::parallelIndex`.
 
 ### Fixed
 
+- **bytes** Textures, vertex colours and normals stay where they are on the surface when the simplifier moves vertices.
+  They used to keep their old values, so every texture on a reduced model was torn: on a flat panel at 10% by up to 7% of
+  its width. v0.1.0 has this defect; only models that get new UVs and baked maps were not affected.
+- **bytes** The result no longer depends on the unit of the model. In metres, attributes outweighed the shape, and the
+  error was up to twice that of the same model in millimetres.
 - Locked vertices vanished when a collapse removed their last triangle: in small parts, near open borders with
   `preserveBoundary` off, and at very low ratios. They now always stay.
 - Rays parallel to an axis missed flat, axis-aligned faces when they passed exactly through a vertex or an edge, and

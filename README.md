@@ -74,7 +74,7 @@ machine, the cost of reproducible floating point, and the effect of the allocato
 
 | Area | Capabilities |
 |---|---|
-| Simplification | Quadric error metrics in double precision, optimal or original vertex placement, protected boundaries, UV seams and materials, locks and weights, symmetry, exact deviation limits, LOD chains |
+| Simplification | Quadric error metrics in double precision, optimal or original vertex placement, textures, colours and normals that stay in place, protected boundaries, UV seams and materials, locks and weights, symmetry, exact deviation limits, LOD chains |
 | Remeshing | Voxel-based closed surfaces with hole filling and feature projection |
 | UV atlases | New charts with bounded stretch, or existing islands packed again |
 | Baking | Normal, ambient-occlusion, colour and vertex-colour maps; closest-point or ray-cast projection |

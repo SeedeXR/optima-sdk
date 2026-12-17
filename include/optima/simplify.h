@@ -56,7 +56,9 @@ struct SimplifySettings {
     // behaviour
     DeviationMode deviationMode = DeviationMode::Exact;
     Placement placement = Placement::Optimal;
-    bool recomputeNormals = true;
+    /// Given normals stay on the surface they belong to. True replaces them by computed ones, as happens anyway
+    /// when the mesh has none.
+    bool recomputeNormals = false;
     Real hardAngleDegrees = Real(60);
     bool respectVertexLocks = true;
     SymmetrySettings symmetry;

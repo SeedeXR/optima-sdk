@@ -8,6 +8,7 @@
 #include <cstring>
 #include <initializer_list>
 #include <limits>
+#include <numeric>
 #include <unordered_map>
 #include <utility>
 
@@ -270,6 +271,14 @@ private:
     }
 };
 
+/// Whether an attribute runs on from one corner to another, rounding aside.
+bool sameValue(const Real* a, const Real* b, uint32_t dim) {
+    for (uint32_t j = 0; j < dim; ++j) {
+        if (std::fabs(a[j] - b[j]) > Real(1e-5) * (Real(1) + std::fabs(a[j]))) return false;
+    }
+    return true;
+}
+
 struct TriKey {
     Index a, b, c;
     bool operator==(const TriKey& o) const { return a == o.a && b == o.b && c == o.c; }
@@ -347,9 +356,6 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
     std::vector<TriRec> tris(tCount);
     std::vector<CornerAttribute> cornerAttrs = input.corner;
     const bool hasMats = input.materials.size() == tCount;
-    const int normAttrIdx = input.findAttribute(attr::kNormal);
-    const int uvAttrIdx = input.findAttribute(attr::kUv);
-    const int colAttrIdx = input.findAttribute(attr::kColor);
 
     // Edges in the order of their first triangle and corner: numbers, the order in the queue and sums must
     // depend on the mesh alone.
@@ -401,7 +407,75 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
         liveTriSet.insert(makeTriKey(a, b, c), 1);
     }
 
-    // Add boundary and material-seam preservation planes.
+    // Dense models are often shaded flat and look smooth all the same, because each step between two faces is tiny.
+    // Kept as they are, these normals would show every face of the reduced model. So where normals turn by less than
+    // ten degrees across an edge, the surface is one and gets their mean; real edges stay sharp.
+    const int givenNormals = settings.recomputeNormals ? -1 : input.findAttribute(attr::kNormal);
+    const bool keepNormals = givenNormals >= 0 && cornerAttrs[size_t(givenNormals)].dim == 3 && cornerAttrs[size_t(givenNormals)].data.size() == size_t(tCount) * 9;
+    if (keepNormals) {
+        CornerAttribute& normals = cornerAttrs[size_t(givenNormals)];
+        auto at = [&](size_t corner) { const Real* n = &normals.data[corner * 3]; return Vec3{n[0], n[1], n[2]}; };
+        Mesh computed;  // for corners that came without a usable one
+        for (size_t c = 0; c < size_t(tCount) * 3; ++c) {
+            Vec3 n = normalize(at(c));
+            if (!(dot(n, n) > Real(0.5))) {
+                if (computed.empty()) {
+                    computed.positions = input.positions;
+                    computed.indices = input.indices;
+                    NormalSettings ns;
+                    ns.hardAngleDegrees = settings.hardAngleDegrees;
+                    computeNormals(computed, ns);
+                }
+                const Real* p = &computed.corner[0].data[c * 3];
+                n = {p[0], p[1], p[2]};
+            }
+            std::copy_n(&n.x, 3, &normals.data[c * 3]);
+        }
+        std::vector<uint32_t> group(normals.data.size() / 3);
+        std::iota(group.begin(), group.end(), 0u);
+        auto find = [&](uint32_t x) {
+            while (group[x] != x) x = group[x] = group[group[x]];
+            return x;
+        };
+        constexpr Real kTenDegrees = Real(0.9848);
+        bool steps = false;
+        for (const EdgeUse& use : edgeUses) {
+            if (use.count != 2) continue;
+            for (Index end : {Index(use.key >> 32), Index(use.key & 0xFFFFFFFFu)}) {
+                auto cornerOf = [&](Index t) { return t * 3 + (tris[t].v[0] == end ? 0u : tris[t].v[1] == end ? 1u : 2u); };
+                const uint32_t a = cornerOf(use.first), b = cornerOf(use.second);
+                const Real cosine = dot(at(a), at(b));
+                if (cosine < kTenDegrees) continue;
+                steps = steps || !sameValue(&normals.data[size_t(a) * 3], &normals.data[size_t(b) * 3], 3);
+                group[find(a)] = find(b);
+            }
+        }
+        if (steps) {
+            std::vector<Vec3> sum(group.size());
+            for (uint32_t c = 0; c < group.size(); ++c) {
+                const Index* v = tris[c / 3].v;
+                if (tris[c / 3].alive) sum[find(c)] = sum[find(c)] + at(c) * length(triangleNormal(pos[v[0]], pos[v[1]], pos[v[2]]));
+            }
+            for (uint32_t c = 0; c < group.size(); ++c) {
+                const Vec3 n = normalize(sum[find(c)]);
+                if (dot(n, at(c)) >= kTenDegrees) std::copy_n(&n.x, 3, &normals.data[size_t(c) * 3]);  // not where small steps add up, as at the tip of a cone
+            }
+        }
+    }
+
+    // Add preservation planes along boundaries, between materials, and where the texture or the colours start anew.
+    auto isSeam = [&](const EdgeUse& use) {
+        if (hasMats && tris[use.first].mat != tris[use.second].mat) return true;
+        for (const CornerAttribute& attribute : cornerAttrs) {
+            const Real importance = attribute.name == attr::kUv ? settings.textureImportance : attribute.name == attr::kColor ? settings.colorImportance : Real(0);
+            if (!(importance > Real(0)) || attribute.data.size() < size_t(tCount) * 3 * attribute.dim) continue;
+            for (Index end : {Index(use.key >> 32), Index(use.key & 0xFFFFFFFFu)}) {
+                auto at = [&](Index t) { return attribute.at(t, tris[t].v[0] == end ? 0 : tris[t].v[1] == end ? 1 : 2); };
+                if (!sameValue(at(use.first), at(use.second), attribute.dim)) return true;
+            }
+        }
+        return false;
+    };
     std::vector<uint8_t> vMatSeam(vCount, 0);
     for (const EdgeUse& use : edgeUses) {
         Index a = static_cast<Index>(use.key >> 32);
@@ -421,14 +495,17 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
                     quad[b] += bq;
                 }
             }
-        } else if (use.count == 2 && hasMats && tris[use.first].mat != tris[use.second].mat) {
+        } else if (use.count == 2 && isSeam(use)) {
             vMatSeam[a] = 1;
             vMatSeam[b] = 1;
             if (eLen > 1e-15) {
                 Vec3 wallN = normalize(cross(eVec, tris[use.first].normal));
                 if (dot(wallN, wallN) > Real(0.5)) {
                     double d = double(dot(wallN, pos[a]));
-                    double w = 10.0 * double(std::max(settings.geometryImportance, Real(1e-4))) * eLen * eLen;
+                    // A border of materials shows when it moves. A texture seam has the same texture on both sides, and a
+                    // model can be full of them: a light hand keeps the texture as well in place and costs no shape.
+                    const bool border = hasMats && tris[use.first].mat != tris[use.second].mat;
+                    double w = (border ? 10.0 : 0.1) * double(std::max(settings.geometryImportance, Real(1e-4))) * eLen * eLen;
                     Quadric sq = Quadric::plane(wallN, d, w);
                     quad[a] += sq;
                     quad[b] += sq;
@@ -484,47 +561,95 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
 
     PriorityQueue pq(static_cast<uint32_t>(edgeUses.size() + 64));
 
-    auto attrPenalty = [&](Index u, Index v, double edgeLen2) -> double {
-        double pen = 0.0;
-        auto sampleDiff = [&](int aIdx, Real imp) {
-            if (aIdx < 0 || imp <= Real(0)) return;
-            const auto& attr = cornerAttrs[aIdx];
-            const uint32_t d = attr.dim;
-            double avgU[4]{}, avgV[4]{};
-            int cntU = 0, cntV = 0;
-            for (Index t : vTris[u]) {
+    // What a collapse does to the attributes, in the unit of the quadrics: area times distance squared. Each
+    // triangle around u and v says which value it would have at the new place, and the sheet it belongs to which one
+    // it gets (see moveAttributes). A texture that slips counts by how far it slips along the surface; a
+    // change of normal or colour by 1 counts as a fixed share of the size of the model.
+    struct Judged {
+        const CornerAttribute* attribute;
+        double scale;
+        bool isUv;
+    };
+    std::vector<Judged> judged;
+    for (const CornerAttribute& attribute : cornerAttrs) {
+        if (attribute.dim > 4 || attribute.data.size() < size_t(tCount) * 3 * attribute.dim) continue;
+        // Chosen by measuring shape, texture, normals and colours at equal triangle count: a normal turned by one
+        // radian counts as 0.2% of the model, a full change of colour as 0.5%, slipped texture as a third of its way.
+        const double size2 = double(diag) * double(diag);
+        if (attribute.name == attr::kUv && attribute.dim >= 2) judged.push_back({&attribute, 0.1 * double(settings.textureImportance), true});
+        if (attribute.name == attr::kNormal) judged.push_back({&attribute, 3e-6 * size2 * double(settings.normalImportance), false});
+        if (attribute.name == attr::kColor) judged.push_back({&attribute, 3e-5 * size2 * double(settings.colorImportance), false});
+    }
+    std::erase_if(judged, [](const Judged& x) { return !(x.scale > 0); });
+    struct Around {
+        Index triangle;
+        uint32_t corner;  // at `u` or `v`
+        bool atU;
+        double w1, w2, area;
+    };
+    std::vector<Around> ringTriangles;
+    auto attributeDamage = [&](Index u, Index v, Vec3 target) -> double {
+        if (judged.empty()) return 0;
+        // Where the new place lies in the plane of each triangle, as weights of its corners.
+        ringTriangles.clear();
+        Index edgeTriangles[2] = {kInvalidIndex, kInvalidIndex};
+        int count = 0;
+        for (Index center : {u, v}) {
+            for (Index t : vTris[center]) {
+                const Index* c = tris[t].v;
                 if (!tris[t].alive) continue;
-                for (uint32_t k = 0; k < 3; ++k) {
-                    if (tris[t].v[k] == u) {
-                        const Real* p = attr.at(t, k);
-                        for (uint32_t j = 0; j < d; ++j) avgU[j] += p[j];
-                        ++cntU;
-                    }
+                const Index other = center == u ? v : u;
+                if (c[0] == other || c[1] == other || c[2] == other) {
+                    if (center == v) continue;
+                    if (count < 2) edgeTriangles[count++] = t;
                 }
+                const Vec3 a = pos[c[0]], e1 = pos[c[1]] - a, e2 = pos[c[2]] - a, p = target - a;
+                const double d00 = dot(e1, e1), d01 = dot(e1, e2), d11 = dot(e2, e2), d20 = dot(p, e1), d21 = dot(p, e2);
+                const double square = d00 * d11 - d01 * d01;  // of twice the area
+                if (!(square > 1e-12 * d00 * d11)) continue;
+                ringTriangles.push_back({t, c[0] == center ? 0u : c[1] == center ? 1u : 2u, center == u, std::clamp((d11 * d20 - d01 * d21) / square, -2.0, 3.0),
+                                         std::clamp((d00 * d21 - d01 * d20) / square, -2.0, 3.0), 0.5 * std::sqrt(square)});
             }
-            for (Index t : vTris[v]) {
-                if (!tris[t].alive) continue;
-                for (uint32_t k = 0; k < 3; ++k) {
-                    if (tris[t].v[k] == v) {
-                        const Real* p = attr.at(t, k);
-                        for (uint32_t j = 0; j < d; ++j) avgV[j] += p[j];
-                        ++cntV;
-                    }
+        }
+        const Vec3 along = pos[v] - pos[u];
+        const double length2 = double(dot(along, along));
+        const double way = length2 > 0 ? std::clamp(double(dot(target - pos[u], along)) / length2, 0.0, 1.0) : 0.0;
+        double damage = 0;
+        for (const Judged& x : judged) {
+            const CornerAttribute& attribute = *x.attribute;
+            const uint32_t d = attribute.dim;
+            // The sheets along the edge, one or two: their values at u, at v and at the new place.
+            const Real *atU[2], *atV[2];
+            double value[2][4];
+            for (int n = 0; n < count; ++n) {
+                const Index* c = tris[edgeTriangles[n]].v;
+                atU[n] = attribute.at(edgeTriangles[n], c[0] == u ? 0 : c[1] == u ? 1 : 2);
+                atV[n] = attribute.at(edgeTriangles[n], c[0] == v ? 0 : c[1] == v ? 1 : 2);
+                for (uint32_t j = 0; j < d; ++j) value[n][j] = double(atU[n][j]) + way * (double(atV[n][j]) - double(atU[n][j]));
+            }
+            for (const Around& r : ringTriangles) {
+                const Real *s0 = attribute.at(r.triangle, 0), *s1 = attribute.at(r.triangle, 1), *s2 = attribute.at(r.triangle, 2);
+                const Real* own = attribute.at(r.triangle, r.corner);
+                const double* gets = nullptr;
+                for (int n = 0; n < count && !gets; ++n) {
+                    if (sameValue(own, r.atU ? atU[n] : atV[n], d)) gets = value[n];
                 }
-            }
-            if (cntU > 0 && cntV > 0) {
-                double diff2 = 0.0;
+                double off = 0;
                 for (uint32_t j = 0; j < d; ++j) {
-                    double df = avgU[j] / cntU - avgV[j] / cntV;
-                    diff2 += df * df;
+                    const double has = double(s0[j]) + r.w1 * (double(s1[j]) - double(s0[j])) + r.w2 * (double(s2[j]) - double(s0[j]));
+                    const double difference = has - (gets ? gets[j] : double(own[j]));
+                    off += difference * difference;
                 }
-                pen += double(imp) * diff2 * edgeLen2 * 0.25;
+                if (x.isUv) {  // from texture to surface, squared: area by area
+                    const double ax = double(s1[0]) - s0[0], ay = double(s1[1]) - s0[1], bx = double(s2[0]) - s0[0], by = double(s2[1]) - s0[1];
+                    const double uvArea = 0.5 * std::fabs(ax * by - bx * ay);
+                    if (!(uvArea > 1e-6 * (ax * ax + ay * ay + bx * bx + by * by))) continue;  // a line: no scale to measure by
+                    off *= r.area / uvArea;
+                }
+                damage += x.scale * r.area * off;
             }
-        };
-        sampleDiff(normAttrIdx, settings.normalImportance);
-        sampleDiff(uvAttrIdx, settings.textureImportance);
-        sampleDiff(colAttrIdx, settings.colorImportance);
-        return pen;
+        }
+        return damage;
     };
 
     // The error in the quadrics is an average over area, in which a small detail next to a large flat
@@ -624,7 +749,7 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
                 opt = bound(opt);
                 const double eOpt = errorAt(opt);
                 const double distMid = double(length(opt - mid));
-                if (eOpt <= er.cost + 1e-12 && distMid <= std::max(2.0 * edgeLen, 1e-4 * double(diag))) {
+                if (eOpt <= er.cost * (1 + 1e-12) && distMid <= std::max(2.0 * edgeLen, 1e-4 * double(diag))) {
                     er.cost = eOpt;
                     er.targetPos = opt;
                 }
@@ -636,11 +761,10 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
         // moves, and no attribute changes. If all of these cost the same, one vertex swallows a flat area
         // into a fan of slivers, at quadratic cost. So they go by edge length, which coarsens evenly, and
         // before all others.
-        double attributes = attrPenalty(u, v, edgeLen2);
-        if (mu != kInvalidIndex) attributes = share * (attributes + attrPenalty(mu, mv, edgeLen2));
         auto withAttributes = [&](Vec3 target, double cost) {
-            const bool free = cost <= std::min(areaWeightSum[u], areaWeightSum[v]) * freeDistance2 &&
-                              attributes <= 1e-12 * edgeLen2 && leavesSurface(u, v, target, cost) &&
+            double attributes = attributeDamage(u, v, target);
+            if (mu != kInvalidIndex) attributes = share * (attributes + attributeDamage(mu, mv, acrossPlane(target)));
+            const bool free = cost + attributes <= std::min(areaWeightSum[u], areaWeightSum[v]) * freeDistance2 && leavesSurface(u, v, target, cost) &&
                               (mu == kInvalidIndex || leavesSurface(mu, mv, acrossPlane(target), cost));
             return free ? 1e-200 * edgeLen2 : cost + attributes;
         };
@@ -1023,8 +1147,88 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
         }
     };
 
+    // Attributes belong to the surface, so they follow a vertex that moves: around u and v, the triangles whose
+    // values run on across their common edges form a sheet, and its corners at the vertex get the value the sheet has
+    // at the point nearest to the new place. Sheets that meet at a seam keep their own values. One attribute may have
+    // a seam where another has none.
+    struct Near {
+        Index triangle;
+        Real distance, weight[3];
+    };
+    std::vector<Near> region;
+    struct RegionEdge {
+        uint64_t key;
+        uint32_t place, corner;  // in `region`; the edge runs from this corner to the next
+    };
+    std::vector<RegionEdge> regionEdges;
+    std::vector<uint32_t> sheet;
+    auto moveAttributes = [&](Index u, Index v, Vec3 target) {
+        if (cornerAttrs.empty()) return;
+        region.clear();
+        regionEdges.clear();
+        for (Index center : {u, v}) {
+            for (Index t : vTris[center]) {
+                const Index* c = tris[t].v;
+                if (!tris[t].alive || (center == v && (c[0] == u || c[1] == u || c[2] == u))) continue;
+                Near n{t, 0, {}};
+                n.distance = closestPointOnTriangle(target, pos[c[0]], pos[c[1]], pos[c[2]], n.weight[0], n.weight[1], n.weight[2]);
+                for (uint32_t k = 0; k < 3; ++k) regionEdges.push_back({edgeKey(c[k], c[(k + 1) % 3]), uint32_t(region.size()), k});
+                region.push_back(n);
+            }
+        }
+        std::sort(regionEdges.begin(), regionEdges.end(), [](const RegionEdge& x, const RegionEdge& y) {
+            return x.key != y.key ? x.key < y.key : x.place < y.place;
+        });
+        for (CornerAttribute& attribute : cornerAttrs) {
+            const uint32_t d = attribute.dim;
+            if (attribute.data.size() < size_t(tCount) * 3 * d) continue;
+            sheet.resize(region.size());
+            std::iota(sheet.begin(), sheet.end(), 0u);
+            auto find = [&](uint32_t x) {
+                while (sheet[x] != x) x = sheet[x] = sheet[sheet[x]];
+                return x;
+            };
+            auto same = [&](Index t1, uint32_t k1, Index t2, uint32_t k2) { return sameValue(attribute.at(t1, k1), attribute.at(t2, k2), d); };
+            auto glue = [&](const RegionEdge& a, const RegionEdge& b) {
+                const Index ta = region[a.place].triangle, tb = region[b.place].triangle;
+                const uint32_t a2 = (a.corner + 1) % 3, b2 = (b.corner + 1) % 3;
+                const bool opposite = tris[ta].v[a.corner] == tris[tb].v[b2];
+                if (same(ta, a.corner, tb, opposite ? b2 : b.corner) && same(ta, a2, tb, opposite ? b.corner : b2)) sheet[find(a.place)] = find(b.place);
+            };
+            for (size_t i = 0; i < regionEdges.size(); ++i) {  // all pairs, for edges with more than two triangles
+                for (size_t j = i + 1; j < regionEdges.size() && regionEdges[j].key == regionEdges[i].key; ++j) glue(regionEdges[i], regionEdges[j]);
+            }
+            // The nearest triangle of each sheet, then its value; only then are corners written.
+            std::vector<uint32_t> nearest(region.size(), ~0u);
+            for (uint32_t i = 0; i < region.size(); ++i) {
+                uint32_t& best = nearest[find(i)];
+                if (best == ~0u || region[i].distance < region[best].distance) best = i;
+            }
+            std::vector<Real> value(region.size() * d);
+            for (uint32_t i = 0; i < region.size(); ++i) {
+                if (nearest[i] == ~0u) continue;
+                const Near& n = region[nearest[i]];
+                for (uint32_t k = 0; k < 3; ++k) {
+                    for (uint32_t j = 0; j < d; ++j) value[size_t(i) * d + j] += n.weight[k] * attribute.at(n.triangle, k)[j];
+                }
+                if (attribute.name == attr::kNormal && d == 3) {
+                    const Vec3 unit = normalize({value[size_t(i) * 3], value[size_t(i) * 3 + 1], value[size_t(i) * 3 + 2]});
+                    for (uint32_t j = 0; j < 3 && dot(unit, unit) > Real(0.5); ++j) value[size_t(i) * 3 + j] = unit[int(j)];
+                }
+            }
+            for (uint32_t i = 0; i < region.size(); ++i) {
+                const Index t = region[i].triangle;
+                for (uint32_t k = 0; k < 3; ++k) {
+                    if (tris[t].v[k] != u && tris[t].v[k] != v) continue;
+                    std::copy_n(&value[size_t(find(i)) * d], d, attribute.at(t, k));
+                }
+            }
+        }
+    };
+
     std::vector<Index> reconnect;
     auto applyCollapse = [&](Index u, Index v, Vec3 newPos) {
+        moveAttributes(u, v, newPos);
         pos[u] = newPos;
         quad[u] += quad[v];
         areaWeightSum[u] += areaWeightSum[v];
@@ -1226,7 +1430,7 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
         output.corner.push_back(std::move(dst));
     }
 
-    if (settings.recomputeNormals) {
+    if (!keepNormals) {
         NormalSettings ns;
         ns.hardAngleDegrees = settings.hardAngleDegrees;
         ns.weighting = NormalWeighting::Angle;

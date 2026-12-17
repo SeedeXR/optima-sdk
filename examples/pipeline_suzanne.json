@@ -13,8 +13,7 @@
     {
       "type": "simplify",
       "triangleRatio": 0.25,
-      "preserveBoundary": true,
-      "recomputeNormals": true
+      "preserveBoundary": true
     },
     {
       "type": "atlas",

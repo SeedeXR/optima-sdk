@@ -148,8 +148,8 @@ same_bytes(height.png 9c78bbddaa5c7c7c)
 same_bytes(cover.png f2ea82c0a64bb30b)
 same_bytes(ao.png 63d7845c3f2a6c51)
 same_bytes(lod_lod1.glb f9f8b62e5237396e)
-same_bytes(piped.glb 116dee7862378949)
-same_bytes(piped_lod.glb aac4cdce6d00bbd8)
+same_bytes(piped.glb f6dbffc1ea3673ec)
+same_bytes(piped_lod.glb b1ba4102c9f42ae5)
 
 # ---- mistakes are refused, with a message and without an output file
 run(1 "unknown command: polish" polish in.obj)

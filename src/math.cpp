@@ -9,7 +9,7 @@ namespace optima {
 bool Quadric::minimum(Vec3& out) const {
     // Cholesky factorisation L L^T = A succeeds iff A is symmetric positive definite,
     // which matches the unique global minimiser theorem in Optima.Quadric.Proofs.
-    const double scale = std::max(1.0, std::fabs(a00) + std::fabs(a11) + std::fabs(a22));
+    const double scale = std::fabs(a00) + std::fabs(a11) + std::fabs(a22);  // relative: models come in any unit
     const double tol = 1e-10 * scale;
 
     if (!(a00 > tol)) return false;
