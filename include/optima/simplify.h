@@ -17,7 +17,7 @@ enum class StopCondition { Any, All };
 enum class DeviationMode {
     Exact,           ///< measure the distance both ways: result to original, original vertices to result
     QuadricEstimate, ///< accumulated quadric error: fast, but an average that can miss a large local error
-    ExactAndEstimate, ///< both must hold: the estimate keeps fine relief, the measurement catches local errors
+    ExactAndEstimate, ///< estimate, then measure from the result only: keeps fine relief and catches slipped corners
 };
 
 /// Where collapsed vertices may be placed.
@@ -120,7 +120,8 @@ struct RemeshResult {
     double seconds = 0;
 };
 
-/// Rebuilds the surface as a closed, manifold proxy: solid voxelisation of the input, optional
+/// Rebuilds the surface as a closed proxy in which every edge has exactly two triangles (single vertices
+/// may still join two parts): solid voxelisation of the input, optional
 /// sealing of narrow openings, feature-sensitive dual isosurface extraction, then reduction.
 RemeshResult remesh(const Mesh& input, Mesh& output, const RemeshSettings& settings);
 

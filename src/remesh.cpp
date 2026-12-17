@@ -244,35 +244,63 @@ RemeshResult remesh(const Mesh& input, Mesh& output, const RemeshSettings& setti
                 if (x == 0 || y == 0 || z == 0 || x + 1 == nx || y + 1 == ny || z + 1 == nz)
                     solid[gridIdx(x, y, z, nx, ny)] = 0;
 
-    // Resolve edge-pinch checkerboards so extracted surface has manifold edges.
-    for (int iter = 0; iter < 3; ++iter) {
-        bool changed = false;
-        for (uint32_t z = 1; z + 2 < nz; ++z) {
-            for (uint32_t y = 1; y + 2 < ny; ++y) {
-                for (uint32_t x = 1; x + 2 < nx; ++x) {
-                    uint8_t a = solid[gridIdx(x, y, z, nx, ny)];
-                    uint8_t b = solid[gridIdx(x + 1, y, z, nx, ny)];
-                    uint8_t c = solid[gridIdx(x, y + 1, z, nx, ny)];
-                    uint8_t d = solid[gridIdx(x + 1, y + 1, z, nx, ny)];
-                    if ((a && d && !b && !c) || (!a && !d && b && c)) {
-                        solid[gridIdx(x + 1, y, z, nx, ny)] = 1;
-                        changed = true;
-                    }
-                    uint8_t e = solid[gridIdx(x, y, z + 1, nx, ny)];
-                    uint8_t f = solid[gridIdx(x + 1, y, z + 1, nx, ny)];
-                    if ((a && f && !b && !e) || (!a && !f && b && e)) {
-                        solid[gridIdx(x + 1, y, z, nx, ny)] = 1;
-                        changed = true;
-                    }
-                    uint8_t g = solid[gridIdx(x, y + 1, z + 1, nx, ny)];
-                    if ((a && g && !c && !e) || (!a && !g && c && e)) {
-                        solid[gridIdx(x, y + 1, z, nx, ny)] = 1;
-                        changed = true;
-                    }
-                }
+    // Solid voxels that touch only along an edge or at a corner must not share vertices there, or the
+    // edge gets four triangles. Around a grid corner, every group of solid voxels connected through faces
+    // gets a vertex of its own, so nothing is filled and no opening closes. A group is a bit mask over
+    // the eight voxels around the corner: bit 0 is the one before it on all axes, bits 1, 2, 4 step +x, +y, +z.
+    auto groupAt = [&](uint32_t cx, uint32_t cy, uint32_t cz, size_t voxel, uint32_t& around) -> uint32_t {
+        uint32_t group = 0;
+        around = 0;
+        for (uint32_t bit = 0; bit < 8; ++bit) {
+            const size_t id = gridIdx(cx - 1 + (bit & 1), cy - 1 + ((bit >> 1) & 1), cz - 1 + (bit >> 2), nx, ny);
+            if (solid[id]) around |= 1u << bit;
+            if (id == voxel) group = 1u << bit;
+        }
+        for (uint32_t before = 0; before != group;) {
+            before = group;
+            group |= ((group & 0x55) << 1) | ((group & 0xAA) >> 1) | ((group & 0x33) << 2) | ((group & 0xCC) >> 2) |
+                     ((group & 0x0F) << 4) | ((group & 0xF0) >> 4);
+            group &= around;
+        }
+        return group;
+    };
+    // One case is left: a pair that touches along an edge and is connected around both of its ends. Only
+    // there a voxel is filled, and the edges around it are looked at again.
+    const size_t step[3] = {1, nx, size_t(nx) * ny};
+    std::vector<size_t> filled;
+    auto separateOrFill = [&](size_t at, int axis) {
+        const size_t p = step[(axis + 1) % 3], q = step[(axis + 2) % 3];
+        if (solid[at] != solid[at + p + q] || solid[at + p] != solid[at + q] || solid[at] == solid[at + p]) return;
+        const size_t one = solid[at] ? at : at + p, other = solid[at] ? at + p + q : at + q;
+        uint32_t c[3] = {uint32_t(at % nx) + 1, uint32_t((at / nx) % ny) + 1, uint32_t(at / step[2]) + 1};
+        for (int end = 0; end < 2; ++end) {
+            uint32_t around = 0;
+            uint32_t end3[3] = {c[0], c[1], c[2]};
+            end3[axis] -= uint32_t(end);
+            if (groupAt(end3[0], end3[1], end3[2], one, around) != groupAt(end3[0], end3[1], end3[2], other, around)) return;
+        }
+        const size_t fill = solid[at] ? at + p : at;
+        solid[fill] = 1;
+        filled.push_back(fill);
+    };
+    for (uint32_t z = 1; z + 2 < nz; ++z) {
+        for (uint32_t y = 1; y + 2 < ny; ++y) {
+            for (uint32_t x = 1; x + 2 < nx; ++x) {
+                for (int axis = 0; axis < 3; ++axis) separateOrFill(gridIdx(x, y, z, nx, ny), axis);
             }
         }
-        if (!changed) break;
+    }
+    while (!filled.empty()) {
+        const size_t v = filled.back();
+        filled.pop_back();
+        for (int axis = 0; axis < 3; ++axis) {
+            const size_t p = step[(axis + 1) % 3], q = step[(axis + 2) % 3];
+            // Also the edges that only meet the voxel at one of its corners: the fill may have joined two
+            // groups there.
+            for (size_t layer : {v - step[axis], v, v + step[axis]}) {
+                for (size_t at : {layer, layer - p, layer - q, layer - p - q}) separateOrFill(at, axis);
+            }
+        }
     }
 
     // 4. Feature-sensitive dual-grid surface extraction projected onto input BVH.
@@ -284,8 +312,15 @@ RemeshResult remesh(const Mesh& input, Mesh& output, const RemeshSettings& setti
     std::unordered_map<size_t, Index> cornerVert;
     cornerVert.reserve(totalVoxels / 8 + 64);
 
+    // Far enough for the precision of the coordinates and for the default weld distance.
+    const Real reach = std::max({std::fabs(bounds.mn.x), std::fabs(bounds.mn.y), std::fabs(bounds.mn.z),
+                                 std::fabs(bounds.mx.x), std::fabs(bounds.mx.y), std::fabs(bounds.mx.z)});
+    const Real apart = std::min(Real(0.2) * h, std::max({Real(0.02) * h, Real(1e-6) * reach, Real(4e-6) * diag}));
+    size_t owner = 0;  // the solid voxel whose faces are being written
     auto getCorner = [&](uint32_t cx, uint32_t cy, uint32_t cz) -> Index {
-        size_t key = (size_t(cz) * vy + size_t(cy)) * vx + size_t(cx);
+        uint32_t around = 0;
+        const uint32_t group = groupAt(cx, cy, cz, owner, around);
+        size_t key = ((size_t(cz) * vy + size_t(cy)) * vx + size_t(cx)) << 8 | group;
         auto it = cornerVert.find(key);
         if (it != cornerVert.end()) return it->second;
 
@@ -305,6 +340,13 @@ RemeshResult remesh(const Mesh& input, Mesh& output, const RemeshSettings& setti
             delta.y = std::clamp(delta.y, -clampR, clampR);
             delta.z = std::clamp(delta.z, -clampR, clampR);
             pos = gp + delta;
+        }
+        if (group != around) {  // a little towards its own side, so that welding does not join the parts again
+            Vec3 side;
+            for (uint32_t bit = 0; bit < 8; ++bit) {
+                if (group >> bit & 1) side += Vec3{bit & 1 ? Real(1) : Real(-1), bit & 2 ? Real(1) : Real(-1), bit & 4 ? Real(1) : Real(-1)};
+            }
+            pos += normalize(side) * apart;
         }
         Index vid = extracted.addVertex(pos);
         cornerVert.emplace(key, vid);
@@ -328,7 +370,8 @@ RemeshResult remesh(const Mesh& input, Mesh& output, const RemeshSettings& setti
     for (uint32_t z = 1; z + 1 < nz; ++z) {
         for (uint32_t y = 1; y + 1 < ny; ++y) {
             for (uint32_t x = 1; x + 1 < nx; ++x) {
-                if (!solid[gridIdx(x, y, z, nx, ny)]) continue;
+                owner = gridIdx(x, y, z, nx, ny);
+                if (!solid[owner]) continue;
                 if (!solid[gridIdx(x + 1, y, z, nx, ny)]) {
                     emitQuad({getCorner(x + 1, y, z), getCorner(x + 1, y + 1, z),
                              getCorner(x + 1, y + 1, z + 1), getCorner(x + 1, y, z + 1)});

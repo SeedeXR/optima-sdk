@@ -37,7 +37,8 @@ public:
     }
 
     /// First intersection along the ray (direction need not be normalised; `hit.t` is the
-    /// parameter in units of the direction length). Returns false when there is no hit.
+    /// parameter in units of the direction length). Returns false when there is no hit. A finite `hit.t`
+    /// on entry limits the distance, so use a new SurfaceHit for every ray that should not be limited.
     bool raycast(Vec3 origin, Vec3 dir, SurfaceHit& hit, bool cullBackfaces = false) const;
 
     /// Visits exactly the triangles whose bounding box the segment [origin, origin + dir]

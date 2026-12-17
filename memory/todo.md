@@ -89,7 +89,7 @@ None was requested; listed so that the distance to large commercial tools is kno
 | R5 | Parallel independent-set edge collapses | Estimate: 3-5x on meshes of several million triangles |
 | R6 | As-rigid-as-possible UV relaxation | Estimate: 3-5x fewer charts |
 | ~~R9~~ | ~~Make the quadric deviation estimate conservative~~ | Done differently, 2026-12-17: the estimate is an average and cannot be a bound. The remesher now also measures (`DeviationMode::ExactAndEstimate`). Measuring alone also fixed it and gave 6 to 14 times fewer triangles, but 12 to 36% more mean error: rejected, because relief goes first |
-| R10 | Remeshed output is not always manifold | Reported by the research session: 2 edges of a 250,000-triangle model at size 256. Cause unknown |
+| ~~R10~~ | ~~Remeshed output is not always manifold~~ | Done 2026-12-17 for edges. The pass that filled pinches chose an already solid voxel in half of the cases. Filling the right one closed narrow gaps, so touching parts now get separate vertices instead. Single vertices may still join two sheets |
 | R11 | Exact symmetry | `--symmetry` leaves a few vertices without a mirrored partner (3 of about 170 at 10% in the test relief): the second half of a pair can turn invalid after the first is applied. Needs the pair checked as one, a mirror map kept up to date, and target, cost, locks and placement mode decided for the plane in `evaluateEdge` |
 | R7 | Floating-point interval proofs in Lean 4 | Research item |
 | ~~R8~~ | ~~Reach very low ratios on detailed meshes~~ | Done 2026-12-17. The cause was a defect, not a limit: recycled edge ids (`CHANGELOG.md`) |

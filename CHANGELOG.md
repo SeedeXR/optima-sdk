@@ -42,6 +42,8 @@ glTF and GLB, and a priority queue verified in Lean 4.
   (36% before).
 - **bytes** `--symmetry` no longer pulls vertices on the mirror plane to one side, and a deviation limit is
   measured for both halves together.
+- **bytes** Remeshed surfaces could contain edges with four triangles, where voxels touched along an edge
+  only. The parts now get separate vertices there, so every edge has exactly two and no gap is filled.
 - **bytes** Remeshing at default settings cut corners off a quarter of plain boxes, because its error
   check was an average. It now measures the distance as well and takes up to twice as long.
 - **bytes** Remeshing could lose a flat side that fell exactly on a voxel plane and return a hollow

@@ -710,3 +710,88 @@ OPTIMA_TEST(pipeline, detail_attached_to_a_flat_area_is_not_free) {
         CHECK_MSG(inSpot >= 60, std::to_string(inSpot) + " of 81 vertices left in the spot, unit " + std::to_string(unit));
     }
 }
+
+// Voxels that touch only along an edge give an edge with four triangles. Random triangles produce every
+// such arrangement; the result has to have exactly two triangles at every edge.
+OPTIMA_TEST(pipeline, remeshed_edges_have_exactly_two_triangles) {
+    Random rng(11);
+    for (int i = 0; i < 24; ++i) {
+        Mesh soup;
+        for (int t = 0; t < 40; ++t) {
+            const Vec3 c{rng.range(-1, 1), rng.range(-1, 1), rng.range(-1, 1)};
+            for (int k = 0; k < 3; ++k) {
+                soup.indices.push_back(soup.addVertex(c + Vec3{rng.range(-1, 1), rng.range(-1, 1), rng.range(-1, 1)} * Real(0.4)));
+            }
+        }
+        for (Real accuracy : {Real(0), Real(1)}) {  // as extracted, and reduced
+            RemeshSettings rs;
+            rs.onScreenSize = 32;
+            rs.holeFilling = HoleFilling(i % 4);
+            rs.geometricalAccuracy = accuracy;
+            Mesh out;
+            remesh(soup, out, rs);
+            CHECK(out.triangleCount() > 0);
+            const Stats s = computeStats(out);
+            CHECK_MSG(s.nonManifoldEdges == 0 && s.boundaryEdges == 0,
+                      "soup " + std::to_string(i) + ": " + std::to_string(s.nonManifoldEdges) + " pinched, " +
+                          std::to_string(s.boundaryEdges) + " open edges");
+        }
+    }
+}
+
+// Random blocks, one per voxel: every way in which voxels can touch, and dense enough that filling one
+// voxel connects others. The second half is small and far from the origin, where floats are coarse.
+OPTIMA_TEST(pipeline, remeshed_blocks_stay_separate_even_after_welding) {
+    Random rng(5);
+    for (int i = 0; i < 24; ++i) {
+        Mesh blocks;
+        auto add = [&](Vec3 centre, Real half) {
+            Mesh block = boxMesh(half, true);
+            for (Vec3& p : block.positions) p += centre;
+            CHECK(blocks.append(block));
+        };
+        add({-2, -2, -2}, Real(0.5));  // fixes the grid, so that each block fills one voxel
+        for (int n = 0; n < 512; ++n) {
+            if (rng.below(100) < 58) add({Real(n % 8), Real(n / 8 % 8), Real(n / 64)}, Real(0.4));
+        }
+        const Real size = i < 12 ? Real(1) : Real(0.02), at = i < 12 ? Real(0) : Real(5000);
+        for (Vec3& p : blocks.positions) p = p * size + Vec3(at);
+        RemeshSettings rs;
+        rs.voxelSize = size;
+        rs.holeFilling = HoleFilling::None;
+        rs.geometricalAccuracy = 0;
+        Mesh out;
+        remesh(blocks, out, rs);
+        CHECK_EQ(computeStats(out).nonManifoldEdges, size_t(0));
+        weldVertices(out);  // as many tools and our own loader do
+        CHECK_EQ(computeStats(out).nonManifoldEdges, size_t(0));
+    }
+}
+
+OPTIMA_TEST(pipeline, remeshing_without_hole_filling_keeps_narrow_gaps_open) {
+    // Posts in a zigzag, each one voxel wide and touching the next along an edge only. Filling those
+    // contacts would wall up the gaps beside them.
+    Mesh posts;
+    auto add = [&](Vec3 centre, Vec3 half) {
+        Mesh post = boxMesh(1, true);
+        for (Vec3& p : post.positions) p = centre + Vec3{p.x * half.x, p.y * half.y, p.z * half.z};
+        CHECK(posts.append(post));
+    };
+    add({-3, -3, 0}, {Real(0.5), Real(0.5), Real(6.5)});  // fixes the grid, so that each post fills one column
+    const int n = 12;
+    for (int i = 0; i < n; ++i) add({Real(i % 2), Real(i), 0}, {Real(0.4), Real(0.4), 6});
+    RemeshSettings rs;
+    rs.voxelSize = 1;
+    rs.holeFilling = HoleFilling::None;
+    rs.geometricalAccuracy = 0;
+    Mesh out;
+    remesh(posts, out, rs);
+    CHECK_EQ(computeStats(out).nonManifoldEdges, size_t(0));
+    MeshQuery q;
+    q.build(out);
+    for (int i = 0; i < n; ++i) {  // straight down, beside and through every post
+        SurfaceHit hit;
+        CHECK(!q.raycast({Real((i + 1) % 2) + Real(0.13), Real(i) + Real(0.07), 20}, {0, 0, -1}, hit));
+        CHECK(q.raycast({Real(i % 2) + Real(0.13), Real(i) + Real(0.07), 20}, {0, 0, -1}, hit));
+    }
+}
