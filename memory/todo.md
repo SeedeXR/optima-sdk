@@ -53,7 +53,7 @@
 | L3 | `acos`, `sin`, `cos` are correctly rounded on every input tested; `log`, `exp`, `pow`, `cbrt` are within half a unit. `sin` and `cos` above 1e6 use the C library; the engine never passes such values |
 | L4 | Reproducible floating point costs 3-5% in simplification and 6-9% in the AO bake |
 | L5 | The verified heap costs 1.49-1.58x end to end, 3.06-3.64x on the queue alone |
-| L6 | No Draco or meshopt, skins, animation or textures in glTF |
+| L6 | No Draco or meshopt, skins or animation in glTF. ~~Or textures~~: materials, textures and images travel through unchanged since 2026-12-17 |
 
 ## 4. Feature gaps
 

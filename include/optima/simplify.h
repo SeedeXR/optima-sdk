@@ -126,7 +126,7 @@ struct RemeshResult {
 
 /// Rebuilds the surface as a closed proxy in which every edge has exactly two triangles (single vertices
 /// may still join two parts): solid voxelisation of the input, optional
-/// sealing of narrow openings, feature-sensitive dual isosurface extraction, then reduction. Of an open sheet both
+/// sealing of narrow openings, extraction of its faces with their corners moved onto the input, then reduction. Of an open sheet both
 /// sides are rebuilt; they lie almost on each other and may cut each other.
 RemeshResult remesh(const Mesh& input, Mesh& output, const RemeshSettings& settings);
 

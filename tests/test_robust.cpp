@@ -111,7 +111,7 @@ OPTIMA_TEST(robust, gltf_material_index_is_checked) {
     Mesh m;
     std::string err;
     CHECK_MSG(loadText(text, "a.gltf", m, err), err);
-    CHECK_EQ(m.materials.at(0), 0u);  // otherwise a writer would list two billion materials
+    CHECK_EQ(m.materials.at(0), 1u);  // the plain one after them, or a writer would list two billion materials
 }
 
 OPTIMA_TEST(robust, image_headers_are_checked_before_allocating) {

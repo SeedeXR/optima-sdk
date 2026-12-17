@@ -15,6 +15,7 @@ inline constexpr const char* kNormal = "normal";  ///< dim 3
 /// dim 2, primary texture coordinates. (0,0) is the top-left corner of the image and V points down,
 /// as in glTF; the OBJ and PLY codecs convert from and to their V-up convention.
 inline constexpr const char* kUv = "uv";
+inline constexpr const char* kUv1 = "uv1";       ///< dim 2, second set of glTF, for light maps and the like
 inline constexpr const char* kColor = "color";    ///< dim 4 (linear RGBA)
 }  // namespace attr
 

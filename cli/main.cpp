@@ -171,6 +171,17 @@ void noteMissedTarget(const optima::SimplifyResult& r, uint32_t target) {
     }
 }
 
+void noteWarnings(const optima::MeshLoadInfo& info) {
+    for (const std::string& w : info.warnings) std::cerr << "note: " << w << "\n";
+}
+
+/// New texture coordinates, or none: the images made for the old ones cannot come along.
+void noteLostTextures(optima::MeshLoadInfo& info) {
+    if (info.appearance && info.appearance->removeTextures()) {
+        std::cerr << "note: the textures do not fit the new surface and are left out; transfer them with bake\n";
+    }
+}
+
 int run(int argc, char** argv) {
     using namespace optima;
     if (argc < 2) {
@@ -265,6 +276,7 @@ int run(int argc, char** argv) {
         if (outPath.empty()) { std::cerr << "missing -o <out>\n"; return 1; }
         Mesh m; MeshLoadInfo info; std::string err;
         if (!loadMeshFile(inPath, {}, m, info, err)) { std::cerr << err << "\n"; return 1; }
+        noteWarnings(info);
         WeldSettings ws; ws.distance = weldDist;
         Index welded = weldVertices(m, ws);
         TJunctionReport tj;
@@ -272,7 +284,7 @@ int run(int argc, char** argv) {
         const Index hidden = interior > 0 ? removeInteriorTriangles(m, interior) : 0;
         auto orep = fixOrientation(m);
         computeNormals(m);
-        MeshSaveOptions mso; mso.materials = info.materials;
+        MeshSaveOptions mso; mso.materials = info.materials; mso.appearance = info.appearance;
         if (!saveMeshFile(outPath, m, mso, err)) { std::cerr << err << "\n"; return 1; }
         std::cout << "repaired: welded=" << welded << " flipped=" << orep.flippedTriangles
                   << " tris=" << m.triangleCount();
@@ -314,8 +326,9 @@ int run(int argc, char** argv) {
         if (outPath.empty()) { std::cerr << "missing -o <out>\n"; return 1; }
         Mesh m, out; MeshLoadInfo info; std::string err;
         if (!loadMeshFile(inPath, autoLoadOpts(inPath), m, info, err)) { std::cerr << err << "\n"; return 1; }
+        noteWarnings(info);
         auto r = simplify(m, out, ss);
-        MeshSaveOptions mso; mso.materials = info.materials;
+        MeshSaveOptions mso; mso.materials = info.materials; mso.appearance = info.appearance;
         if (!saveMeshFile(outPath, out, mso, err)) { std::cerr << err << "\n"; return 1; }
         noteMissedTarget(r, ss.triangleTarget(m));
         if (ss.symmetry.keep && !r.symmetryKept) {
@@ -346,8 +359,11 @@ int run(int argc, char** argv) {
         if (outPath.empty()) { std::cerr << "missing -o <out>\n"; return 1; }
         Mesh m, out; MeshLoadInfo info; std::string err;
         if (!loadMeshFile(inPath, {}, m, info, err)) { std::cerr << err << "\n"; return 1; }
+        noteWarnings(info);
+        rs.preserveMaterials = info.materials.size() > 1;
         auto r = remesh(m, out, rs);
-        MeshSaveOptions mso; mso.materials = info.materials;
+        noteLostTextures(info);
+        MeshSaveOptions mso; mso.materials = info.materials; mso.appearance = info.appearance;
         if (!saveMeshFile(outPath, out, mso, err)) { std::cerr << err << "\n"; return 1; }
         if (rs.maxTriangleCount > 0 && r.trianglesAfterReduction > rs.maxTriangleCount) {
             std::cerr << "note: stopped at " << r.trianglesAfterReduction << " triangles, above the target of "
@@ -372,13 +388,15 @@ int run(int argc, char** argv) {
         if (outPath.empty()) { std::cerr << "missing -o <out>\n"; return 1; }
         Mesh m; MeshLoadInfo info; std::string err;
         if (!loadMeshFile(inPath, autoLoadOpts(inPath), m, info, err)) { std::cerr << err << "\n"; return 1; }
+        noteWarnings(info);
         auto r = generateAtlas(m, as);
+        noteLostTextures(info);
         if (!r.fits) {
             std::cerr << "atlas: " << r.charts << " charts do not fit a " << as.width << " x " << as.height
                       << " atlas; use a larger --size, a smaller --gutter, or repair the mesh first\n";
             return 1;
         }
-        MeshSaveOptions mso; mso.materials = info.materials;
+        MeshSaveOptions mso; mso.materials = info.materials; mso.appearance = info.appearance;
         if (!saveMeshFile(outPath, m, mso, err)) { std::cerr << err << "\n"; return 1; }
         std::cout << "atlas: charts=" << r.charts << " fill=" << r.fillRatio
                   << " maxStretch=" << r.maxStretch << " mapped=" << r.mappedTriangles << "/" << m.triangleCount()
@@ -481,10 +499,11 @@ int run(int argc, char** argv) {
         }
         Mesh m; MeshLoadInfo info; std::string err;
         if (!loadMeshFile(inPath, autoLoadOpts(inPath), m, info, err)) { std::cerr << err << "\n"; return 1; }
+        noteWarnings(info);
         auto outs = buildLodChain(m, {}, levels);
         for (size_t i = 0; i < outs.size(); ++i) {
             std::string p = prefix + "_lod" + std::to_string(i) + ext;
-            MeshSaveOptions mso; mso.materials = info.materials;
+            MeshSaveOptions mso; mso.materials = info.materials; mso.appearance = info.appearance;
             if (!saveMeshFile(p, outs[i].mesh, mso, err)) { std::cerr << err << "\n"; return 1; }
             noteMissedTarget(outs[i].info, uint32_t(double(levels[i].triangleRatio) * m.triangleCount()));
             std::cout << p << ": " << outs[i].info.trianglesAfter << " tris (" << outs[i].info.seconds << " s)\n";

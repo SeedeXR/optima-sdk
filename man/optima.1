@@ -304,7 +304,12 @@ Accepted after the command.
 .It Images Ta .png .tga .bmp Ta read, write Ta
 .El
 .Pp
-Not read: skins, animation, morph targets, textures inside glTF files, and the Draco and meshopt
+Materials of glTF files keep their settings, textures and images;
+.Cm atlas
+and
+.Cm remesh
+leave the images out.
+Not read: skins, animation, morph targets, and the Draco and meshopt
 compression extensions.
 Vertices of glTF, GLB and STL input are welded automatically by
 .Cm simplify , atlas
@@ -376,7 +381,7 @@ to keep vertex positions
 .Cm maxTriangleCount
 0,
 .Cm preserveMaterials
-false,
+true with several materials,
 .Cm holeFilling
 .Qq medium
 .It Cm atlas

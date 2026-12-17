@@ -10,11 +10,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iomanip>
 #include <locale>
 #include <map>
+#include <set>
 #include <sstream>
 #include <unordered_map>
 
@@ -55,6 +57,11 @@ private:
 };
 
 bool readFile(const std::string& path, std::vector<uint8_t>& out, std::string& error) {
+    std::error_code ignored;
+    if (!std::filesystem::is_regular_file(path, ignored)) {  // opening a pipe would wait for ever
+        error = "cannot open file for reading: " + path;
+        return false;
+    }
     std::ifstream f(path, std::ios::binary | std::ios::ate);
     if (!f) {
         error = "cannot open file for reading: " + path;
@@ -1293,7 +1300,174 @@ bool readAccessor(const Json& root, const std::vector<std::vector<uint8_t>>& buf
     return true;
 }
 
-bool loadGltfCommon(const Json& root, const std::vector<uint8_t>* glbBin, const std::string& pathHint,
+/// Type of an image file, told by its first bytes; nullptr for anything else.
+const char* imageMimeType(const std::vector<uint8_t>& b) {
+    auto starts = [&](size_t at, const char* text, size_t n) { return b.size() >= at + n && std::memcmp(b.data() + at, text, n) == 0; };
+    if (starts(0, "\x89PNG\r\n\x1a\n", 8)) return "image/png";
+    if (starts(0, "\xFF\xD8\xFF", 3)) return "image/jpeg";
+    if (starts(0, "RIFF", 4) && starts(8, "WEBP", 4)) return "image/webp";
+    if (starts(0, "\xABKTX 20\xBB\r\n\x1a\n", 12)) return "image/ktx2";
+    if (starts(4, "ftypavif", 8)) return "image/avif";
+    if (starts(0, "DDS ", 4)) return "image/vnd-ms.dds";
+    return nullptr;
+}
+
+/// Calls `fn(object)` for every object at any depth, except in `extras`, which belong to the application.
+template <class J, class Fn>
+void forEachObject(J& j, const Fn& fn) {
+    for (auto& i : j.items) forEachObject(i, fn);
+    if (!j.members.empty()) fn(j);
+    for (auto& [name, value] : j.members) {
+        if (name != "extras") forEachObject(value, fn);
+    }
+}
+
+/// Removes the textures for which `drop(reference)` holds, and the factors they masked: those of a glow, a coat or
+/// glass are at full strength beside a texture. Factors that tint or dim, and those that are not "nothing" by default, stay.
+template <class Fn>
+void dropTextures(Json& materials, const Fn& drop) {
+    forEachObject(materials, [&](Json& j) {
+        std::vector<std::string> stems;
+        std::erase_if(j.members, [&](const auto& m) {
+            const std::string& name = m.first;
+            if (name.size() < 7 || name.compare(name.size() - 7, 7, "Texture") != 0 || !m.second.isObject() || !drop(m.second)) return false;
+            stems.push_back(name.substr(0, name.size() - 7));
+            return true;
+        });
+        for (const std::string& stem : stems) {
+            if (stem == "metallicRoughness") j.set("metallicFactor", Json::number_(0));  // all metal by default
+            if (stem == "specularGlossiness") {  // a mirror by default
+                Json plain = Json::array();
+                for (int k = 0; k < 3; ++k) plain.push(Json::number_(0.04));
+                j.set("specularFactor", std::move(plain));
+                j.set("glossinessFactor", Json::number_(0));
+            }
+            for (const char* off : {"emissive", "clearcoat", "sheenColor", "transmission", "diffuseTransmission", "thickness", "iridescence"}) {
+                if (stem == off) std::erase_if(j.members, [&](const auto& m) { return m.first == stem + "Factor"; });
+            }
+        }
+    });
+}
+
+/// The set of texture coordinates that a reference to a texture uses.
+double textureSet(const Json& reference) {
+    const Json* extensions = reference.find("extensions");
+    const Json* transform = extensions ? extensions->find("KHR_texture_transform") : nullptr;
+    const double set = reference.getNumber("texCoord", 0);
+    return transform ? transform->getNumber("texCoord", set) : set;
+}
+
+/// Takes over materials, textures, samplers and the bytes of all images.
+std::shared_ptr<GltfAppearance> readAppearance(const Json& root, const std::vector<std::vector<uint8_t>>& buffers, const std::string& dir, MeshLoadInfo& info) {
+    const Json* materials = root.find("materials");
+    if (!materials || !materials->isArray() || materials->items.empty()) return nullptr;
+    auto look = std::make_shared<GltfAppearance>();
+    look->materials = *materials;
+    if (const Json* required = root.find("extensionsRequired")) {
+        for (const Json& name : required->items) look->requiredExtensions.push_back(name.text);
+    }
+    auto copy = [&](const char* name, Json& to) {
+        const Json* from = root.find(name);
+        to = from && from->isArray() ? *from : Json::array();
+    };
+    copy("textures", look->textures);
+    copy("samplers", look->samplers);
+    Json images;
+    copy("images", images);
+    const Json* views = root.find("bufferViews");
+    // Equal images are kept once, and all together cannot be larger than the buffers they come from: a small file must
+    // not grow without limit by naming the same data again and again.
+    using Bytes = std::shared_ptr<const std::vector<uint8_t>>;
+    auto less = [](const Bytes& a, const Bytes& b) { return *a < *b; };
+    std::set<Bytes, decltype(less)> known(less);
+    size_t left = 0;
+    for (const auto& b : buffers) left += b.size();
+    for (const Json& image : images.items) {
+        std::vector<uint8_t> bytes;
+        bool embedded = false;
+        GltfAppearance::Image taken;
+        taken.properties = Json::object();
+        for (const auto& [name, value] : image.members) {
+            if (name != "bufferView" && name != "uri" && name != "mimeType") taken.properties.set(name, value);
+        }
+        const std::string none, uri = image.getString("uri", none);
+        std::string error, path;
+        if (const Json* view = image.find("bufferView"); view && view->isNumber() && views && views->isArray()) {
+            const int at = gltfIndex(view->number);
+            if (at >= 0 && size_t(at) < views->items.size()) {
+                const Json& v = views->items[size_t(at)];
+                const int buffer = gltfIndex(v.getNumber("buffer", -1));
+                const double offset = v.getNumber("byteOffset", 0), length = v.getNumber("byteLength", 0);
+                if (buffer >= 0 && size_t(buffer) < buffers.size() && offset >= 0 && length > 0 && offset + length <= double(buffers[size_t(buffer)].size())) {
+                    const uint8_t* data = buffers[size_t(buffer)].data() + size_t(offset);
+                    bytes.assign(data, data + size_t(length));
+                    embedded = true;
+                }
+            }
+        } else if (uri.rfind("data:", 0) == 0) {
+            const size_t comma = uri.find(',');
+            if (comma == std::string::npos || !base64Decode(uri.substr(comma + 1), bytes)) bytes.clear();
+        } else if (!uri.empty() && decodeUri(uri, path)) {
+            if (!readFile(dir + path, bytes, error)) bytes.clear();
+        }
+        // Only real images go into the result: a file must not be able to fetch others from the disk with this.
+        if (imageMimeType(bytes)) {
+            const size_t size = bytes.size();
+            auto shared = std::make_shared<const std::vector<uint8_t>>(std::move(bytes));
+            const auto at = known.find(shared);
+            if (at != known.end()) {
+                taken.bytes = *at;
+            } else if (!embedded || size <= left) {
+                if (embedded) left -= size;
+                taken.bytes = *known.insert(std::move(shared)).first;
+            }
+        }
+        if (!taken.bytes) {
+            info.warnings.push_back("image " + std::to_string(look->images.size()) + (uri.empty() || uri.rfind("data:", 0) == 0 ? "" : " (" + uri + ")") +
+                                    " could not be read and is left out");
+        }
+        look->images.push_back(std::move(taken));
+    }
+    // Extensions with shared data at the top of the document are lost with it.
+    if (const Json* shared = root.find("extensions")) {
+        std::vector<Json*> parts{&look->materials, &look->textures, &look->samplers};
+        for (GltfAppearance::Image& image : look->images) parts.push_back(&image.properties);
+        for (Json* part : parts) {
+            forEachObject(*part, [&](Json& j) {
+                for (auto& m : j.members) {
+                    if (m.first == "extensions") std::erase_if(m.second.members, [&](const auto& e) { return shared->find(e.first) != nullptr; });
+                }
+            });
+        }
+    }
+    // A texture without any readable image is no texture; one of several sources can be enough.
+    auto unreadable = [&](const auto& m) {
+        const int at = m.first == "source" ? gltfIndex(m.second.isNumber() ? m.second.number : -1) : 0;
+        return m.first == "source" && (at < 0 || size_t(at) >= look->images.size() || !look->images[size_t(at)].bytes);
+    };
+    std::vector<uint8_t> shown;
+    for (Json& texture : look->textures.items) {
+        std::erase_if(texture.members, unreadable);
+        bool any = texture.find("source") != nullptr;
+        for (auto& m : texture.members) {
+            if (m.first != "extensions") continue;
+            std::erase_if(m.second.members, [&](const auto& e) { return std::any_of(e.second.members.begin(), e.second.members.end(), unreadable); });
+            for (const auto& e : m.second.members) any = any || e.second.find("source");
+        }
+        shown.push_back(any);
+    }
+    bool furtherSets = false;
+    dropTextures(look->materials, [&](const Json& reference) {
+        const int at = gltfIndex(reference.getNumber("index", -1));
+        if (at < 0 || size_t(at) >= shown.size() || !shown[size_t(at)]) return true;
+        furtherSets = furtherSets || textureSet(reference) > 1;
+        return textureSet(reference) > 1;
+    });
+    if (furtherSets) info.warnings.push_back("textures that use a third set of texture coordinates are left out");
+    return look;
+}
+
+bool loadGltfCommon(const Json& root, std::vector<uint8_t>* glbBin, const std::string& pathHint,
                     const MeshLoadOptions& opts, Mesh& out, MeshLoadInfo& info, std::string& error) {
     out.clear();
     info.materials.clear();
@@ -1311,7 +1485,7 @@ bool loadGltfCommon(const Json& root, const std::vector<uint8_t>* glbBin, const 
             const std::string& uri = b.getString("uri", empty);
             std::vector<uint8_t> bytes;
             if (uri.empty() && i == 0 && glbBin) {
-                bytes = *glbBin;
+                bytes = std::move(*glbBin);
             } else if (uri.rfind("data:", 0) == 0) {
                 auto comma = uri.find(',');
                 if (comma == std::string::npos || !base64Decode(uri.substr(comma + 1), bytes)) {
@@ -1332,7 +1506,7 @@ bool loadGltfCommon(const Json& root, const std::vector<uint8_t>* glbBin, const 
             buffers.push_back(std::move(bytes));
         }
     } else if (glbBin) {
-        buffers.push_back(*glbBin);
+        buffers.push_back(std::move(*glbBin));
     }
 
     if (const Json* mats = root.find("materials"); mats && mats->isArray()) {
@@ -1341,6 +1515,9 @@ bool loadGltfCommon(const Json& root, const std::vector<uint8_t>* glbBin, const 
             info.materials.push_back(mats->items[i].getString("name", empty));
         }
     }
+    info.appearance = readAppearance(root, buffers, dir, info);
+    // Primitives without a material have the plain one of the format, not the first of the file.
+    Index plainMaterial = kInvalidIndex;
 
     const Json* meshes = root.find("meshes");
     if (!meshes || !meshes->isArray()) {
@@ -1370,14 +1547,16 @@ bool loadGltfCommon(const Json& root, const std::vector<uint8_t>* glbBin, const 
                 return false;
             }
 
-            std::vector<double> normVals, uvVals, colVals;
-            int normC = 0, uvC = 0, colC = 0;
-            size_t normN = 0, uvN = 0, colN = 0;
-            bool hasN = false, hasUv = false, hasCol = false;
+            std::vector<double> normVals, uvVals, uv1Vals, colVals;
+            int normC = 0, uvC = 0, uv1C = 0, colC = 0;
+            size_t normN = 0, uvN = 0, uv1N = 0, colN = 0;
+            bool hasN = false, hasUv = false, hasUv1 = false, hasCol = false;
             if (const Json* a = attrs->find("NORMAL"); a && a->isNumber())
                 hasN = readAccessor(root, buffers, gltfIndex(a->number), normVals, normC, normN) && normC == 3 && normN == vCount;
             if (const Json* a = attrs->find("TEXCOORD_0"); a && a->isNumber())
                 hasUv = readAccessor(root, buffers, gltfIndex(a->number), uvVals, uvC, uvN) && uvC == 2 && uvN == vCount;
+            if (const Json* a = attrs->find("TEXCOORD_1"); a && a->isNumber())
+                hasUv1 = readAccessor(root, buffers, gltfIndex(a->number), uv1Vals, uv1C, uv1N) && uv1C == 2 && uv1N == vCount;
             if (const Json* a = attrs->find("COLOR_0"); a && a->isNumber())
                 hasCol = readAccessor(root, buffers, gltfIndex(a->number), colVals, colC, colN) && (colC == 3 || colC == 4) && colN == vCount;
 
@@ -1404,9 +1583,19 @@ bool loadGltfCommon(const Json& root, const std::vector<uint8_t>* glbBin, const 
                 sub.positions[i] = world.transformPoint(p);
             }
             const Index triCount = Index(idxList.size() / 3);
-            int matId = gltfIndex(prim.getNumber("material", 0));
-            const bool knownMat = matId >= 0 && size_t(matId) < info.materials.size();
-            Index useMat = (opts.splitPrimitivesByMaterial && knownMat) ? Index(matId) : 0;
+            const int matId = gltfIndex(prim.getNumber("material", -1));
+            Index useMat = 0;
+            if (opts.splitPrimitivesByMaterial && info.appearance) {
+                if (matId >= 0 && size_t(matId) < info.appearance->materials.items.size()) {
+                    useMat = Index(matId);
+                } else {
+                    if (plainMaterial == kInvalidIndex) {
+                        plainMaterial = Index(info.materials.size());
+                        info.materials.push_back("default");
+                    }
+                    useMat = plainMaterial;
+                }
+            }
 
             // The format defines front faces of a mirrored node as clockwise.
             const bool mirrored = world.mirrors();
@@ -1432,15 +1621,17 @@ bool loadGltfCommon(const Json& root, const std::vector<uint8_t>* glbBin, const 
                     dst[0] = n.x; dst[1] = n.y; dst[2] = n.z;
                 }
             }
-            if (hasUv) {
-                int ui = sub.requireAttribute(attr::kUv, 2);
+            auto takeUvs = [&](const char* name, const std::vector<double>& values) {
+                const int ui = sub.requireAttribute(name, 2);
                 for (Index c = 0; c < keptTris * 3; ++c) {
-                    Index v = sub.indices[c];
+                    const Index v = sub.indices[c];
                     Real* dst = sub.corner[ui].at(c / 3, c % 3);
-                    dst[0] = Real(uvVals[v * 2]);
-                    dst[1] = Real(uvVals[v * 2 + 1]);
+                    dst[0] = Real(values[v * 2]);
+                    dst[1] = Real(values[v * 2 + 1]);
                 }
-            }
+            };
+            if (hasUv) takeUvs(attr::kUv, uvVals);
+            if (hasUv1) takeUvs(attr::kUv1, uv1Vals);
             if (hasCol) {
                 int ci = sub.requireAttribute(attr::kColor, 4);
                 for (Index c = 0; c < keptTris * 3; ++c) {
@@ -1452,6 +1643,14 @@ bool loadGltfCommon(const Json& root, const std::vector<uint8_t>* glbBin, const 
                     dst[3] = (colC == 4) ? Real(colVals[v * colC + 3]) : Real(1);
                 }
             }
+            // Without colours means white, also beside parts that have some; append would fill in black.
+            auto whiten = [](Mesh& m) {
+                auto& values = m.corner[size_t(m.requireAttribute(attr::kColor, 4))].data;
+                std::fill(values.begin(), values.end(), Real(1));
+            };
+            const bool coloured = out.findAttribute(attr::kColor) >= 0;
+            if (coloured && !hasCol) whiten(sub);
+            if (!coloured && hasCol && !out.empty()) whiten(out);
             if (!out.append(sub)) {
                 error = "incompatible attribute dimensions across glTF primitives";
                 return false;
@@ -1547,11 +1746,15 @@ bool saveGltfOrGlb(const Mesh& mesh, const MeshSaveOptions& options, bool asGlb,
                    std::string& error) {
     Mesh packed = mesh;
     if (!options.writeNormals) packed.removeAttribute(attr::kNormal);
-    if (!options.writeUvs) packed.removeAttribute(attr::kUv);
+    if (!options.writeUvs) {
+        packed.removeAttribute(attr::kUv);
+        packed.removeAttribute(attr::kUv1);
+    }
     int ni = packed.findAttribute(attr::kNormal);
     int ui = packed.findAttribute(attr::kUv);
+    int u1 = packed.findAttribute(attr::kUv1);
     int ci = packed.findAttribute(attr::kColor);
-    if (ni >= 0 || ui >= 0 || ci >= 0) splitVertexSeams(packed);
+    if (ni >= 0 || ui >= 0 || u1 >= 0 || ci >= 0) splitVertexSeams(packed);
 
     const Index vCount = packed.vertexCount();
     const Index tCount = packed.triangleCount();
@@ -1568,7 +1771,7 @@ bool saveGltfOrGlb(const Mesh& mesh, const MeshSaveOptions& options, bool asGlb,
         pMax.x = std::max(pMax.x, p.x); pMax.y = std::max(pMax.y, p.y); pMax.z = std::max(pMax.z, p.z);
     }
 
-    std::vector<float> normBuf, uvBuf, colBuf;
+    std::vector<float> normBuf, uvBuf, uv1Buf, colBuf;
     if (ni >= 0 && packed.corner[ni].dim == 3) {
         normBuf.assign(size_t(vCount) * 3, 0.0f);
         for (Index c = 0; c < tCount * 3; ++c) {
@@ -1577,14 +1780,13 @@ bool saveGltfOrGlb(const Mesh& mesh, const MeshSaveOptions& options, bool asGlb,
             normBuf[v * 3] = p[0]; normBuf[v * 3 + 1] = p[1]; normBuf[v * 3 + 2] = p[2];
         }
     }
-    if (ui >= 0 && packed.corner[ui].dim == 2) {
-        uvBuf.assign(size_t(vCount) * 2, 0.0f);
-        for (Index c = 0; c < tCount * 3; ++c) {
-            Index v = packed.indices[c];
-            const Real* p = packed.corner[ui].at(c / 3, c % 3);
-            uvBuf[v * 2] = p[0]; uvBuf[v * 2 + 1] = p[1];
-        }
-    }
+    auto gatherUvs = [&](int at, std::vector<float>& to) {
+        if (at < 0 || packed.corner[at].dim != 2) return;
+        to.assign(size_t(vCount) * 2, 0.0f);
+        for (Index c = 0; c < tCount * 3; ++c) std::copy_n(packed.corner[at].at(c / 3, c % 3), 2, &to[size_t(packed.indices[c]) * 2]);
+    };
+    gatherUvs(ui, uvBuf);
+    gatherUvs(u1, uv1Buf);
     if (ci >= 0 && packed.corner[ci].dim == 4) {
         colBuf.assign(size_t(vCount) * 4, 1.0f);
         for (Index c = 0; c < tCount * 3; ++c) {
@@ -1643,6 +1845,10 @@ bool saveGltfOrGlb(const Mesh& mesh, const MeshSaveOptions& options, bool asGlb,
         int bv = appendView(uvBuf.data(), uvBuf.size() * sizeof(float), 34962);
         primAttrs.set("TEXCOORD_0", Json::number_(appendAcc(bv, 5126, vCount, "VEC2")));
     }
+    if (!uvBuf.empty() && !uv1Buf.empty()) {  // the format wants them numbered without gaps
+        int bv = appendView(uv1Buf.data(), uv1Buf.size() * sizeof(float), 34962);
+        primAttrs.set("TEXCOORD_1", Json::number_(appendAcc(bv, 5126, vCount, "VEC2")));
+    }
     if (!colBuf.empty()) {
         int bv = appendView(colBuf.data(), colBuf.size() * sizeof(float), 34962);
         primAttrs.set("COLOR_0", Json::number_(appendAcc(bv, 5126, vCount, "VEC4")));
@@ -1661,7 +1867,13 @@ bool saveGltfOrGlb(const Mesh& mesh, const MeshSaveOptions& options, bool asGlb,
     if (matGroups.empty()) matGroups[0] = {};
 
     Json prims = Json::array();
-    Json mats = Json::array();
+    GltfAppearance look;
+    if (options.appearance) {
+        look = *options.appearance;
+        if (uvBuf.empty()) look.removeTextures();
+        else if (uv1Buf.empty()) dropTextures(look.materials, [](const Json& reference) { return textureSet(reference) == 1; });
+    }
+    Json mats = look.empty() ? Json::array() : look.materials;
     for (const auto& [matId, idxVec] : matGroups) {
         int ibv = appendView(idxVec.data(), idxVec.size() * sizeof(uint32_t), 34963);
         int iacc = appendAcc(ibv, 5125, idxVec.size(), "SCALAR");
@@ -1681,6 +1893,24 @@ bool saveGltfOrGlb(const Mesh& mesh, const MeshSaveOptions& options, bool asGlb,
             prim.set("material", Json::number_(double(matId)));
         }
         prims.push(std::move(prim));
+    }
+    Json images = Json::array();
+    std::map<const std::vector<uint8_t>*, int> written;
+    std::vector<uint8_t> pixel;  // in place of unreadable images, as textures refer to images by number
+    for (const GltfAppearance::Image& image : look.images) {
+        Json j = image.properties.isObject() ? image.properties : Json::object();
+        if (!image.bytes && pixel.empty() && !saveImage(Image(1, 1, 3), ImageFormat::PNG, {}, pixel, &error)) return false;
+        const std::vector<uint8_t>& bytes = image.bytes ? *image.bytes : pixel;
+        const char* type = imageMimeType(bytes);
+        if (!type) {
+            error = "an image of the materials is in no known format";
+            return false;
+        }
+        auto [at, fresh] = written.emplace(&bytes, 0);
+        if (fresh) at->second = appendView(bytes.data(), bytes.size(), 0);
+        j.set("mimeType", Json::string(type));
+        j.set("bufferView", Json::number_(at->second));
+        images.push(std::move(j));
     }
     while (bin.size() % 4 != 0) bin.push_back(0);
 
@@ -1713,7 +1943,24 @@ bool saveGltfOrGlb(const Mesh& mesh, const MeshSaveOptions& options, bool asGlb,
     meshes.push(std::move(mesh0));
     root.set("meshes", std::move(meshes));
 
+    // Extensions have to be declared, also those that came along inside materials and textures.
+    std::set<std::string> extensions;
+    for (const Json* part : {&mats, &look.textures, &look.samplers, &images}) {
+        forEachObject(*part, [&](const Json& j) {
+            if (const Json* here = j.find("extensions")) for (const auto& e : here->members) extensions.insert(e.first);
+        });
+    }
+    Json used = Json::array(), required = Json::array();
+    for (const std::string& name : extensions) {
+        used.push(Json::string(name));
+        if (std::find(look.requiredExtensions.begin(), look.requiredExtensions.end(), name) != look.requiredExtensions.end()) required.push(Json::string(name));
+    }
+    if (!used.items.empty()) root.set("extensionsUsed", std::move(used));
+    if (!required.items.empty()) root.set("extensionsRequired", std::move(required));
     if (!mats.items.empty()) root.set("materials", std::move(mats));
+    if (!look.textures.items.empty()) root.set("textures", std::move(look.textures));
+    if (!look.samplers.items.empty()) root.set("samplers", std::move(look.samplers));
+    if (!images.items.empty()) root.set("images", std::move(images));
 
     Json buf0 = Json::object();
     buf0.set("byteLength", Json::number_(double(bin.size())));
@@ -1735,6 +1982,10 @@ bool saveGltfOrGlb(const Mesh& mesh, const MeshSaveOptions& options, bool asGlb,
     std::string jsonText = root.dump(0);
     while (jsonText.size() % 4 != 0) jsonText.push_back(' ');
 
+    if (28 + uint64_t(jsonText.size()) + bin.size() > 0xFFFFFFFFu) {
+        error = "more than 4 GB do not fit into a .glb file";
+        return false;
+    }
     uint32_t totalLen = uint32_t(12 + 8 + jsonText.size() + 8 + bin.size());
     out.clear();
     out.reserve(totalLen);
@@ -1751,7 +2002,6 @@ bool saveGltfOrGlb(const Mesh& mesh, const MeshSaveOptions& options, bool asGlb,
     put32(uint32_t(bin.size()));
     put32(0x004E4942u);  // BIN
     out.insert(out.end(), bin.begin(), bin.end());
-    (void)error;
     return true;
 }
 
@@ -1781,11 +2031,20 @@ bool decodeMesh(MeshFormat fmt, const uint8_t* data, size_t size, const MeshLoad
 
 }  // namespace
 
+bool GltfAppearance::removeTextures() {
+    const bool lost = std::any_of(images.begin(), images.end(), [](const Image& i) { return i.bytes != nullptr; });
+    dropTextures(materials, [](const Json&) { return true; });
+    textures = samplers = Json::array();
+    images.clear();
+    return lost;
+}
+
 bool loadMesh(const uint8_t* data, size_t size, const MeshLoadOptions& options, Mesh& out, MeshLoadInfo& info,
               std::string& error) {
     const PlainNumbers plain;
     const MeshFormat fmt = detectMeshFormat(data, size, options.pathHint);
     error.clear();
+    info = {};
     if (!decodeMesh(fmt, data, size, options, out, info, error)) {
         if (error.empty()) error = std::string("malformed ") + meshFormatName(fmt) + " data";
         return false;

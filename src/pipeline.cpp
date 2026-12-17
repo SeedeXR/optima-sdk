@@ -52,6 +52,12 @@ PipelineRunResult runPipeline(const Json& spec, const std::string& baseDir) {
         }
     };
 
+    auto loseTextures = [&]() {  // made for other coordinates
+        if (loadInfo.appearance && loadInfo.appearance->removeTextures()) {
+            loadInfo.warnings.push_back("the textures do not fit the new surface and are left out; transfer them with a bake stage");
+        }
+    };
+
     Json report = Json::object();
     report.set("input", Json::string(inputPath));
     report.set("queueImplementation", Json::string(optima_pq_implementation()));
@@ -132,6 +138,7 @@ PipelineRunResult runPipeline(const Json& spec, const std::string& baseDir) {
                 sr.set("queue", Json::string(sres.queueImplementation));
                 sr.set("seconds", Json::number_(sres.seconds));
             } else if (type == "remesh") {
+                loseTextures();
                 RemeshSettings rs;
                 if (st.find("onScreenSize")) {
                     rs.target = RemeshTarget::OnScreenSize;
@@ -144,7 +151,7 @@ PipelineRunResult runPipeline(const Json& spec, const std::string& baseDir) {
                 rs.voxelSize = Real(st.getNumber("voxelSize", 0.0));
                 rs.geometricalAccuracy = Real(st.getNumber("geometricalAccuracy", 1.0));
                 rs.maxTriangleCount = uint32_t(st.getNumber("maxTriangleCount", 0));
-                rs.preserveMaterials = st.getBool("preserveMaterials", false);
+                rs.preserveMaterials = st.getBool("preserveMaterials", loadInfo.materials.size() > 1);
                 std::string hf = st.getString("holeFilling", empty);
                 if (hf == "none") rs.holeFilling = HoleFilling::None;
                 else if (hf == "low") rs.holeFilling = HoleFilling::Low;
@@ -158,6 +165,7 @@ PipelineRunResult runPipeline(const Json& spec, const std::string& baseDir) {
                 sr.set("sealedVoxels", Json::number_(double(rres.sealedVoxels)));
                 sr.set("seconds", Json::number_(rres.seconds));
             } else if (type == "atlas") {
+                loseTextures();
                 AtlasSettings as;
                 as.width = uint32_t(st.getNumber("width", 1024));
                 as.height = uint32_t(st.getNumber("height", 1024));
@@ -302,6 +310,7 @@ PipelineRunResult runPipeline(const Json& spec, const std::string& baseDir) {
                         if (!outPaths[i].empty()) {
                             MeshSaveOptions mso;
                             mso.materials = loadInfo.materials;
+                            mso.appearance = loadInfo.appearance;
                             if (!saveMeshFile(outPaths[i], outs[i].mesh, mso, res.error)) return res;
                             lr.set("output", Json::string(outPaths[i]));
                         }
@@ -321,6 +330,7 @@ PipelineRunResult runPipeline(const Json& spec, const std::string& baseDir) {
     if (!outputPath.empty()) {
         MeshSaveOptions mso;
         mso.materials = loadInfo.materials;
+        mso.appearance = loadInfo.appearance;
         if (!saveMeshFile(outputPath, current, mso, res.error)) return res;
         report.set("output", Json::string(outputPath));
     }
@@ -328,6 +338,11 @@ PipelineRunResult runPipeline(const Json& spec, const std::string& baseDir) {
     report.set("outputVertices", Json::number_(double(current.vertexCount())));
     report.set("outputTriangles", Json::number_(double(current.triangleCount())));
     report.set("stages", std::move(stageReports));
+    if (!loadInfo.warnings.empty()) {
+        Json warnings = Json::array();
+        for (const std::string& w : loadInfo.warnings) warnings.push(Json::string(w));
+        report.set("warnings", std::move(warnings));
+    }
 
     res.ok = true;
     res.reportJson = report.dump(2);

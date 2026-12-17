@@ -46,6 +46,15 @@ if(NOT DEFINED CHECK_HASHES)
     set(CHECK_HASHES ON)
 endif()
 
+# Names of pipes are refused; opening one would wait for ever.
+if(UNIX)
+    execute_process(COMMAND mkfifo "${WORK}/pipe.obj")
+    execute_process(COMMAND "${OPTIMA}" info pipe.obj WORKING_DIRECTORY "${WORK}" TIMEOUT 20 RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET)
+    if(NOT rc STREQUAL 1)
+        message(SEND_ERROR "optima info pipe.obj: exit code ${rc}, expected 1")
+    endif()
+endif()
+
 # A 24 x 24 height field, 1152 triangles.
 set(obj "")
 foreach(y RANGE 24)

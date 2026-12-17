@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -64,8 +65,27 @@ MeshFormat meshFormatFromPath(const std::string& path);
 /// extension hint.
 MeshFormat detectMeshFormat(const uint8_t* data, size_t size, const std::string& pathHint);
 
+/// The materials of a glTF file as they stand there, with their textures and images: carried from one file to
+/// another without looking inside, so that nothing is lost, extensions included.
+struct GltfAppearance {
+    Json materials, textures, samplers;      ///< arrays of the document; materials by material id
+    struct Image {
+        Json properties;                     ///< without its data
+        std::shared_ptr<const std::vector<uint8_t>> bytes;  ///< the encoded file, shared by equal images; null when unreadable
+    };
+    std::vector<Image> images;
+    std::vector<std::string> requiredExtensions;  ///< without which the document cannot be shown
+
+    bool empty() const { return materials.items.empty(); }
+    /// Leaves out everything that needs texture coordinates, and what only the textures kept in check: a glow or a coat
+    /// that a texture masked would cover everything. For meshes that got new coordinates, on which the old images would
+    /// land anywhere. Returns whether there were any images.
+    bool removeTextures();
+};
+
 struct MeshLoadInfo {
     std::vector<std::string> materials;  ///< material name per material id (empty names allowed)
+    std::shared_ptr<GltfAppearance> appearance;  ///< glTF only; pass it on in MeshSaveOptions to keep it
     std::vector<std::string> warnings;
 };
 
@@ -80,6 +100,7 @@ struct MeshSaveOptions {
     std::string name = "mesh";            ///< object/mesh/node name where the format has one
     bool binary = true;                   ///< PLY: binary little endian; STL: binary
     std::vector<std::string> materials;   ///< material names written where the format supports them
+    std::shared_ptr<const GltfAppearance> appearance;  ///< written to glTF; without textures if the mesh has no UVs
     bool writeNormals = true;             ///< omit the "normal" stream when false
     bool writeUvs = true;                 ///< omit the "uv" stream when false
 };

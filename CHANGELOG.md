@@ -6,6 +6,10 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
 
 ### Added
 
+- Materials of glTF files keep everything: colours, textures, images, samplers, two-sidedness, transparency and extensions,
+  byte for byte, and the second set of texture coordinates (`GltfAppearance`). Only names used to survive, so reduced
+  models came out grey. `atlas` and `remesh` leave the images out, with a note, because they do not fit new coordinates,
+  and with them the glow, coat or metal that only a texture kept in check.
 - `VERSION` is the one place that states the version. Builds, packages, exported files and releases read it;
   `scripts/version.py <new>` changes it everywhere, and CI checks that nothing disagrees.
 - `bake --displacement` writes the distance to the original as 16-bit grey and reports its scale;
@@ -47,6 +51,11 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
 
 ### Fixed
 
+- Parts of a glTF file without a material get the plain one, not the first of the file.
+- Parts of a glTF file without vertex colours are white beside parts that have some; they used to turn black.
+- The `remesh` stage of pipelines keeps several materials by default, as the command does.
+- Reports of pipelines list the warnings of the reader, such as images that are missing.
+- Naming a pipe instead of a file is an error; it used to wait for ever.
 - Files are read and written correctly when the program around the library has set a locale with a decimal comma. OBJ and
   glTF could not be read there.
 - An ASCII STL file is read to its end also when it holds coordinates below 1e-38 (macOS).
