@@ -3483,6 +3483,67 @@ OPTIMA_TEST(pipeline, billboards_show_the_model_and_see_through_cut_outs) {
     }
 }
 
+// A billboard cloud: planes that its triangles fit, each showing only its own triangles on a quad for each side.
+OPTIMA_TEST(pipeline, billboard_clouds_find_the_planes_and_show_their_own) {
+    auto planesOf = [](const Mesh& m, const char* look) {
+        Mesh cloud;
+        MeshLoadInfo result;
+        std::string error;
+        CloudSettings settings;
+        settings.size = 256;
+        CHECK_MSG(bakeBillboardCloud(m, lookFrom(look, {}), settings, cloud, result, error), error);
+        return std::make_pair(cloud, result);
+    };
+    const char* red = R"({"materials": [{"pbrMetallicRoughness": {"baseColorFactor": [1, 0, 0, 1]}}, {"pbrMetallicRoughness": {"baseColorFactor": [0, 0, 1, 1]}}]})";
+    Mesh crossed = texturedSquare(4, 0, true), other = crossed;  // two vertical squares across each other
+    for (Vec3& p : crossed.positions) p = {p.x * 2 - 1, p.y * 2 - 1, 0};
+    for (Vec3& p : other.positions) p = {0, p.y * 2 - 1, p.x * 2 - 1};
+    CHECK(crossed.append(other));
+    crossed.materials.assign(crossed.triangleCount(), 0);
+    CHECK_EQ(planesOf(crossed, red).first.triangleCount(), 8u);  // 2 planes, 2 sides, 2 triangles
+    Mesh cube = boxMesh(Real(0.5), true);
+    cube.materials.assign(cube.triangleCount(), 0);
+    CHECK_EQ(planesOf(cube, red).first.triangleCount(), 24u);  // its 6 faces
+    {  // two-sided, as Blender writes it: from behind a plane, the cube's far side shows, not its inside in the dark
+        const auto [boxCloud, boxResult] = planesOf(cube, R"({"materials": [{"doubleSided": true, "pbrMetallicRoughness": {"baseColorFactor": [1, 0, 0, 1]}}]})");
+        const Image picture = combinedImage(boxResult, boxResult.appearance->materials.items[0].find("pbrMetallicRoughness")->find("baseColorTexture"));
+        const CornerAttribute& boxUv = boxCloud.corner[size_t(boxCloud.findAttribute(attr::kUv))];
+        for (Index t = 0; t < boxCloud.triangleCount(); t += 2) {
+            Real u = 0, v = 0, texel[4];
+            for (Index c = 0; c < 3; ++c) u += (boxUv.at(t, c)[0] + boxUv.at(t + 1, c)[0]) / 6, v += (boxUv.at(t, c)[1] + boxUv.at(t + 1, c)[1]) / 6;
+            picture.texelClamped(int(u * Real(picture.width)), int(v * Real(picture.height)), texel);
+            CHECK(texel[0] > Real(0.5) && texel[3] > Real(0.99));
+        }
+    }
+    // Red behind, blue in front, overlapping: red's plane shows red also where blue hides it.
+    Mesh back = texturedSquare(1, 0, true), front = back;
+    for (Vec3& p : back.positions) p = {p.x * 2 - 1, p.y * 2 - 1, 0};
+    for (Vec3& p : front.positions) p = {p.x * 2, p.y * 2 - 1, Real(0.5)};
+    back.materials.assign(back.triangleCount(), 0);
+    front.materials.assign(front.triangleCount(), 1);
+    CHECK(back.append(front));
+    const auto [cloud, result] = planesOf(back, red);
+    CHECK_EQ(cloud.triangleCount(), 8u);
+    const Image colour = combinedImage(result, result.appearance->materials.items[0].find("pbrMetallicRoughness")->find("baseColorTexture"));
+    const CornerAttribute& uv = cloud.corner[size_t(cloud.findAttribute(attr::kUv))];
+    int checked = 0;
+    for (Index quad = 0; quad < 4; ++quad) {
+        const Index t = quad * 2;
+        const Vec3 n = triangleNormal(cloud.positions[cloud.indices[t * 3]], cloud.positions[cloud.indices[t * 3 + 1]], cloud.positions[cloud.indices[t * 3 + 2]]);
+        if (n.z <= 0) continue;  // the sides that face +Z, toward the blue square
+        const Real z = cloud.positions[cloud.indices[t * 3]].z;
+        Real u = 0, v = 0;  // the middle of its picture
+        for (Index c = 0; c < 3; ++c) u += uv.at(t, c)[0] / 3, v += uv.at(t, c)[1] / 3;
+        for (Index c = 0; c < 3; ++c) u += uv.at(t + 1, c)[0] / 3, v += uv.at(t + 1, c)[1] / 3;
+        Real texel[4];
+        colour.texelClamped(int(u / 2 * Real(colour.width)), int(v / 2 * Real(colour.height)), texel);
+        if (z < Real(0.25)) CHECK(texel[0] > Real(0.5) && texel[2] < Real(0.1));  // red, though blue is in front of half of it
+        else CHECK(texel[2] > Real(0.5) && texel[0] < Real(0.1));
+        ++checked;
+    }
+    CHECK_EQ(checked, 2);
+}
+
 // An impostor: the model from frames x frames directions, laid out by octahedral mapping, with what a runtime needs to
 // find the frames: each listed direction must map back to its own frame by the mapping it states.
 OPTIMA_TEST(pipeline, impostors_show_each_direction_in_its_frame) {

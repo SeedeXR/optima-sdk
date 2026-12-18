@@ -72,6 +72,8 @@ void printHelp() {
         << "             --planes <n>             Vertical planes at even angles, a quad for each side (default 3)\n"
         << "             --no-top                 Leave out the quad across that shows it from above\n"
         << "             --size <n>               Image size (default 1024)\n"
+        << "             --cloud <n>              A billboard cloud instead: up to n planes (48 is good, 64 at most)\n"
+        << "             --tolerance <f>          Cloud: how far a triangle may lie from its plane, share of the size (0.02)\n"
         << "  impostor <in> -o <out.glb>          The model from many directions, for an impostor shader\n"
         << "             --frames <n>             Directions along each side of the grid (default 12)\n"
         << "             --frame-size <n>         Pixels of one frame (default 128)\n"
@@ -106,7 +108,7 @@ const Command kCommands[] = {
     {"lod", 1, "--ratios:R --prefix:s --ext:m"},
     {"merge", -2, "-o:m --output:m"},
     {"occluder", 1, "-o:m --output:m --triangles:n --resolution:n"},
-    {"billboard", 1, "-o:m --output:m --planes:n --no-top:- --size:n"},
+    {"billboard", 1, "-o:m --output:m --planes:n --no-top:- --size:n --cloud:n --tolerance:f"},
     {"impostor", 1, "-o:m --output:m --frames:n --frame-size:n --sphere:-"},
     {"pipeline", 1, ""},
 };
@@ -330,11 +332,15 @@ int run(int argc, char** argv) {
 
     if (cmd == "billboard") {
         BillboardSettings bs;
+        CloudSettings cloud;
+        cloud.planes = 0;
         for (int i = 3; i < argc; ++i) {
             std::string a = argv[i];
             if (a == "-o" || a == "--output") outPath = getArg(i);
             else if (a == "--planes") bs.planes = uint32_t(std::atoi(getArg(i).c_str()));
             else if (a == "--no-top") bs.top = false;
+            else if (a == "--cloud") cloud.planes = uint32_t(std::atoi(getArg(i).c_str()));
+            else if (a == "--tolerance") cloud.tolerance = Real(std::atof(getArg(i).c_str()));
             else if (a == "--size") bs.size = uint32_t(std::atoi(getArg(i).c_str()));
         }
         if (outPath.empty()) { std::cerr << "missing -o <out>\n"; return 1; }
@@ -348,7 +354,9 @@ int run(int argc, char** argv) {
         noteWarnings(info);
         Mesh board;
         MeshLoadInfo made;
-        if (!bakeBillboards(m, info.appearance ? *info.appearance : GltfAppearance{}, bs, board, made, err)) { std::cerr << "billboard: " << err << "\n"; return 1; }
+        cloud.size = bs.size;
+        const GltfAppearance& look = info.appearance ? *info.appearance : GltfAppearance{};
+        if (!(cloud.planes > 0 ? bakeBillboardCloud(m, look, cloud, board, made, err) : bakeBillboards(m, look, bs, board, made, err))) { std::cerr << "billboard: " << err << "\n"; return 1; }
         noteWarnings(made);
         if (!saveResult(outPath, board, made)) return 1;
         std::cout << "billboard: quads=" << board.triangleCount() / 2 << " size=" << bs.size << "\n";  // a side each

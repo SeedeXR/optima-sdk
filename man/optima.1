@@ -380,6 +380,23 @@ With 2 or 8 planes that quad needs another column of the image, so the others ge
 smaller pictures.
 .It Fl -size Ar n
 Width and height of the images; the default is 1024.
+.It Fl -cloud Ar n
+A billboard cloud instead of planes through the middle: up to
+.Ar n
+planes that the triangles fit (Decoret et al. 2003), each showing only its own
+triangles, and all of a closed part it has some of, on a quad for each side; 48
+is a good start, 64 the most.
+The triangles vote for planes by their area seen square to them, those within the
+tolerance and leaning less than 60 degrees; the best plane takes its triangles, and
+so on; what fits none goes to the nearest.
+A tree of 600 leaf cards at 1536 pixels: over 64 directions its silhouette overlaps
+the real one by 81% on average with 48 planes, against 67% for crossed planes with
+the quad across and 82% for an impostor, which needs a shader.
+.It Fl -tolerance Ar f
+For
+.Fl -cloud :
+how far a triangle may lie from its plane, as a share of the diagonal of the
+bounding box; the default is 0.02.
 .El
 .It Cm impostor Ar mesh Fl o Ar out.glb
 Write an octahedral impostor: the model seen from

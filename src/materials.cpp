@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <memory>
 #include <set>
 #include <string>
@@ -600,6 +601,7 @@ namespace {
 struct Quad {
     Vec3 corner, across, up, normal;  ///< corner + s * across + t * up, for s and t in [0, 1], facing `normal`
     Real u0 = 0, v0 = 0, w = 0, h = 0;  ///< its rectangle in the image, V downwards
+    int plane = -1;                     ///< with an owner list: shows only the triangles of this plane
 };
 
 /// Two triangles of `q` with their texture coordinates.
@@ -617,8 +619,19 @@ void addQuad(Mesh& mesh, const Quad& q) {
 /// coverage from four samples a texel, colour darkened by the sky each shown point sees. `frames` gets the quads with their
 /// texture coordinates. With `depth`, how far in front of the middle each shown point lies along the normal, in units of
 /// `radius`, 0.5 at the middle. With `normals`, the normals in the model's own space, turned to the viewer.
+/// For a billboard cloud: the plane of each triangle, how far from its plane a quad also shows triangles, the part of
+/// each triangle and whether it is closed, and for each plane the closed parts it has triangles of, sorted.
+struct PlaneShows {
+    std::vector<int> owner;
+    Real slab = 0;
+    std::vector<Index> part;
+    std::vector<uint8_t> closed;
+    std::vector<std::vector<Index>> closedParts;
+};
+
 bool bakeViews(const Mesh& source, const GltfAppearance& look, const std::vector<Quad>& quads, uint32_t size, const BakeSettings& bake,
-               Mesh& frames, MeshLoadInfo& result, std::string& error, Image* depth = nullptr, Image* normals = nullptr, Vec3 middle = {}, Real radius = 1) {
+               Mesh& frames, MeshLoadInfo& result, std::string& error, Image* depth = nullptr, Image* normals = nullptr, Vec3 middle = {}, Real radius = 1,
+               const PlaneShows* planes = nullptr) {
     const AABB bounds = source.bounds();
     const Real reach = std::max(bounds.diagonal(), Real(1e-6));
     frames.clear();
@@ -658,13 +671,25 @@ bool bakeViews(const Mesh& source, const GltfAppearance& look, const std::vector
     query.build(source);
     // Past a surface, also where floats are coarse far from the origin.
     const Real step = std::max(Real(1e-5) * reach, Real(1e-6) * std::max(length(bounds.mn), length(bounds.mx)));
-    // The first surface along a ray, within `distance`, that the materials do not cut out. After 256 the last counts.
-    auto firstSolid = [&](Vec3 from, Vec3 dir, Real distance, SurfaceHit& found) {
+    // Whether quad q shows triangle t, met along `dir`: its own; all of a closed part it has some of, so that from behind
+    // its far side shows; or one that lies within the slab of its plane; but never the inside of a closed part.
+    auto shows = [&](const Quad* q, Index t, Vec3 dir) {
+        const Index* c = &source.indices[size_t(t) * 3];
+        if (planes->closed[t] && dot(triangleNormal(source.positions[c[0]], source.positions[c[1]], source.positions[c[2]]), dir) > 0) return false;
+        if (planes->owner[t] == q->plane) return true;
+        const std::vector<Index>& mine = planes->closedParts[size_t(q->plane)];
+        if (planes->closed[t] && std::binary_search(mine.begin(), mine.end(), planes->part[t])) return true;
+        for (int i = 0; i < 3; ++i) if (std::fabs(dot(source.positions[c[i]] - q->corner, q->normal)) > planes->slab) return false;
+        return true;
+    };
+    // The first surface along a ray, within `distance`, that the materials do not cut out, and that quad q shows if it is
+    // one. After 256 the last counts.
+    auto firstSolid = [&](Vec3 from, Vec3 dir, Real distance, SurfaceHit& found, const Quad* q = nullptr) {
         for (int layer = 0; layer < 256 && distance > 0; ++layer) {
             SurfaceHit hit;
             hit.t = distance;
             if (!query.raycast(from, dir, hit)) return false;
-            if (solid(hit) || layer == 255) {
+            if (((!q || shows(q, hit.triangle, dir)) && solid(hit)) || layer == 255) {
                 found = hit;
                 return true;
             }
@@ -684,7 +709,7 @@ bool bakeViews(const Mesh& source, const GltfAppearance& look, const std::vector
             const Real sv = (Real(y) + (sample < 0 ? Real(0.5) : Real(0.25) + Real(0.5) * Real(sample / 2))) / Real(size);
             SurfaceHit hit;
             const Vec3 at = q.corner + q.across * ((su - q.u0) / q.w) + q.up * ((q.v0 + q.h - sv) / q.h);
-            if (!firstSolid(at + q.normal * reach, -q.normal, 2 * reach, hit)) continue;
+            if (!firstSolid(at + q.normal * reach, -q.normal, 2 * reach, hit, planes ? &q : nullptr)) continue;
             covered += sample >= 0;
             if (!mapped) {
                 mapping.triangle[size_t(y) * size + x] = hit.triangle;
@@ -783,6 +808,195 @@ bool bakeBillboards(const Mesh& source, const GltfAppearance& look, const Billbo
         q.h = inner * length(q.up) / largest;
     }
     return bakeViews(source, look, quads, size, settings.bake, billboard, result, error);
+}
+
+bool bakeBillboardCloud(const Mesh& source, const GltfAppearance& look, const CloudSettings& settings, Mesh& cloud,
+                        MeshLoadInfo& result, std::string& error) {
+    cloud.clear();
+    if (source.empty()) {
+        error = "there is nothing to make a billboard cloud of";
+        return false;
+    }
+    const Index count = source.triangleCount();
+    const AABB bounds = source.bounds();
+    const Real e = std::max(settings.tolerance, Real(1e-4)) * std::max(bounds.diagonal(), Real(1e-6));
+    const Real minCos = fp::cos(std::clamp(settings.maxAngle, Real(0), Real(89)) * Real(3.14159265358979323846 / 180));
+    const uint32_t maxPlanes = std::clamp<uint32_t>(settings.planes, 1, 64);
+    // Directions for planes: evenly over the sphere, one of each pair of opposites.
+    std::vector<Vec3> dirs;
+    for (uint32_t i = 0; i < 512; ++i) {
+        const Real z = 1 - (Real(i) + Real(0.5)) / Real(256), r = std::sqrt(std::max(Real(0), 1 - z * z)), a = Real(2.39996322972865332223) * Real(i);
+        const Vec3 d{r * fp::cos(a), z, r * fp::sin(a)};  // +Y first, so vertical planes are among them
+        if (d.y > Real(1e-9) || (d.y >= -Real(1e-9) && (d.x > 0 || (d.x == 0 && d.z > 0)))) dirs.push_back(d);
+    }
+    for (int k = 0; k < 4; ++k) {  // and exactly vertical ones, as trees and walls stand
+        const Real a = Real(3.14159265358979323846) * Real(k) / 4;
+        dirs.push_back({fp::cos(a), 0, fp::sin(a)});
+    }
+    const size_t K = dirs.size();
+    // Offsets along each direction in bins of a quarter of the tolerance, so that the planes that two triangles of one
+    // face both fit always include a bin.
+    const Real bin = e / 4;
+    std::vector<Real> low(K), high(K);
+    std::vector<size_t> bins(K), first(K + 1, 0);
+    for (size_t k = 0; k < K; ++k) {
+        low[k] = std::numeric_limits<Real>::max();
+        high[k] = std::numeric_limits<Real>::lowest();
+        for (const Vec3& p : source.positions) low[k] = std::min(low[k], dot(p, dirs[k])), high[k] = std::max(high[k], dot(p, dirs[k]));
+        bins[k] = size_t((high[k] - low[k]) / bin) + 2;
+        first[k + 1] = first[k] + bins[k];
+    }
+    std::vector<double> votes(first[K], 0);
+    std::vector<Vec3> normal(count);
+    std::vector<double> area(count);
+    for (Index t = 0; t < count; ++t) {
+        const Index* c = &source.indices[size_t(t) * 3];
+        const Vec3 n = triangleNormal(source.positions[c[0]], source.positions[c[1]], source.positions[c[2]]);
+        area[t] = double(length(n)) / 2;
+        normal[t] = normalize(n);
+    }
+    // Triangle t fits plane (k, bin b) when all its corners lie within e of the plane and it leans less than the limit.
+    auto range = [&](Index t, size_t k, size_t& b0, size_t& b1) {
+        const Index* c = &source.indices[size_t(t) * 3];
+        Real lo = std::numeric_limits<Real>::max(), hi = std::numeric_limits<Real>::lowest();
+        for (int i = 0; i < 3; ++i) lo = std::min(lo, dot(source.positions[c[i]], dirs[k])), hi = std::max(hi, dot(source.positions[c[i]], dirs[k]));
+        if (std::fabs(dot(normal[t], dirs[k])) < minCos || hi - lo > 2 * e) return false;
+        b0 = size_t(std::max(Real(0), std::ceil((hi - e - low[k]) / bin)));  // bin b's plane lies at low + b bin
+        b1 = size_t(std::max(Real(0), std::floor((lo + e - low[k]) / bin)));
+        b1 = std::min(b1, bins[k] - 1);
+        return b0 <= b1;
+    };
+    auto vote = [&](Index t, double sign) {
+        for (size_t k = 0; k < K; ++k) {
+            size_t b0, b1;
+            if (!range(t, k, b0, b1)) continue;
+            const double w = sign * area[t] * std::fabs(double(dot(normal[t], dirs[k])));
+            for (size_t b = b0; b <= b1; ++b) votes[first[k] + b] += w;
+        }
+    };
+    PlaneShows shows;
+    std::vector<int>& owner = shows.owner;
+    owner.assign(count, -1);
+    for (Index t = 0; t < count; ++t) vote(t, 1);
+    struct Plane {
+        Vec3 n;
+        Real offset;
+    };
+    std::vector<Plane> planes;
+    double firstBest = 0;
+    while (planes.size() < maxPlanes) {
+        size_t best = 0;
+        for (size_t i = 1; i < votes.size(); ++i) if (votes[i] > votes[best] + 1e-12) best = i;
+        if (!(votes[best] > 1e-12) || (firstBest > 0 && votes[best] < firstBest * 0.002)) break;
+        firstBest = std::max(firstBest, votes[best]);
+        const size_t k = size_t(std::upper_bound(first.begin(), first.end(), best) - first.begin()) - 1, b = best - first[k];
+        const int id = int(planes.size());
+        planes.push_back({dirs[k], low[k] + Real(b) * bin});
+        for (Index t = 0; t < count; ++t) {
+            size_t b0, b1;
+            if (owner[t] < 0 && range(t, k, b0, b1) && b0 <= b && b <= b1) {
+                owner[t] = id;
+                vote(t, -1);
+            }
+        }
+    }
+    if (planes.empty()) {
+        error = "no plane fits the model";
+        return false;
+    }
+    // What fits no plane goes to the one whose plane its corners are nearest, so nothing is lost.
+    for (Index t = 0; t < count; ++t) {
+        if (owner[t] >= 0) continue;
+        const Index* c = &source.indices[size_t(t) * 3];
+        Real best = std::numeric_limits<Real>::max();
+        for (size_t p = 0; p < planes.size(); ++p) {
+            Real far = 0;
+            for (int i = 0; i < 3; ++i) far = std::max(far, std::fabs(dot(source.positions[c[i]], planes[p].n) - planes[p].offset));
+            far += e * (Real(1) - std::fabs(dot(normal[t], planes[p].n)));  // of two as near, the one it faces
+            if (far < best) best = far, owner[t] = int(p);
+        }
+    }
+    // A quad for each side of each plane, around what it shows, +Y up where the plane stands.
+    std::vector<Quad> quads;
+    std::vector<Vec2> sizes;
+    for (size_t p = 0; p < planes.size(); ++p) {
+        const Vec3 n = planes[p].n, u = normalize(cross(std::fabs(n.y) < Real(0.99) ? Vec3{0, 1, 0} : Vec3{1, 0, 0}, n)), v = cross(n, u);
+        Real u0 = std::numeric_limits<Real>::max(), u1 = std::numeric_limits<Real>::lowest(), v0 = u0, v1 = u1;
+        for (Index t = 0; t < count; ++t) {
+            if (owner[t] != int(p)) continue;
+            for (int i = 0; i < 3; ++i) {
+                const Vec3 q = source.positions[source.indices[size_t(t) * 3 + size_t(i)]];
+                u0 = std::min(u0, dot(q, u)), u1 = std::max(u1, dot(q, u)), v0 = std::min(v0, dot(q, v)), v1 = std::max(v1, dot(q, v));
+            }
+        }
+        if (!(u1 > u0) || !(v1 > v0)) continue;
+        const Vec3 at = n * planes[p].offset;
+        Quad front{at + u * u0 + v * v0, u * (u1 - u0), v * (v1 - v0), n};
+        Quad back{at + u * u1 + v * v0, u * (u0 - u1), v * (v1 - v0), -n};
+        front.plane = back.plane = int(p);
+        quads.push_back(front);
+        quads.push_back(back);
+        sizes.push_back({u1 - u0, v1 - v0});
+        sizes.push_back({u1 - u0, v1 - v0});
+    }
+    // Rows of pictures, tallest first, as large as fits.
+    const uint32_t size = std::max<uint32_t>(settings.size, 16);
+    const Real gutter = Real(4) / Real(size);
+    std::vector<size_t> order(quads.size());
+    std::iota(order.begin(), order.end(), size_t(0));
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return sizes[a].y > sizes[b].y; });
+    auto place = [&](Real scale, bool apply) {
+        Real x = 0, y = 0, row = 0;
+        for (size_t i : order) {
+            const Real w = sizes[i].x * scale + 2 * gutter, h = sizes[i].y * scale + 2 * gutter;
+            if (x + w > 1) x = 0, y += row, row = 0;
+            if (w > 1 || y + h > 1) return false;
+            if (apply) quads[i].u0 = x + gutter, quads[i].v0 = y + gutter, quads[i].w = sizes[i].x * scale, quads[i].h = sizes[i].y * scale;
+            x += w;
+            row = std::max(row, h);
+        }
+        return true;
+    };
+    Real lo = 0, hi = 1;
+    while (place(hi, false)) hi *= 2;
+    for (int i = 0; i < 40; ++i) (place((lo + hi) / 2, false) ? lo : hi) = (lo + hi) / 2;
+    if (!(lo > 0) || !place(lo, true)) {
+        error = "the pictures do not fit the image";
+        return false;
+    }
+    // Parts closed all round, by positions: every edge between two of their triangles.
+    std::map<std::array<Real, 3>, Index> at;
+    std::vector<Index> root(source.vertexCount());
+    for (Index v = 0; v < source.vertexCount(); ++v) root[v] = at.emplace(std::array<Real, 3>{source.positions[v].x, source.positions[v].y, source.positions[v].z}, v).first->second;
+    const std::vector<Index> same = root;
+    auto find = [&](Index v) {
+        while (root[v] != v) v = root[v] = root[root[v]];
+        return v;
+    };
+    std::map<std::pair<Index, Index>, int> edges;
+    for (Index t = 0; t < count; ++t) {
+        for (int i = 0; i < 3; ++i) {
+            const Index a = same[source.indices[size_t(t) * 3 + size_t(i)]], b = same[source.indices[size_t(t) * 3 + size_t((i + 1) % 3)]];
+            ++edges[{std::min(a, b), std::max(a, b)}];
+            root[find(a)] = find(b);
+        }
+    }
+    std::vector<uint8_t> open(source.vertexCount(), 0);
+    for (const auto& [edge, n] : edges) if (n != 2) open[find(edge.first)] = 1;
+    shows.closed.resize(count);
+    shows.part.resize(count);
+    shows.closedParts.resize(planes.size());
+    for (Index t = 0; t < count; ++t) {
+        shows.part[t] = find(same[source.indices[size_t(t) * 3]]);
+        shows.closed[t] = !open[shows.part[t]];
+        if (shows.closed[t]) shows.closedParts[size_t(owner[t])].push_back(shows.part[t]);
+    }
+    for (std::vector<Index>& parts : shows.closedParts) {
+        std::sort(parts.begin(), parts.end());
+        parts.erase(std::unique(parts.begin(), parts.end()), parts.end());
+    }
+    shows.slab = e;
+    return bakeViews(source, look, quads, size, settings.bake, cloud, result, error, nullptr, nullptr, {}, 1, &shows);
 }
 
 bool bakeImpostor(const Mesh& source, const GltfAppearance& look, const ImpostorSettings& settings, Mesh& quad,

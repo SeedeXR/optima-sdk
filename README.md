@@ -31,6 +31,7 @@ optima remesh scan.glb -o proxy.glb --on-screen-size 128              # one clos
 optima merge chair.glb table.glb lamp.fbx -o room.glb                 # several files into one
 optima occluder building.glb -o building_occluder.obj                 # for occlusion culling, always inside
 optima billboard tree.glb -o tree_far.glb --planes 3                  # crossed quads for far away
+optima billboard tree.glb -o tree_cloud.glb --cloud 48                # planes that the leaves fit
 optima impostor tree.glb -o tree_imp.glb --frames 12                  # octahedral impostor, for a shader
 optima pipeline examples/pipeline_suzanne.json                        # several steps from a file
 ```

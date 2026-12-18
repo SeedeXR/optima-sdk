@@ -84,8 +84,8 @@ None was requested; listed so that the distance to large commercial tools is kno
   (2026-12-18; an independent check: worst view of a solid model 0.55 to 0.83). Open: a shader for an engine (three.js
   or glTF viewers first)
 - [x] Billboards get the quad across by default (2026-12-18, owner's approval): worst view from above 14% to 57%
-- [ ] Billboard clouds (F8 in the research handoff): worth it only if they beat 67% mean silhouette overlap on the test
-  tree at 1536 pixels, where impostors reach 82% and crossed planes with the quad across 67%
+- [x] Billboard clouds (`billboard --cloud`, `bakeBillboardCloud`, 2026-12-18): 81% on the test tree with 48 planes,
+  above the 67% of crossed planes, near the 82% of impostors and without a shader
 - [x] As-rigid-as-possible parameterization (R6, `src/unwrap.cpp`, 2026-12-17)
 - [x] Displacement and opacity bakes, 16-bit PNG (`bake --displacement`, `--opacity`, 2026-12-17)
 - [x] T-junction removal (`repair --t-junctions`, 2026-12-17)

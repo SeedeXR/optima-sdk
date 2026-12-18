@@ -131,6 +131,19 @@ struct BillboardSettings {
 bool bakeBillboards(const Mesh& source, const GltfAppearance& look, const BillboardSettings& settings, Mesh& billboard,
                     MeshLoadInfo& result, std::string& error);
 
+struct CloudSettings {
+    uint32_t planes = 48;   ///< at most this many planes (64 at most), a quad for each side
+    Real tolerance = 0.02;  ///< how far a triangle may lie from its plane, as a share of the bounding box diagonal
+    Real maxAngle = 60;     ///< degrees a triangle may lean against its plane
+    uint32_t size = 1024;   ///< of the images
+    BakeSettings bake;
+};
+/// A billboard cloud (Decoret et al. 2003): planes that the triangles vote for by their area seen square to the plane,
+/// those within the tolerance and angle; the best plane takes its triangles, and so on. What fits no plane goes to the
+/// nearest. Each plane shows only its own triangles, on a quad for each side, in one cut-out material as billboards.
+bool bakeBillboardCloud(const Mesh& source, const GltfAppearance& look, const CloudSettings& settings, Mesh& cloud,
+                        MeshLoadInfo& result, std::string& error);
+
 struct ImpostorSettings {
     uint32_t frames = 12;     ///< views along each side of the grid: frames x frames in all
     bool hemisphere = true;   ///< views from above only (+Y); for things that stand on the ground. Twice the detail
