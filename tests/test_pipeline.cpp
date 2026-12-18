@@ -3715,6 +3715,25 @@ OPTIMA_TEST(pipeline, billboard_clouds_find_the_planes_and_show_their_own) {
         }
         CHECK(cardTexels > 0);
         CHECK_EQ(redOnCard, 0);
+        int farEnd = 0;  // the stick's far end shows, on a quad that faces away from the card
+        for (Index q = 0; q < touch.triangleCount(); q += 2) {
+            const Vec3 a0 = touch.positions[touch.indices[q * 3]];
+            farEnd += triangleNormal(a0, touch.positions[touch.indices[q * 3 + 1]], touch.positions[touch.indices[q * 3 + 2]]).x > 0 && a0.x > Real(0.9);
+        }
+        CHECK(farEnd > 0);
+        for (Index q = 0; q < touch.triangleCount(); q += 2) {  // and no quad is kept that shows nothing
+            Real u0 = 1, u1 = 0, v0 = 1, v1 = 0;
+            for (Index k = 0; k < 2; ++k) for (Index c = 0; c < 3; ++c) u0 = std::min(u0, touchUv.at(q + k, c)[0]), u1 = std::max(u1, touchUv.at(q + k, c)[0]), v0 = std::min(v0, touchUv.at(q + k, c)[1]), v1 = std::max(v1, touchUv.at(q + k, c)[1]);
+            bool any = false;
+            for (int y = int(v0 * Real(picture.height)); y < int(v1 * Real(picture.height)) && !any; ++y) {
+                for (int x = int(u0 * Real(picture.width)); x < int(u1 * Real(picture.width)) && !any; ++x) {
+                    Real texel[4];
+                    picture.texelClamped(x, y, texel);
+                    any = texel[3] > Real(0.5);
+                }
+            }
+            CHECK(any);
+        }
     }
     // With one plane, what fits none goes to it and shows on it, however far: a blue square beside and behind a red one.
     Mesh two = texturedSquare(1, 0, true), far = two;

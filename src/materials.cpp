@@ -627,6 +627,17 @@ struct PlaneShows {
     std::vector<Index> part;
     std::vector<uint8_t> closed;
     std::vector<std::vector<Index>> closedParts;
+    /// Whether the quad of `plane` at `corner` facing `normal` shows triangle t, met along `dir`: its own, all of a closed
+    /// part drawn whole on that plane, or one within the slab of the plane; never the inside of a closed part.
+    bool shows(const Mesh& source, int plane, Vec3 corner, Vec3 normal, Index t, Vec3 dir) const {
+        const Index* c = &source.indices[size_t(t) * 3];
+        if (closed[t] && dot(triangleNormal(source.positions[c[0]], source.positions[c[1]], source.positions[c[2]]), dir) > 0) return false;
+        if (owner[t] == plane) return true;
+        const std::vector<Index>& whole = closedParts[size_t(plane)];
+        if (closed[t] && std::binary_search(whole.begin(), whole.end(), part[t])) return true;
+        for (int i = 0; i < 3; ++i) if (std::fabs(dot(source.positions[c[i]] - corner, normal)) > slab) return false;
+        return true;
+    }
 };
 
 bool bakeViews(const Mesh& source, const GltfAppearance& look, const std::vector<Quad>& quads, uint32_t size, const BakeSettings& bake,
@@ -671,17 +682,6 @@ bool bakeViews(const Mesh& source, const GltfAppearance& look, const std::vector
     query.build(source);
     // Past a surface, also where floats are coarse far from the origin.
     const Real step = std::max(Real(1e-5) * reach, Real(1e-6) * std::max(length(bounds.mn), length(bounds.mx)));
-    // Whether quad q shows triangle t, met along `dir`: its own; all of a closed part it has some of, so that from behind
-    // its far side shows; or one that lies within the slab of its plane; but never the inside of a closed part.
-    auto shows = [&](const Quad* q, Index t, Vec3 dir) {
-        const Index* c = &source.indices[size_t(t) * 3];
-        if (planes->closed[t] && dot(triangleNormal(source.positions[c[0]], source.positions[c[1]], source.positions[c[2]]), dir) > 0) return false;
-        if (planes->owner[t] == q->plane) return true;
-        const std::vector<Index>& mine = planes->closedParts[size_t(q->plane)];
-        if (planes->closed[t] && std::binary_search(mine.begin(), mine.end(), planes->part[t])) return true;
-        for (int i = 0; i < 3; ++i) if (std::fabs(dot(source.positions[c[i]] - q->corner, q->normal)) > planes->slab) return false;
-        return true;
-    };
     // The first surface along a ray, within `distance`, that the materials do not cut out, and that quad q shows if it is
     // one. After 256 such surfaces that are cut out the last counts; those that q does not show are passed without
     // counting, as each pass shortens the way by a step.
@@ -692,7 +692,7 @@ bool bakeViews(const Mesh& source, const GltfAppearance& look, const std::vector
             SurfaceHit hit;
             hit.t = distance;
             if (!query.raycast(from, dir, hit)) return false;
-            const bool shown = !q || shows(q, hit.triangle, dir);
+            const bool shown = !q || planes->shows(source, q->plane, q->corner, q->normal, hit.triangle, dir);
             layer += shown;
             if ((shown && solid(hit)) || (shown && layer == 256)) {
                 found = hit;
@@ -913,8 +913,8 @@ bool bakeBillboardCloud(const Mesh& source, const GltfAppearance& look, const Bi
     shows.closed.resize(count);
     shows.part.resize(count);
     shows.closedParts.resize(planes.size());
-    // A plane shows all of a closed part only if it holds a tenth of its area or more, or half the largest share of it
-    // when no plane holds a tenth: then its back shows the far side, and a cube or a ball has no holes when drawn
+    // A plane shows all of a closed part only if it holds a tenth of its area, or half the largest share of it if that
+    // is less: then its back shows the far side, and a cube or a ball has no holes when drawn
     // one-sided; planes with slivers of a part would draw it flattened where it does not lie, and widen the outline.
     std::map<std::pair<Index, int>, double> share;
     std::map<Index, double> whole, biggest;
@@ -947,15 +947,9 @@ bool bakeBillboardCloud(const Mesh& source, const GltfAppearance& look, const Bi
         front.plane = back.plane = int(p);
         // A side is kept only if it can show something: a triangle the plane shows that is open or faces that side.
         bool shows0 = false, shows1 = false;
-        const std::vector<Index>& drawnWhole = shows.closedParts[p];
-        auto inSlab = [&](Index t) {
-            for (int i = 0; i < 3; ++i) if (std::fabs(dot(source.positions[source.indices[size_t(t) * 3 + size_t(i)]], n) - planes[p].offset) > e) return false;
-            return true;
-        };
         for (Index t = 0; t < count && !(shows0 && shows1); ++t) {
-            if (owner[t] != int(p) && !(shows.closed[t] && std::binary_search(drawnWhole.begin(), drawnWhole.end(), shows.part[t])) && !inSlab(t)) continue;
-            shows0 |= !shows.closed[t] || dot(normal[t], n) > 0;
-            shows1 |= !shows.closed[t] || dot(normal[t], n) < 0;
+            shows0 = shows0 || shows.shows(source, int(p), front.corner, front.normal, t, -front.normal);
+            shows1 = shows1 || shows.shows(source, int(p), back.corner, back.normal, t, -back.normal);
         }
         if (shows0) quads.push_back(front);
         if (shows1) quads.push_back(back);
@@ -991,7 +985,6 @@ bool bakeBillboardCloud(const Mesh& source, const GltfAppearance& look, const Bi
         error = "the pictures do not fit the image";
         return false;
     }
-    shows.slab = e;
     return bakeViews(source, look, quads, size, settings.bake, cloud, result, error, nullptr, nullptr, {}, 1, &shows);
 }
 

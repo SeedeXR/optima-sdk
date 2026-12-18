@@ -101,7 +101,7 @@ None was requested; listed so that the distance to large commercial tools is kno
 - [x] Billboard clouds (`billboard --cloud`, 2026-12-18): 80% on the test tree with 48 planes, above the 67% of crossed
   planes, near the 82% of impostors and without a shader
 - [x] Billboard clouds covered too much (2026-12-19). Each plane drew all of a closed part it had any of, flattened; now
-  only a plane with a tenth of the part, or half its largest share where none has a tenth, and sides that show nothing
+  only a plane with a tenth of the part, or half its largest share if that is less, and sides that show nothing
   go. Drawn one-sided, as engines do: the finned body 79% to 84%, the trees 79.5% to 80.5% and 94.7% to 95%, a ball 90%
   to 91%, a cube the same; a lone cylinder 91% to 89%, with 4 planes 69% to 64% at worst. Drawing no part whole left
   holes. Measure clouds one-sided: `build-work/ic/mask` culls the backs of files whose name holds `CULL`

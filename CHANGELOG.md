@@ -46,7 +46,7 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
   above the horizon the tree's silhouette overlaps by 67% on average and 57% at worst, against 62% and 14% without it.
 - `billboard --cloud <n>` makes a billboard cloud (Decoret et al. 2003) instead: up to n planes that the triangles fit
   within a tolerance (`--tolerance`, 2% of the diagonal), found by their votes, each showing only its own triangles and
-  all of a closed part it holds a tenth or more of (half the largest share where no plane holds a tenth), on a quad for
+  all of a closed part it holds a tenth of, or half the largest share if that is less, on a quad for
   each side that can show something (`BillboardSettings::cloud`). With images of 1536 pixels, over 64 directions in
   masks of 128 pixels, drawn one-sided as engines draw them: a tree of 600 leaf cards overlaps its silhouette by 80% on
   average and 74% at worst with 48 planes (192 triangles), against 67% and 57% for crossed planes with the quad across

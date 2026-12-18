@@ -124,7 +124,7 @@ struct BillboardSettings {
     uint32_t size = 1024;     ///< of the images
     /// A billboard cloud instead, of up to this many planes (64 at most; 48 is good): planes that the triangles fit
     /// (Decoret et al. 2003), found by their votes, each showing only its own triangles and all of a closed part it holds
-    /// a tenth or more of (or half the largest share, where no plane holds a tenth), on a quad for each side that can
+    /// a tenth of, or half its largest share if that is less, on a quad for each side that can
     /// show something. `planes` and `top` are not used then.
     uint32_t cloud = 0;
     Real tolerance = 0.02;    ///< for a cloud: how far a triangle may lie from its plane, as a share of the diagonal; 0.001 at least
