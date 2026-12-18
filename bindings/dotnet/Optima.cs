@@ -26,33 +26,31 @@ public sealed class OptimaException : Exception {
 public sealed class Mesh : IDisposable {
     const string Library = "optima_c";
 
-    [DllImport(Library)] static extern IntPtr optima_version();
-    [DllImport(Library)] static extern IntPtr optima_last_error();
-    [DllImport(Library)] static extern void optima_free(IntPtr memory);
-    [DllImport(Library)] static extern IntPtr optima_mesh_create(float[] positions, uint vertexCount, uint[] indices, uint indexCount);
-    [DllImport(Library)] static extern IntPtr optima_mesh_load(byte[] path);
-    [DllImport(Library)] static extern void optima_mesh_destroy(IntPtr mesh);
-    [DllImport(Library)] static extern int optima_mesh_save(IntPtr mesh, byte[] path);
-    [DllImport(Library)] static extern int optima_mesh_set_vertex_attribute(IntPtr mesh, byte[] name, uint dimension, float[] values);
-    [DllImport(Library)] static extern int optima_mesh_set_materials(IntPtr mesh, uint[] materials);
-    [DllImport(Library)] static extern int optima_mesh_run(IntPtr mesh, byte[] stages, out IntPtr report);
-    [DllImport(Library)] static extern uint optima_mesh_vertex_count(IntPtr mesh);
-    [DllImport(Library)] static extern uint optima_mesh_index_count(IntPtr mesh);
-    [DllImport(Library)] static extern uint optima_mesh_attribute_dimension(IntPtr mesh, byte[] name);
-    [DllImport(Library)] static extern int optima_mesh_get_positions(IntPtr mesh, [Out] float[] positions);
-    [DllImport(Library)] static extern int optima_mesh_get_indices(IntPtr mesh, [Out] uint[] indices);
-    [DllImport(Library)] static extern int optima_mesh_get_vertex_attribute(IntPtr mesh, byte[] name, [Out] float[] values);
-    [DllImport(Library)] static extern int optima_mesh_get_materials(IntPtr mesh, [Out] uint[] materials);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] static extern IntPtr optima_version();
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] static extern IntPtr optima_last_error();
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] static extern void optima_free(IntPtr memory);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] static extern IntPtr optima_mesh_create(float[] positions, uint vertexCount, uint[] indices, uint indexCount);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] static extern IntPtr optima_mesh_load(byte[] path);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] static extern void optima_mesh_destroy(IntPtr mesh);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] static extern int optima_mesh_save(IntPtr mesh, byte[] path);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] static extern int optima_mesh_set_vertex_attribute(IntPtr mesh, byte[] name, uint dimension, float[] values, UIntPtr count);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] static extern int optima_mesh_set_materials(IntPtr mesh, uint[] materials, UIntPtr count);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] static extern int optima_mesh_run(IntPtr mesh, byte[] stages, out IntPtr report);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] static extern uint optima_mesh_vertex_count(IntPtr mesh);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] static extern uint optima_mesh_index_count(IntPtr mesh);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] static extern uint optima_mesh_attribute_dimension(IntPtr mesh, byte[] name);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] static extern int optima_mesh_get_positions(IntPtr mesh, [Out] float[] positions, UIntPtr count);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] static extern int optima_mesh_get_indices(IntPtr mesh, [Out] uint[] indices, UIntPtr count);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] static extern int optima_mesh_get_vertex_attribute(IntPtr mesh, byte[] name, [Out] float[] values, UIntPtr count);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] static extern int optima_mesh_get_materials(IntPtr mesh, [Out] uint[] materials, UIntPtr count);
 
     IntPtr handle;
-    readonly uint madeWith;  // vertices given to the constructor, for which attributes are given
 
     public static string Version => Text(optima_version());
 
     /// A mesh of positions (x, y, z for each vertex) and indices (three for each triangle).
     public Mesh(float[] positions, uint[] indices) {
-        madeWith = (uint)(positions.Length / 3);
-        handle = optima_mesh_create(positions, madeWith, indices, (uint)indices.Length);
+        handle = optima_mesh_create(positions, (uint)(positions.Length / 3), indices, (uint)indices.Length);
         if (handle == IntPtr.Zero) throw Failure();
     }
 
@@ -68,17 +66,12 @@ public sealed class Mesh : IDisposable {
     public void Save(string path) => Check(optima_mesh_save(Live, Utf8(path)));
 
     /// One value of `dimension` numbers for each vertex the mesh was made with: "normal" (3), "uv" and "uv1" (2),
-    /// "color" (4). Not for loaded meshes, which bring their own.
-    public void SetAttribute(string name, float[] values, int dimension) {
-        if (madeWith == 0 || values.Length != dimension * madeWith) throw new OptimaException(name + ": needs " + dimension + " numbers for each of the vertices the mesh was made with");
-        Check(optima_mesh_set_vertex_attribute(Live, Utf8(name), (uint)dimension, values));
-    }
+    /// "color" (4). Only before the first Run, and not for loaded meshes, which bring their own.
+    public void SetAttribute(string name, float[] values, int dimension) =>
+        Check(optima_mesh_set_vertex_attribute(Live, Utf8(name), (uint)dimension, values, (UIntPtr)values.Length));
 
     /// One material number per triangle, as submeshes.
-    public void SetMaterials(uint[] materials) {
-        if (materials.Length != TriangleCount) throw new OptimaException(materials.Length + " materials for " + TriangleCount + " triangles");
-        Check(optima_mesh_set_materials(Live, materials));
-    }
+    public void SetMaterials(uint[] materials) => Check(optima_mesh_set_materials(Live, materials, (UIntPtr)materials.Length));
 
     /// Runs pipeline stages, given as JSON, on the mesh, which becomes the result. Returns the report as JSON.
     public string Run(string stagesJson) {
@@ -93,13 +86,13 @@ public sealed class Mesh : IDisposable {
 
     public float[] Positions() {
         var values = new float[3 * VertexCount];
-        Check(optima_mesh_get_positions(Live, values));
+        Check(optima_mesh_get_positions(Live, values, (UIntPtr)values.Length));
         return values;
     }
 
     public uint[] Indices() {
         var values = new uint[3 * TriangleCount];
-        Check(optima_mesh_get_indices(Live, values));
+        Check(optima_mesh_get_indices(Live, values, (UIntPtr)values.Length));
         return values;
     }
 
@@ -108,13 +101,13 @@ public sealed class Mesh : IDisposable {
         uint dimension = optima_mesh_attribute_dimension(Live, Utf8(name));
         if (dimension == 0) return null;
         var values = new float[dimension * VertexCount];
-        Check(optima_mesh_get_vertex_attribute(Live, Utf8(name), values));
+        Check(optima_mesh_get_vertex_attribute(Live, Utf8(name), values, (UIntPtr)values.Length));
         return values;
     }
 
     public uint[] Materials() {
         var values = new uint[TriangleCount];
-        Check(optima_mesh_get_materials(Live, values));
+        Check(optima_mesh_get_materials(Live, values, (UIntPtr)values.Length));
         return values;
     }
 

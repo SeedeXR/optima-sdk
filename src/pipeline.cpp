@@ -25,10 +25,6 @@ std::string resolvePath(const std::string& baseDir, const std::string& p) {
 
 PipelineRunResult runPipeline(const Json& spec, const std::string& baseDir) {
     PipelineRunResult res{};
-    if (!spec.isObject()) {
-        res.error = "pipeline specification must be a JSON object";
-        return res;
-    }
     const std::string empty;
     const std::string inputPath = resolvePath(baseDir, spec.getString("input", empty));
     if (inputPath.empty()) {

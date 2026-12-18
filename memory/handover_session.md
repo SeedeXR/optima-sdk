@@ -7,6 +7,13 @@ decisions with reasons, findings, open, next.
 
 ## Session 2026-12-17, 09:57:20 to open
 
+**Resume here (2026-12-18).** Helper scripts live in the session scratchpad and vanish with it: the gate is
+`scripts/verify.sh` plus recording changed hashes in `tests/cli_test.cmake`; GCC 13 runs in Docker (start Docker
+first); the four tools are checked with `examples/blender_roundtrip.py` and `examples/dcc/` (see its README). CI runs
+on `main` only; start it on a branch with `gh workflow run ci.yml --ref <branch>`. Left in `todo.md`: occlusion
+meshes, billboards and impostors; cluster LOD; parallel collapses (R5); interval proofs (R7); distributed runs; V9 and
+V10 need other machines; D6 needs the owner.
+
 **Goal.** Owner: "proceed with other todo items ... keep building until you exhaust". One item per branch.
 Items in `todo.md` are approved, including those that change output bytes; each change is marked in
 `CHANGELOG.md`.
@@ -36,6 +43,11 @@ Items in `todo.md` are approved, including those that change output bytes; each 
 | 21:13:09 | R4: occlusion rays on nodes of four boxes, made for that bake only, so that no other output and no other memory changes. `raycast` with a limit misses a flat surface exactly at the limit; left as it is, `OcclusionQuery` counts it |
 | 22:30:43 | JPEG reader (`src/jpeg.cpp`), needed before materials can be combined: most textures are JPEG. Compared with `djpeg -dct int`: 798 files identical here and 4,332 of 4,384 in the review; the other 52 have no fine passes, and djpeg smooths those |
 | 23:29:01 | Materials combine into one set of textures. Compared in Blender with ten materials, also after reduction and remeshing: the difference is below the noise of the renderer. Blender clears an image when its colour space changes after the pixels were set: a first test with black textures proved nothing |
+| 2026-12-18 00:59 | Combined materials pushed after two reviews: thin walls, black backs of sheets, blur and aliasing of stretched textures, facets of normal maps (tangents blended as engines do), hostile numbers |
+| 2026-12-18 02:58 | `repair --remove-hidden <rays>`: what no viewer outside can see. Sampling alone missed what shows through windows and deep in pipes; neighbours now try the viewer of a seen neighbour, so visibility spreads along the surface. Lamps inside a closed housing lose shadows (documented) |
+| 2026-12-18 03:45 | OpenEXR read and written; `--displacement x.exr` holds distances. The review found a 4 KB file that allocated 8 GB, refused now |
+| 2026-12-18 11:20 | `merge` of several files; glTF primitives that share vertices read only those they use (a ten-material file had ten times its vertices) |
+| 2026-12-18 12:10 | `liboptima_c` with Python and C# bindings, tested in the Python of Blender, Maya and Unreal and in Unity. On branch `c-bindings`, CI started on the branch by hand, review running |
 
 ---
 

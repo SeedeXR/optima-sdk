@@ -300,8 +300,21 @@ endif()
 # liboptima_c (.so, .dylib, optima_c.dll): include/optima/optima_c.h for Python, .NET and other languages.
 option(OPTIMA_BUILD_C_LIBRARY "Build the shared library with the C interface" ON)
 if(OPTIMA_BUILD_C_LIBRARY)
-    add_library(optima_c SHARED src/capi.cpp)
-    target_link_libraries(optima_c PRIVATE optima)
+    if(OPTIMA_USE_LEAN)
+        # The prebuilt Lean runtime cannot go into a shared library on Linux. This one takes the sources and settings of
+        # optima without it and uses the native queue, which keeps the same order (tests/test_queue.cpp).
+        set(optima_lean_names "lean|Lean|libInit|libcadical|libuv|libgmp")
+        add_library(optima_c SHARED src/capi.cpp $<TARGET_PROPERTY:optima,SOURCES>)
+        target_include_directories(optima_c PRIVATE $<TARGET_PROPERTY:optima,INCLUDE_DIRECTORIES>)
+        target_compile_options(optima_c PRIVATE $<TARGET_PROPERTY:optima,COMPILE_OPTIONS>)
+        target_compile_definitions(optima_c PRIVATE
+            $<FILTER:$<TARGET_PROPERTY:optima,COMPILE_DEFINITIONS>,EXCLUDE,OPTIMA_HAVE_LEAN|OPTIMA_PROOF_ID>)
+        target_link_libraries(optima_c PRIVATE $<FILTER:$<TARGET_PROPERTY:optima,LINK_LIBRARIES>,EXCLUDE,${optima_lean_names}>)
+        target_compile_features(optima_c PRIVATE cxx_std_20)
+    else()
+        add_library(optima_c SHARED src/capi.cpp)
+        target_link_libraries(optima_c PRIVATE optima)
+    endif()
     target_compile_definitions(optima_c PRIVATE OPTIMA_C_BUILD)
     # Only the C functions are exported; on Windows those marked in the header.
     if(APPLE)

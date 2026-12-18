@@ -17,6 +17,7 @@ import array
 import ctypes
 import ctypes.util
 import json
+import numbers
 import os
 import sys
 
@@ -41,7 +42,7 @@ def _library():
 
 
 _lib = _library()
-_P, _F, _U = ctypes.c_void_p, ctypes.POINTER(ctypes.c_float), ctypes.POINTER(ctypes.c_uint32)
+_P, _F, _U, _N = ctypes.c_void_p, ctypes.POINTER(ctypes.c_float), ctypes.POINTER(ctypes.c_uint32), ctypes.c_size_t
 for _name, _result, _arguments in [
     ("optima_version", ctypes.c_char_p, []),
     ("optima_last_error", ctypes.c_char_p, []),
@@ -50,16 +51,16 @@ for _name, _result, _arguments in [
     ("optima_mesh_load", _P, [ctypes.c_char_p]),
     ("optima_mesh_destroy", None, [_P]),
     ("optima_mesh_save", ctypes.c_int, [_P, ctypes.c_char_p]),
-    ("optima_mesh_set_vertex_attribute", ctypes.c_int, [_P, ctypes.c_char_p, ctypes.c_uint32, _F]),
-    ("optima_mesh_set_materials", ctypes.c_int, [_P, _U]),
+    ("optima_mesh_set_vertex_attribute", ctypes.c_int, [_P, ctypes.c_char_p, ctypes.c_uint32, _F, _N]),
+    ("optima_mesh_set_materials", ctypes.c_int, [_P, _U, _N]),
     ("optima_mesh_run", ctypes.c_int, [_P, ctypes.c_char_p, ctypes.POINTER(_P)]),
     ("optima_mesh_vertex_count", ctypes.c_uint32, [_P]),
     ("optima_mesh_index_count", ctypes.c_uint32, [_P]),
     ("optima_mesh_attribute_dimension", ctypes.c_uint32, [_P, ctypes.c_char_p]),
-    ("optima_mesh_get_positions", ctypes.c_int, [_P, _F]),
-    ("optima_mesh_get_indices", ctypes.c_int, [_P, _U]),
-    ("optima_mesh_get_vertex_attribute", ctypes.c_int, [_P, ctypes.c_char_p, _F]),
-    ("optima_mesh_get_materials", ctypes.c_int, [_P, _U]),
+    ("optima_mesh_get_positions", ctypes.c_int, [_P, _F, _N]),
+    ("optima_mesh_get_indices", ctypes.c_int, [_P, _U, _N]),
+    ("optima_mesh_get_vertex_attribute", ctypes.c_int, [_P, ctypes.c_char_p, _F, _N]),
+    ("optima_mesh_get_materials", ctypes.c_int, [_P, _U, _N]),
 ]:
     getattr(_lib, _name).restype = _result
     getattr(_lib, _name).argtypes = _arguments
@@ -72,7 +73,7 @@ def version():
 def _flat(values, kind):
     out = array.array(kind)
     for v in values:
-        if isinstance(v, (int, float)):
+        if isinstance(v, numbers.Number):  # also those of numpy
             out.append(v)
         else:
             out.extend(v)
@@ -93,7 +94,6 @@ class Mesh:
 
     def __init__(self, positions, indices):
         p, i = _flat(positions, "f"), _flat(indices, "I")
-        self._vertices = len(p) // 3  # attributes are given for these
         self._handle = _lib.optima_mesh_create(_pointer(p, "f"), len(p) // 3, _pointer(i, "I"), len(i))
         if not self._handle:
             raise OptimaError(_lib.optima_last_error().decode())
@@ -116,19 +116,14 @@ class Mesh:
 
     def set_attribute(self, name, values, dimension):
         """One value of `dimension` numbers for each vertex the mesh was made with: "normal" (3), "uv" and "uv1" (2),
-        "color" (4). Not for loaded meshes, which bring their own."""
+        "color" (4). Only before the first run, and not for loaded meshes, which bring their own."""
         v = _flat(values, "f")
-        expected = getattr(self, "_vertices", None)
-        if expected is None or len(v) != dimension * expected:
-            raise OptimaError(f"{name}: needs {dimension} numbers for each of the vertices the mesh was made with")
-        _check(_lib.optima_mesh_set_vertex_attribute(self._handle, name.encode(), dimension, _pointer(v, "f")))
+        _check(_lib.optima_mesh_set_vertex_attribute(self._handle, name.encode(), dimension, _pointer(v, "f"), len(v)))
 
     def set_materials(self, materials):
         """One material number per triangle."""
         m = _flat(materials, "I")
-        if len(m) != self.triangle_count():
-            raise OptimaError(f"{len(m)} materials for {self.triangle_count()} triangles")
-        _check(_lib.optima_mesh_set_materials(self._handle, _pointer(m, "I")))
+        _check(_lib.optima_mesh_set_materials(self._handle, _pointer(m, "I"), len(m)))
 
     def run(self, stages):
         """Runs pipeline stages, a dict or JSON text, on the mesh, which becomes the result. Returns the report."""
@@ -148,12 +143,12 @@ class Mesh:
 
     def positions(self):
         out = array.array("f", bytes(4 * 3 * self.vertex_count()))
-        _check(_lib.optima_mesh_get_positions(self._handle, _pointer(out, "f")))
+        _check(_lib.optima_mesh_get_positions(self._handle, _pointer(out, "f"), len(out)))
         return out
 
     def indices(self):
         out = array.array("I", bytes(4 * 3 * self.triangle_count()))
-        _check(_lib.optima_mesh_get_indices(self._handle, _pointer(out, "I")))
+        _check(_lib.optima_mesh_get_indices(self._handle, _pointer(out, "I"), len(out)))
         return out
 
     def attribute(self, name):
@@ -162,10 +157,10 @@ class Mesh:
         if not dimension:
             return None
         out = array.array("f", bytes(4 * dimension * self.vertex_count()))
-        _check(_lib.optima_mesh_get_vertex_attribute(self._handle, name.encode(), _pointer(out, "f")))
+        _check(_lib.optima_mesh_get_vertex_attribute(self._handle, name.encode(), _pointer(out, "f"), len(out)))
         return out
 
     def materials(self):
         out = array.array("I", bytes(4 * self.triangle_count()))
-        _check(_lib.optima_mesh_get_materials(self._handle, _pointer(out, "I")))
+        _check(_lib.optima_mesh_get_materials(self._handle, _pointer(out, "I"), len(out)))
         return out

@@ -46,6 +46,16 @@ class Binding(unittest.TestCase):
             x = sum(p[3 * i[3 * k + c]] for c in range(3)) / 3
             self.assertEqual(m[k], int(x >= 0.5))
 
+    def test_numpy_arrays(self):
+        try:
+            import numpy
+        except ImportError:
+            self.skipTest("no numpy")
+        positions, _, indices, _ = sheet(8)
+        mesh = optima.Mesh(numpy.array(positions, dtype=numpy.float32).ravel(), numpy.array(indices, dtype=numpy.uint32))
+        self.assertEqual(mesh.triangle_count(), 128)
+        self.assertEqual(numpy.frombuffer(mesh.positions(), dtype=numpy.float32).reshape(-1, 3).shape[1], 3)
+
     def test_files_and_errors(self):
         positions, _, indices, _ = sheet(8)
         mesh = optima.Mesh(positions, indices)
@@ -61,6 +71,9 @@ class Binding(unittest.TestCase):
             optima.Mesh(positions, [0, 1, 999])
         with self.assertRaises(optima.OptimaError):
             mesh.set_attribute("uv", [0, 0], 2)
+        mesh.run({"stages": [{"type": "simplify", "triangleRatio": 0.5}]})
+        with self.assertRaisesRegex(optima.OptimaError, "before it is run"):  # its vertices are others now
+            mesh.set_attribute("uv", [0, 0] * 81, 2)
 
 
 if __name__ == "__main__":

@@ -5,7 +5,10 @@
  * function interface. A mesh is a handle; it is filled from arrays or a file, changed by the stages of a pipeline,
  * given as JSON exactly as in a pipeline file (see the manual, PIPELINE FILES), and read back as arrays or written to a
  * file. Functions that can fail return 0 on success and set a message that optima_last_error() returns, for the thread
- * that called them. Strings that optima returns are freed with optima_free. */
+ * that called them. Strings that optima returns are freed with optima_free. Every array comes with the number of its
+ * elements, which must be what the mesh needs at that moment. Paths are given as the C library opens them: UTF-8 on
+ * macOS and Linux, the code page of the system on Windows. A mesh may be read from several threads; changing it needs
+ * the only reference. */
 #ifndef OPTIMA_C_H
 #define OPTIMA_C_H
 
@@ -42,28 +45,30 @@ OPTIMA_C_API void optima_mesh_destroy(optima_mesh* mesh);
 /* Writes the mesh with its materials; the extension decides the format. */
 OPTIMA_C_API int optima_mesh_save(const optima_mesh* mesh, const char* path);
 
-/* One value of `dimension` floats per vertex, as engines keep them: "normal" (3), "uv" and "uv1" (2), "color" (4).
- * Stored per corner of each triangle, so that a later reduction can keep seams. */
-OPTIMA_C_API int optima_mesh_set_vertex_attribute(optima_mesh* mesh, const char* name, uint32_t dimension, const float* values);
-/* One material number per triangle, as the submeshes of an engine. */
-OPTIMA_C_API int optima_mesh_set_materials(optima_mesh* mesh, const uint32_t* materials);
+/* One value of `dimension` floats for each vertex given to optima_mesh_create: "normal" (3), "uv" and "uv1" (2), "color"
+ * (4); `count` is dimension times that number. Stored per corner of each triangle, so that a later reduction can keep
+ * seams. Only before the first optima_mesh_run, and not for loaded meshes, which bring their own. */
+OPTIMA_C_API int optima_mesh_set_vertex_attribute(optima_mesh* mesh, const char* name, uint32_t dimension, const float* values, size_t count);
+/* One material number per triangle, as the submeshes of an engine; numbers below the triangle count or 1024. */
+OPTIMA_C_API int optima_mesh_set_materials(optima_mesh* mesh, const uint32_t* materials, size_t count);
 
 /* Runs pipeline stages on the mesh: `stages_json` is an object with "stages" and optionally "output", as in a pipeline
- * file without "input". The mesh becomes the result; a JSON report is returned in `report` (free it) if not NULL.
- * Bake stages bake from the mesh as it was before the stages. */
+ * file; "input" and "weldOnLoad" are not read. The mesh becomes the result; a JSON report is returned in `report`
+ * (free it) if not NULL. Bake stages bake from the mesh as it was before the stages. */
 OPTIMA_C_API int optima_mesh_run(optima_mesh* mesh, const char* stages_json, char** report);
 
 /* The mesh as engines take it: vertices split where an attribute differs between the corners that share them. The
- * counts describe the arrays that the functions below fill; they change only when the mesh does. */
+ * counts describe the arrays that the functions below fill, whose `count` must be 3 x vertices for positions, the index
+ * count, dimension x vertices for an attribute and index count / 3 for materials. They change only when the mesh does. */
 OPTIMA_C_API uint32_t optima_mesh_vertex_count(optima_mesh* mesh);
 OPTIMA_C_API uint32_t optima_mesh_index_count(optima_mesh* mesh);
 /* The dimension of a vertex attribute, 0 if the mesh has none of that name. */
 OPTIMA_C_API uint32_t optima_mesh_attribute_dimension(optima_mesh* mesh, const char* name);
-OPTIMA_C_API int optima_mesh_get_positions(optima_mesh* mesh, float* positions);
-OPTIMA_C_API int optima_mesh_get_indices(optima_mesh* mesh, uint32_t* indices);
-OPTIMA_C_API int optima_mesh_get_vertex_attribute(optima_mesh* mesh, const char* name, float* values);
+OPTIMA_C_API int optima_mesh_get_positions(optima_mesh* mesh, float* positions, size_t count);
+OPTIMA_C_API int optima_mesh_get_indices(optima_mesh* mesh, uint32_t* indices, size_t count);
+OPTIMA_C_API int optima_mesh_get_vertex_attribute(optima_mesh* mesh, const char* name, float* values, size_t count);
 /* One material number per triangle; all 0 if the mesh has none. */
-OPTIMA_C_API int optima_mesh_get_materials(optima_mesh* mesh, uint32_t* materials);
+OPTIMA_C_API int optima_mesh_get_materials(optima_mesh* mesh, uint32_t* materials, size_t count);
 
 #ifdef __cplusplus
 }

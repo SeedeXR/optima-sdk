@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <thread>
 #include <string>
 #include <vector>
 
@@ -39,9 +40,14 @@ OPTIMA_TEST(capi, arrays_in_stages_arrays_out) {
     const Sheet sheet(40);
     optima_mesh* mesh = optima_mesh_create(sheet.positions.data(), uint32_t(sheet.positions.size() / 3), sheet.indices.data(), uint32_t(sheet.indices.size()));
     CHECK(mesh != nullptr);
-    CHECK_EQ(optima_mesh_set_vertex_attribute(mesh, "normal", 3, sheet.normals.data()), 0);
-    CHECK_EQ(optima_mesh_set_vertex_attribute(mesh, "uv", 2, sheet.uvs.data()), 0);
-    CHECK_EQ(optima_mesh_set_materials(mesh, sheet.materials.data()), 0);
+    CHECK_EQ(optima_mesh_set_vertex_attribute(mesh, "normal", 3, sheet.normals.data(), sheet.normals.size()), 0);
+    CHECK_EQ(optima_mesh_set_vertex_attribute(mesh, "uv", 2, sheet.uvs.data(), sheet.uvs.size()), 0);
+    CHECK(optima_mesh_set_vertex_attribute(mesh, "uv", 2, sheet.uvs.data(), sheet.uvs.size() - 2) != 0);
+    std::vector<uint32_t> huge = sheet.materials;
+    huge[7] = 30000000;  // a number that would make as many materials
+    CHECK(optima_mesh_set_materials(mesh, huge.data(), huge.size()) != 0);
+    CHECK_EQ(optima_mesh_set_materials(mesh, sheet.materials.data(), sheet.materials.size()), 0);
+    std::vector<float> before(size_t(optima_mesh_vertex_count(mesh)) * 3);  // sized for the mesh as it is now
     CHECK_EQ(optima_mesh_vertex_count(mesh), 41u * 41u);  // nothing differs between corners yet
     CHECK_EQ(optima_mesh_index_count(mesh), uint32_t(sheet.indices.size()));
 
@@ -56,11 +62,20 @@ OPTIMA_TEST(capi, arrays_in_stages_arrays_out) {
     std::vector<uint32_t> indices(count), materials(count / 3);
     CHECK_EQ(optima_mesh_attribute_dimension(mesh, "uv"), 2u);
     CHECK_EQ(optima_mesh_attribute_dimension(mesh, "color"), 0u);
-    CHECK_EQ(optima_mesh_get_positions(mesh, positions.data()), 0);
-    CHECK_EQ(optima_mesh_get_indices(mesh, indices.data()), 0);
-    CHECK_EQ(optima_mesh_get_vertex_attribute(mesh, "uv", uvs.data()), 0);
-    CHECK_EQ(optima_mesh_get_vertex_attribute(mesh, "normal", normals.data()), 0);
-    CHECK_EQ(optima_mesh_get_materials(mesh, materials.data()), 0);
+    CHECK(optima_mesh_get_positions(mesh, before.data(), before.size()) != 0);  // the mesh changed since
+    CHECK(std::string(optima_last_error()).find("needed") != std::string::npos);
+    // Several threads may read one mesh.
+    std::vector<std::thread> readers;
+    std::vector<std::vector<float>> seen(4, std::vector<float>(positions.size()));
+    for (auto& s : seen) readers.emplace_back([&mesh, &s] { optima_mesh_get_positions(mesh, s.data(), s.size()); });
+    for (std::thread& t : readers) t.join();
+    CHECK_EQ(optima_mesh_get_positions(mesh, positions.data(), positions.size()), 0);
+    for (const auto& s : seen) CHECK(s == positions);
+    CHECK_EQ(optima_mesh_get_indices(mesh, indices.data(), indices.size()), 0);
+    CHECK_EQ(optima_mesh_get_vertex_attribute(mesh, "uv", uvs.data(), uvs.size()), 0);
+    CHECK_EQ(optima_mesh_get_vertex_attribute(mesh, "normal", normals.data(), normals.size()), 0);
+    CHECK_EQ(optima_mesh_get_materials(mesh, materials.data(), materials.size()), 0);
+    CHECK(optima_mesh_set_vertex_attribute(mesh, "uv", 2, sheet.uvs.data(), sheet.uvs.size()) != 0);  // its vertices are others now
     // Every vertex is used, texture coordinates still follow the positions, and both materials are kept where they were.
     std::vector<uint8_t> used(vertices, 0);
     for (uint32_t i : indices) used[i] = i < vertices;
@@ -90,7 +105,7 @@ OPTIMA_TEST(capi, arrays_in_stages_arrays_out) {
     CHECK(optima_mesh_run(mesh, R"({"stages": [{"type": "fly"}]})", nullptr) != 0);
     CHECK(std::string(optima_last_error()).find("fly") != std::string::npos);
     CHECK(optima_mesh_run(mesh, "{not json", nullptr) != 0);
-    CHECK(optima_mesh_set_vertex_attribute(mesh, "uv", 0, uvs.data()) != 0);
+    CHECK(optima_mesh_set_vertex_attribute(mesh, "uv", 0, uvs.data(), 0) != 0);
     const uint32_t bad[3] = {0, 1, 7};
     CHECK(optima_mesh_create(sheet.positions.data(), 3, bad, 3) == nullptr);
     optima_mesh_destroy(mesh);
