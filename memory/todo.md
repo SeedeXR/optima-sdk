@@ -74,7 +74,11 @@ None was requested; listed so that the distance to large commercial tools is kno
     cubes saw something else. Unseen triangles now try the views of nearby parts seen from their side: none (2026-12-18)
   - Small parts close to walls lost some: of 679,000 rays through a slit into a box of 300 x 300 quads per face with
     3,000 cubes of 8 mm near its walls, 1,149 met something else. A line through a point beside a 7 mm slit misses it;
-    unseen triangles now aim first through where the way of a nearby part leaves the bounding box: none (2026-12-19)
+    after the nearby part's viewer, unseen triangles now aim through where its line of sight leaves the bounding box:
+    none (2026-12-19)
+  - Mostly hidden models: on a closed box of 150 x 150 quads per face with 20,000 hidden cubes, the search for nearby
+    visible parts spends 4 to 7 s on 240,000 triangles and finds none. A quicker way to tell that a part has no donor
+    seen from its side would save that
 - [x] Occlusion meshes (`occluder`, `makeOccluder`, 2026-12-18)
 - [x] Billboards (`billboard`, `bakeBillboards`, 2026-12-18), the colour darkened by the sky each point sees
 - [x] Hidden removal keeps leaves of which only the tip shows (2026-12-18): their corners are tried last.

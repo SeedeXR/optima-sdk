@@ -749,7 +749,7 @@ OPTIMA_TEST(pipeline, hidden_removal_keeps_small_parts_near_walls_seen_through_a
         CHECK(m.append(cube));
     }
     Mesh less = m;
-    removeHiddenTriangles(less);
+    CHECK(removeHiddenTriangles(less) > 0);
     MeshQuery before, after;
     before.build(m);
     after.build(less);

@@ -98,9 +98,10 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
   only to joined triangles: of 378,000 rays through a 1 cm slit into a room of 600 small cubes, 920 met something else
   afterwards. Unseen triangles now try lines through the openings that nearby parts are seen through, from the side
   they are on; in that room none is lost. A model of a million triangles comes out the same in the same time; a closed
-  box of 2 million triangles with 20,000 small parts inside takes about 10% longer. They aim first through where the way of the
-  nearby part leaves the bounding box, the opening in the outside: in a box of 300 x 300 quads per face with 3,000
-  cubes of 8 mm near its walls, 1,149 of 679,000 rays through a 7 mm slit met something else, now none.
+  box of 2 million triangles with 20,000 small parts inside takes about 10% longer. After the nearby part's viewer itself
+  they aim through where its line of sight leaves the bounding box, where an opening in a face of the box lies: in a box
+  of 300 x 300 quads per face with 3,000 cubes of 8 mm near its walls, 1,149 of 679,000 rays through a 7 mm slit met
+  something else, now none.
 - `repair --remove-hidden` removed a leaf that crosses a trunk with only its tip outside, as all the points it was tried
   from lay inside. The corners of what is still unseen are tried last, with up to 16 rays each way, and nothing spreads
   from them: a model of a million triangles comes out the same. Where most is hidden the sampling takes up to an eighth
