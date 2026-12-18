@@ -28,6 +28,7 @@ optima bake high.glb low_uv.glb --size 2048 --normal n.png --ao ao.png  # the lo
 optima bake high.glb low_uv.glb --size 2048 -o low_textured.glb       # all its materials as one
 optima lod high.glb --ratios 0.5,0.25,0.1 --prefix high               # a chain of LODs
 optima remesh scan.glb -o proxy.glb --on-screen-size 128              # one closed proxy surface
+optima merge chair.glb table.glb lamp.fbx -o room.glb                 # several files into one
 optima pipeline examples/pipeline_suzanne.json                        # several steps from a file
 ```
 

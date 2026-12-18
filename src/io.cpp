@@ -2062,6 +2062,83 @@ bool decodeMesh(MeshFormat fmt, const uint8_t* data, size_t size, const MeshLoad
 
 }  // namespace
 
+void GltfAppearance::append(const GltfAppearance& other) {
+    const double textureBase = double(textures.items.size()), samplerBase = double(samplers.items.size()), imageBase = double(images.size());
+    auto shift = [](Json& j, const char* name, double by) {
+        for (auto& [key, value] : j.members) if (key == name && value.isNumber()) value.number += by;
+    };
+    for (Json material : other.materials.items) {
+        forEachObject(material, [&](Json& j) {
+            for (auto& [name, value] : j.members) {
+                if (name.size() >= 7 && name.compare(name.size() - 7, 7, "Texture") == 0 && value.isObject()) shift(value, "index", textureBase);
+            }
+        });
+        materials.push(std::move(material));
+    }
+    for (Json texture : other.textures.items) {
+        shift(texture, "source", imageBase);
+        shift(texture, "sampler", samplerBase);
+        for (auto& [key, extensions] : texture.members) {
+            if (key == "extensions") for (auto& entry : extensions.members) shift(entry.second, "source", imageBase);  // other image formats
+        }
+        textures.push(std::move(texture));
+    }
+    for (const Json& sampler : other.samplers.items) samplers.push(sampler);
+    for (Image image : other.images) {  // equal images of different files are kept once, as within one
+        for (const Image& have : images) {
+            if (image.bytes && have.bytes && *have.bytes == *image.bytes) { image.bytes = have.bytes; break; }
+        }
+        images.push_back(std::move(image));
+    }
+    requiredExtensions.insert(requiredExtensions.end(), other.requiredExtensions.begin(), other.requiredExtensions.end());  // looked up by name
+}
+
+bool appendModel(Mesh& to, MeshLoadInfo& toInfo, const Mesh& from, const MeshLoadInfo& fromInfo) {
+    // How many materials each side has: named, in the document, or used.
+    auto countOf = [](const Mesh& m, const MeshLoadInfo& info) {
+        size_t n = std::max(info.materials.size(), info.appearance ? info.appearance->materials.items.size() : 0);
+        for (uint32_t id : m.materials) n = std::max(n, size_t(id) + 1);
+        return std::max<size_t>(n, m.empty() ? 0 : 1);
+    };
+    const size_t before = countOf(to, toInfo), added = countOf(from, fromInfo);
+    // What one side lacks: computed normals and white colours (appendPart), not zeros.
+    const bool toHasUvs = to.findAttribute(attr::kUv) >= 0;
+    Mesh other = from;
+    for (Mesh* side : {&to, &other}) {
+        const Mesh& opposite = side == &to ? from : to;
+        if (!side->empty() && opposite.findAttribute(attr::kNormal) >= 0 && side->findAttribute(attr::kNormal) < 0) computeNormals(*side);
+    }
+    if (other.materials.size() != other.triangleCount()) other.materials.assign(other.triangleCount(), 0);
+    for (uint32_t& id : other.materials) id += uint32_t(before);
+    if (!appendPart(to, other)) return false;
+
+    // Names and documents of both, one entry for every material.
+    auto plain = [](const MeshLoadInfo& info, size_t first, size_t count) {
+        GltfAppearance look;
+        look.materials = Json::array();
+        look.textures = look.samplers = Json::array();
+        for (size_t i = first; i < count; ++i) {
+            Json material = Json::object();
+            if (i < info.materials.size() && !info.materials[i].empty()) material.set("name", Json::string(info.materials[i]));
+            look.materials.push(std::move(material));
+        }
+        return look;
+    };
+    if (toInfo.appearance || fromInfo.appearance) {
+        auto joined = std::make_shared<GltfAppearance>(toInfo.appearance ? *toInfo.appearance : plain(toInfo, 0, before));
+        joined->append(plain(toInfo, joined->materials.items.size(), before));
+        GltfAppearance next = fromInfo.appearance ? *fromInfo.appearance : plain(fromInfo, 0, added);
+        next.append(plain(fromInfo, next.materials.items.size(), added));
+        if (!to.empty() && !toHasUvs) joined->removeTextures();  // alone, the writer would leave them out
+        if (!from.empty() && from.findAttribute(attr::kUv) < 0) next.removeTextures();
+        joined->append(next);
+        toInfo.appearance = std::move(joined);
+    }
+    toInfo.materials.resize(before);
+    for (size_t i = 0; i < added; ++i) toInfo.materials.push_back(i < fromInfo.materials.size() ? fromInfo.materials[i] : std::string());
+    return true;
+}
+
 bool GltfAppearance::removeTextures() {
     const bool lost = std::any_of(images.begin(), images.end(), [](const Image& i) { return i.bytes != nullptr; });
     dropTextures(materials, [](const Json&) { return true; });

@@ -79,6 +79,8 @@ struct GltfAppearance {
     std::vector<std::string> requiredExtensions;  ///< without which the document cannot be shown
 
     bool empty() const { return materials.items.empty(); }
+    /// Adds the materials of another document after these, with their textures, samplers and images.
+    void append(const GltfAppearance& other);
     /// Leaves out everything that needs texture coordinates, and what only the textures kept in check: a glow or a coat
     /// that a texture masked would cover everything. For meshes that got new coordinates, on which the old images would
     /// land anywhere. Returns whether there were any images.
@@ -90,6 +92,11 @@ struct MeshLoadInfo {
     std::shared_ptr<GltfAppearance> appearance;  ///< glTF only; pass it on in MeshSaveOptions to keep it
     std::vector<std::string> warnings;
 };
+
+/// Adds `from` and its materials to `to`, as one file: its material numbers come after those of `to`. Vertex colours
+/// that one side lacks are white there, and normals that one side lacks are computed there. Materials of files other than
+/// glTF become plain ones of their name. Returns false when an attribute has another size on each side.
+bool appendModel(Mesh& to, MeshLoadInfo& toInfo, const Mesh& from, const MeshLoadInfo& fromInfo);
 
 struct MeshLoadOptions {
     std::string pathHint;                 ///< file name/extension hint when content is ambiguous

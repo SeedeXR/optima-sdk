@@ -335,6 +335,14 @@ Output format.
 The default is
 .Pa .glb .
 .El
+.It Cm merge Ar mesh mesh ... Fl o Ar out
+Join several files into one, as they lie, each with its materials: those of glTF
+and FBX files with their settings, textures and images, those of other files as
+plain materials of their name.
+Vertex colours that a file lacks are white, normals that it lacks are computed.
+Reduce, unwrap and bake the result like any other mesh; with
+.Cm bake Fl o
+all its materials become one set of textures.
 .It Cm pipeline Ar spec.json
 Run several stages on one mesh; see
 .Sx PIPELINE FILES .

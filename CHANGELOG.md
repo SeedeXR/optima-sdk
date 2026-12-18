@@ -23,6 +23,9 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
   16-bit steps of a scale; the other bakes can be written to `.exr` as well. Blender, Maya, Unity and Unreal read them,
   Unity and Unreal as HDR textures. A head reduced to 3% and displaced in Blender came as close to the original as with
   the PNG (mean distance 0.0063 down to 0.00048), without a scale to carry over.
+- `merge <in> <in> ... -o <out>` joins several files into one, each with its materials, textures and images; colours and
+  normals that a file lacks are white and computed (`appendModel`, `GltfAppearance::append`). With `atlas` and `bake -o`
+  after it, a set of models becomes one mesh with one set of textures.
 
 ### Changed
 

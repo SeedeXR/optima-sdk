@@ -515,6 +515,84 @@ OPTIMA_TEST(io, gltf_parts_without_colours_are_white) {
     }
 }
 
+// Several files into one: each keeps its materials, textures and images; colours and normals that one side lacks are
+// white and computed, not black and zero.
+OPTIMA_TEST(io, models_join_with_their_materials) {
+    auto load = [](const std::string& text, const char* name) {
+        std::pair<Mesh, MeshLoadInfo> model;
+        MeshLoadOptions options;
+        options.pathHint = name;
+        std::string error;
+        CHECK_MSG(loadMesh(reinterpret_cast<const uint8_t*>(text.data()), text.size(), options, model.first, model.second, error), error);
+        return model;
+    };
+    const std::string red = kPng + "red", blue = kPng + "blue";
+    auto [all, info] = load(triangleGltf(R"("materials": [{"name": "paint", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}],
+      "textures": [{"source": 0, "sampler": 0}], "samplers": [{"wrapS": 33071}], "images": [)" + dataUri(red) + "]", R"("POSITION": 0, "TEXCOORD_0": 1, "COLOR_0": 2)"), "a.gltf");
+    const auto [second, secondInfo] = load(triangleGltf(R"("materials": [{"name": "glass", "alphaMode": "BLEND", "normalTexture": {"index": 0},
+      "extensions": {"KHR_materials_clearcoat": {"clearcoatTexture": {"index": 1}}}}],
+      "textures": [{"source": 1}, {"source": 0, "sampler": 0}], "samplers": [{"wrapT": 33648}], "images": [)" + dataUri(red) + "," + dataUri(blue) + "]",
+      R"("POSITION": 0, "TEXCOORD_0": 1, "NORMAL": 2)"), "b.gltf");
+    const auto [third, thirdInfo] = load("v 0 0 2\nv 1 0 2\nv 0 1 2\nusemtl rubber\nf 1 2 3\n", "c.obj");
+    CHECK(appendModel(all, info, second, secondInfo));
+    CHECK(appendModel(all, info, third, thirdInfo));
+
+    CHECK_EQ(all.triangleCount(), 3u);
+    CHECK(all.materials == std::vector<uint32_t>({0, 1, 2}));
+    CHECK(info.materials == std::vector<std::string>({"paint", "glass", "rubber"}));
+    const GltfAppearance& look = *info.appearance;
+    CHECK_EQ(look.materials.items.size(), size_t(3));
+    CHECK(look.materials.items[2].getString("name", "") == "rubber");
+    auto imageOf = [&](const Json& reference) {
+        const Json& texture = look.textures.items[size_t(reference.getNumber("index", -1))];
+        return std::string(look.images[size_t(texture.getNumber("source", -1))].bytes->begin(), look.images[size_t(texture.getNumber("source", -1))].bytes->end());
+    };
+    auto samplerOf = [&](const Json& reference) { return look.samplers.items[size_t(look.textures.items[size_t(reference.getNumber("index", -1))].getNumber("sampler", -1))]; };
+    const Json& glass = look.materials.items[1];
+    CHECK(imageOf(*look.materials.items[0].find("pbrMetallicRoughness")->find("baseColorTexture")) == red);
+    CHECK(imageOf(*glass.find("normalTexture")) == blue);
+    const Json& coat = *glass.find("extensions")->find("KHR_materials_clearcoat")->find("clearcoatTexture");
+    CHECK(imageOf(coat) == red);
+    CHECK_EQ(samplerOf(coat).getNumber("wrapT", 0), 33648.0);
+    CHECK_EQ(samplerOf(*look.materials.items[0].find("pbrMetallicRoughness")->find("baseColorTexture")).getNumber("wrapS", 0), 33071.0);
+
+    const CornerAttribute& colour = all.corner[size_t(all.findAttribute(attr::kColor))];
+    const CornerAttribute& normal = all.corner[size_t(all.findAttribute(attr::kNormal))];
+    for (Index t = 1; t < 3; ++t) CHECK(colour.at(t, 0)[0] == 1 && colour.at(t, 2)[colour.dim - 1] == 1);
+    for (Index t : {0u, 2u}) CHECK_EQ(normal.at(t, 1)[2], Real(1));
+    // The same image in two files is kept once; a primitive without material keeps the name of its plain one; a file
+    // without texture coordinates brings no textures, which would be read at one place everywhere.
+    CHECK(look.images[0].bytes == look.images[1].bytes);
+    auto [plainFirst, plainInfo] = load(triangleGltf(R"("materials": [{"name": "x"}])").insert(0, ""), "d.gltf");
+    {
+        std::string text = triangleGltf(R"("materials": [{"name": "x", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}], "textures": [{"source": 0}], "images": [)" + dataUri(blue) + "]", R"("POSITION": 0)");
+        text.replace(text.find(R"(, "material": 0)"), 15, "");
+        const auto [bare, bareInfo] = load(text, "e.gltf");
+        CHECK(appendModel(plainFirst, plainInfo, bare, bareInfo));
+        CHECK(plainInfo.materials.back() == "default");
+        CHECK(plainInfo.appearance->materials.items.back().getString("name", "") == "default");
+        for (const Json& material : plainInfo.appearance->materials.items) CHECK(!material.find("pbrMetallicRoughness") || !material.find("pbrMetallicRoughness")->find("baseColorTexture"));
+    }
+
+    // And written as one file that reads as it was.
+    std::string written;
+    Mesh back;
+    MeshSaveOptions save;
+    save.format = MeshFormat::Glb;
+    save.materials = info.materials;
+    save.appearance = info.appearance;
+    std::vector<uint8_t> bytes;
+    std::string error;
+    CHECK_MSG(saveMesh(all, save, bytes, error), error);
+    MeshLoadInfo again;
+    MeshLoadOptions options;
+    options.pathHint = "all.glb";
+    CHECK_MSG(loadMesh(bytes.data(), bytes.size(), options, back, again, error), error);
+    CHECK_EQ(back.triangleCount(), 3u);
+    CHECK_EQ(again.appearance->materials.items.size(), size_t(3));
+    CHECK(again.appearance->materials.items[1].getString("alphaMode", "") == "BLEND");
+}
+
 // FBX through the SDK, in builds that have it. Others say what is missing.
 OPTIMA_TEST(io, fbx_there_and_back) {
     const uint8_t head[] = "Kaydara FBX Binary  \0\x1a\0 and nothing more";

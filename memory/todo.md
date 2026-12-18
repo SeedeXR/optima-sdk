@@ -64,7 +64,11 @@ None was requested; listed so that the distance to large commercial tools is kno
 - [x] ~~Remeshing with surface displacement.~~ The signed distance was +0.24 voxels everywhere, 90 to 97% of the whole
   error. The cause was a clamp; without it nothing is left to displace (2026-12-17)
 - [x] Aggregation of materials (`bake ... -o`, `src/materials.cpp`, 2026-12-17). Readers join all meshes of a file already.
-  Open: several files into one; images in WebP, KTX2 and AVIF cannot be combined
+  Open: images in WebP, KTX2 and AVIF cannot be combined
+- [x] Several files into one (`merge`, `appendModel`, 2026-12-18)
+- [ ] **glTF primitives that share vertices are read with all of them each.** The writer shares one set of vertices
+  between the materials, which is valid; the reader copies all of it for every primitive, so a file with ten materials
+  holds ten times its vertices until it is welded (`info`: 390,760 for 39,120). Read only the vertices a primitive uses
 - [x] Removal of enclosed triangles (`repair --remove-interior`, 2026-12-17)
 - [x] Hidden-triangle removal from every view (`repair --remove-hidden`, 2026-12-18). Views from a limited range of
   directions, as for buildings seen only from above, would remove more

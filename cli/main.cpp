@@ -65,6 +65,7 @@ void printHelp() {
         << "             --ao-rays <n>            Rays per texel (default 32)\n"
         << "             --color-in <in.png> --color-out <out.png>\n"
         << "  lod      <in> --ratios r1,r2,... --prefix <out_prefix> [--ext .glb]\n"
+        << "  merge    <in> <in> ... -o <out>     Join several files into one, each with its materials\n"
         << "  pipeline <spec.json>                Run declarative JSON pipeline\n"
         << "  platform                            Print host platform & SIMD info JSON\n\n"
         << "Global option: --queue default|native   Heap used for simplification\n"
@@ -76,7 +77,7 @@ void printHelp() {
 /// N integer >= 0, h hole-filling level, - no value.
 struct Command {
     const char* name;
-    int positionals;
+    int positionals;  ///< -2: two or more
     const char* options;
 };
 const Command kCommands[] = {
@@ -89,6 +90,7 @@ const Command kCommands[] = {
     {"atlas", 1, "-o:m --output:m --size:n --gutter:N --preserve:-"},
     {"bake", 2, "-o:m --output:m --size:n --normal:i --flip-green:- --displacement:g --displacement-scale:f --opacity:i --projection:p --ao:i --ao-rays:n --color-in:s --color-out:i"},
     {"lod", 1, "--ratios:R --prefix:s --ext:m"},
+    {"merge", -2, "-o:m --output:m"},
     {"pipeline", 1, ""},
 };
 
@@ -149,12 +151,27 @@ bool checkArguments(int argc, char** argv) {
         std::cerr << "unknown command: " << argv[1] << " (see optima --help)\n";
         return false;
     }
-    if (argc < 2 + cmd->positionals) {
+    int positionals = cmd->positionals;
+    if (positionals < 0) {
+        positionals = 0;
+        while (2 + positionals < argc && argv[2 + positionals][0] != '-') ++positionals;
+        if (positionals < -cmd->positionals) {
+            std::cerr << cmd->name << ": needs " << -cmd->positionals << " or more input paths\n";
+            return false;
+        }
+        for (int i = 2; i < 2 + positionals; ++i) {
+            if (!expectation('m', argv[i]).empty()) {
+                std::cerr << cmd->name << ": " << argv[i] << " is not " << expectation('m', argv[i]) << "\n";
+                return false;
+            }
+        }
+    }
+    if (argc < 2 + positionals) {
         std::cerr << cmd->name << ": missing input path\n";
         return false;
     }
     const std::string options = " --queue:s " + std::string(cmd->options) + " ";
-    for (int i = 2 + cmd->positionals; i < argc; ++i) {
+    for (int i = 2 + positionals; i < argc; ++i) {
         const std::string name = argv[i];
         const size_t at = name.find_first_of(" :") == std::string::npos ? options.find(" " + name + ":") : std::string::npos;
         if (name.empty() || name[0] != '-' || at == std::string::npos) {
@@ -338,6 +355,29 @@ int run(int argc, char** argv) {
         lo.weldPositions = (fmt == MeshFormat::Glb || fmt == MeshFormat::Gltf || fmt == MeshFormat::Stl || fmt == MeshFormat::Fbx);
         return lo;
     };
+
+    if (cmd == "merge") {
+        std::vector<std::string> inputs;
+        int i = 2;
+        for (; i < argc && argv[i][0] != '-'; ++i) inputs.push_back(argv[i]);
+        for (; i < argc; ++i) {
+            if (std::strcmp(argv[i], "-o") == 0 || std::strcmp(argv[i], "--output") == 0) outPath = getArg(i);
+        }
+        if (outPath.empty()) { std::cerr << "missing -o <out>\n"; return 1; }
+        Mesh all;
+        MeshLoadInfo allInfo;
+        for (const std::string& path : inputs) {
+            Mesh m;
+            MeshLoadInfo info;
+            std::string err;
+            if (!loadMeshFile(path, autoLoadOpts(path), m, info, err)) { std::cerr << path << ": " << err << "\n"; return 1; }
+            noteWarnings(info);
+            if (!appendModel(all, allInfo, m, info)) { std::cerr << "merge: " << path << " has an attribute of another size\n"; return 1; }
+        }
+        if (!saveResult(outPath, all, allInfo)) return 1;
+        std::cout << "merged: files=" << inputs.size() << " tris=" << all.triangleCount() << " materials=" << allInfo.materials.size() << "\n";
+        return 0;
+    }
 
     if (cmd == "simplify") {
         SimplifySettings ss;
