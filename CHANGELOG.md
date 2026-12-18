@@ -51,7 +51,9 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
   three nearest frames. The test tree seen from 12 random directions between frames: its silhouette overlaps the real
   one by 80% on average with the depth, 78% without, 75% from the nearest frame alone, and 90% at the frames; over 64
   directions in an independent check 82%, where billboards with the quad across reach 67% at the same image size, 1536
-  pixels.
+  pixels. The reference takes the three frames nearest by angle, each weighted by how much nearer it is than the
+  fourth, so none jumps in or out as the view turns: on a long body with thin fins its silhouette comes 0.015 closer on
+  average and 0.08 at worst than with the three around the view in the grid, which the mapping stretches.
 
 ### Changed
 
