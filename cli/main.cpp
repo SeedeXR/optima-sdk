@@ -6,6 +6,7 @@
 #include <cstring>
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <string>
@@ -71,6 +72,11 @@ void printHelp() {
         << "             --planes <n>             Vertical planes at even angles, a quad for each side (default 3)\n"
         << "             --top                    And one across, for views from above\n"
         << "             --size <n>               Image size (default 1024)\n"
+        << "  impostor <in> -o <out.glb>          The model from many directions, for an impostor shader\n"
+        << "             --frames <n>             Directions along each side of the grid (default 12)\n"
+        << "             --frame-size <n>         Pixels of one frame (default 128)\n"
+        << "             --sphere                 From all round, not only from above\n"
+        << "             Also writes <out>_normal.png, <out>_depth.png and <out>.json, the layout\n"
         << "  occluder <in> -o <out>              A closed mesh inside the model, for occlusion culling\n"
         << "             --triangles <n>          Goal (default 256)\n"
         << "             --resolution <n>         Voxels along the diagonal (default 128)\n"
@@ -101,6 +107,7 @@ const Command kCommands[] = {
     {"merge", -2, "-o:m --output:m"},
     {"occluder", 1, "-o:m --output:m --triangles:n --resolution:n"},
     {"billboard", 1, "-o:m --output:m --planes:n --top:- --size:n"},
+    {"impostor", 1, "-o:m --output:m --frames:n --frame-size:n --sphere:-"},
     {"pipeline", 1, ""},
 };
 
@@ -345,6 +352,48 @@ int run(int argc, char** argv) {
         noteWarnings(made);
         if (!saveResult(outPath, board, made)) return 1;
         std::cout << "billboard: quads=" << board.triangleCount() / 2 << " size=" << bs.size << "\n";  // a side each
+        return 0;
+    }
+
+    if (cmd == "impostor") {
+        ImpostorSettings is;
+        for (int i = 3; i < argc; ++i) {
+            std::string a = argv[i];
+            if (a == "-o" || a == "--output") outPath = getArg(i);
+            else if (a == "--frames") is.frames = uint32_t(std::atoi(getArg(i).c_str()));
+            else if (a == "--frame-size") is.frameSize = uint32_t(std::atoi(getArg(i).c_str()));
+            else if (a == "--sphere") is.hemisphere = false;
+        }
+        if (outPath.empty()) { std::cerr << "missing -o <out>\n"; return 1; }
+        const MeshFormat format = meshFormatFromPath(outPath);
+        if (format != MeshFormat::Glb && format != MeshFormat::Gltf) {
+            std::cerr << "impostor: -o needs a .glb or .gltf file\n";
+            return 1;
+        }
+        if (is.frames < 2 || is.frames > 64 || is.frameSize < 16 || size_t(is.frames) * is.frameSize > 16384) {
+            std::cerr << "impostor: --frames goes from 2 to 64, --frame-size from 16, and together at most 16384 pixels\n";
+            return 1;
+        }
+        Mesh m; MeshLoadInfo info; std::string err;
+        if (!loadMeshFile(inPath, {}, m, info, err)) { std::cerr << err << "\n"; return 1; }
+        noteWarnings(info);
+        Mesh quad;
+        MeshLoadInfo made;
+        Image normals, depth;
+        Json layout;
+        if (!bakeImpostor(m, info.appearance ? *info.appearance : GltfAppearance{}, is, quad, made, normals, depth, layout, err)) { std::cerr << "impostor: " << err << "\n"; return 1; }
+        noteWarnings(made);
+        const std::string stem = outPath.substr(0, outPath.size() - extensionOf(outPath).size());
+        if (!saveImageFile(stem + "_normal.png", normals, {}, &err) || !saveImageFile(stem + "_depth.png", depth, {}, &err)) {
+            std::cerr << "impostor: " << err << "\n";
+            return 1;
+        }
+        std::ofstream description(stem + ".json", std::ios::binary);
+        description << layout.dump(2) << "\n";
+        description.close();
+        if (!description) { std::cerr << "impostor: cannot write " << stem << ".json\n"; return 1; }
+        if (!saveResult(outPath, quad, made)) return 1;
+        std::cout << "impostor: frames=" << is.frames << "x" << is.frames << " size=" << is.frames * is.frameSize << "\n";
         return 0;
     }
 

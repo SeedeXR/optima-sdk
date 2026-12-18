@@ -535,11 +535,18 @@ bool bakeMaterials(const Mesh& source, const GltfAppearance& look, const MeshQue
     Image normalImage;
     BakeSettings upwards = settings;
     upwards.flipGreen = false;
-    if (!bakeNormals(source, processed, mapping, upwards, normalImage, &normals)) {
+    if (settings.objectSpaceNormals) {  // as they are: the frames of an impostor face every way
+        normalImage = Image(mapping.width, mapping.height, 4);
+        for (size_t i = 0; i < normalImage.texelCount(); ++i) {
+            const Vec3 n = normals[i];
+            const Real c[4] = {n.x * Real(0.5) + Real(0.5), n.y * Real(0.5) + Real(0.5), n.z * Real(0.5) + Real(0.5), 1};
+            if (mapping.triangle[i] != kInvalidIndex) normalImage.setTexel(int(i % mapping.width), int(i / mapping.width), c);
+        }
+    } else if (!bakeNormals(source, processed, mapping, upwards, normalImage, &normals)) {
         error = "the normal map cannot be baked";
         return false;
     }
-    bool hasNormals = false;
+    bool hasNormals = settings.objectSpaceNormals;
     for (size_t i = 0; i < normalImage.texelCount() && !hasNormals; ++i) {
         hasNormals = mapping.triangle[i] != kInvalidIndex && (std::abs(normalImage.bytes[i * 4] - 128) > 2 || std::abs(normalImage.bytes[i * 4 + 1] - 128) > 2);
     }
@@ -555,7 +562,7 @@ bool bakeMaterials(const Mesh& source, const GltfAppearance& look, const MeshQue
         surfaceOf.set("metallicFactor", Json::number_(surfaceVaries ? 1.0 : double(first.metal)));
         surfaceOf.set("roughnessFactor", Json::number_(surfaceVaries ? 1.0 : double(first.rough)));
         material.set("pbrMetallicRoughness", std::move(surfaceOf));
-        if (hasNormals) material.set("normalTexture", normalMap);
+        if (hasNormals && !settings.objectSpaceNormals) material.set("normalTexture", normalMap);  // else for the impostor shader only
         if (hasOcclusion) material.set("occlusionTexture", surfaceMap);
         Json extensions = Json::object();
         if (unlit) extensions.set("KHR_materials_unlit", Json::object());
@@ -583,64 +590,31 @@ bool bakeMaterials(const Mesh& source, const GltfAppearance& look, const MeshQue
     return true;
 }
 
-bool bakeBillboards(const Mesh& source, const GltfAppearance& look, const BillboardSettings& settings, Mesh& billboard,
-                    MeshLoadInfo& result, std::string& error) {
-    billboard.clear();
-    if (source.empty()) {
-        error = "there is nothing to make a billboard of";
-        return false;
-    }
+/// A quad that shows the model as seen square to it, from the side of `normal`, and its rectangle in the image.
+struct Quad {
+    Vec3 corner, across, up, normal;  ///< corner + s * across + t * up, for s and t in [0, 1], facing `normal`
+    Real u0 = 0, v0 = 0, w = 0, h = 0;  ///< its rectangle in the image, V downwards
+};
+
+/// Bakes what each quad shows into one set of images: rays from outside along -normal through what the materials cut out,
+/// coverage from four samples a texel, colour darkened by the sky each shown point sees. `frames` gets the quads with their
+/// texture coordinates. With `depth`, how far in front of the middle each shown point lies along the normal, in units of
+/// `radius`, 0.5 at the middle.
+bool bakeViews(const Mesh& source, const GltfAppearance& look, const std::vector<Quad>& quads, uint32_t size, const BakeSettings& bake,
+               Mesh& frames, MeshLoadInfo& result, std::string& error, Image* depth, Vec3 middle = {}, Real radius = 1) {
     const AABB bounds = source.bounds();
-    const Vec3 middle = bounds.center();
     const Real reach = std::max(bounds.diagonal(), Real(1e-6));
-    // The quads: vertical ones at even angles, each as wide as the model seen square to it, one for each side, as each side
-    // shows another view and engines turn the normals of a back around. And one across, from above, if asked.
-    struct Quad {
-        Vec3 corner, across, up, normal;  ///< corner + s * across + t * up, for s and t in [0, 1], facing `normal`
-        Real u0 = 0, v0 = 0, w = 0, h = 0;  ///< its rectangle in the image, V downwards
-    };
-    std::vector<Quad> quads;
-    const uint32_t planes = std::clamp<uint32_t>(settings.planes, 1, 16);
-    const Real tall = bounds.mx.y - bounds.mn.y;
-    for (uint32_t k = 0; k < planes && tall > Real(0); ++k) {
-        const Real angle = Real(3.14159265358979323846) * Real(k) / Real(planes), c = fp::cos(angle), s = fp::sin(angle);
-        const Vec3 along{c, 0, s}, normal{-s, 0, c};  // normal = along x up
-        Real wide = 0;
-        for (const Vec3& p : source.positions) wide = std::max(wide, std::fabs(dot(p - middle, along)));
-        if (!(wide > Real(0))) continue;
-        const Vec3 foot{middle.x, bounds.mn.y, middle.z}, up{0, tall, 0};
-        quads.push_back({foot - along * wide, along * (2 * wide), up, normal});
-        quads.push_back({foot + along * wide, along * (-2 * wide), up, -normal});
-    }
-    const Vec3 extent = bounds.size();
-    if (settings.top && extent.x > Real(0) && extent.z > Real(0)) {
-        quads.push_back({Vec3{bounds.mn.x, middle.y, bounds.mx.z}, Vec3{extent.x, 0, 0}, Vec3{0, 0, -extent.z}, Vec3{0, 1, 0}});
-    }
-    if (quads.empty()) {
-        error = "the model is flat; for one that lies flat, use --top";
-        return false;
-    }
-    // In a grid of square cells, each as large as the widest, V downwards; a cell keeps the proportions of its quad.
-    const uint32_t columns = uint32_t(std::ceil(std::sqrt(double(quads.size())))), rows = uint32_t((quads.size() + columns - 1) / columns);
-    Real largest = 0;
-    for (const Quad& q : quads) largest = std::max({largest, length(q.across), length(q.up)});
-    const int uv = billboard.requireAttribute(attr::kUv, 2);
-    const uint32_t size = std::max<uint32_t>(settings.size, 16);
-    const Real gutter = Real(4) / Real(size), cell = Real(1) / Real(std::max(columns, rows)), inner = cell - 2 * gutter;
-    for (size_t k = 0; k < quads.size(); ++k) {
-        Quad& q = quads[k];
-        q.u0 = Real(k % columns) * cell + gutter;
-        q.v0 = Real(k / columns) * cell + gutter;
-        q.w = inner * length(q.across) / largest;
-        q.h = inner * length(q.up) / largest;
-        const Index v[4] = {billboard.addVertex(q.corner), billboard.addVertex(q.corner + q.across), billboard.addVertex(q.corner + q.across + q.up), billboard.addVertex(q.corner + q.up)};
+    frames.clear();
+    const int uv = frames.requireAttribute(attr::kUv, 2);
+    for (const Quad& q : quads) {
+        const Index v[4] = {frames.addVertex(q.corner), frames.addVertex(q.corner + q.across), frames.addVertex(q.corner + q.across + q.up), frames.addVertex(q.corner + q.up)};
         const Real corners[4][2] = {{q.u0, q.v0 + q.h}, {q.u0 + q.w, q.v0 + q.h}, {q.u0 + q.w, q.v0}, {q.u0, q.v0}};
         for (const std::array<int, 3>& tri : {std::array<int, 3>{0, 1, 2}, {0, 2, 3}}) {
-            const Index t = billboard.addTriangle(v[tri[0]], v[tri[1]], v[tri[2]]);
-            for (Index corner = 0; corner < 3; ++corner) std::copy_n(corners[tri[corner]], 2, billboard.corner[size_t(uv)].at(t, corner));
+            const Index t = frames.addTriangle(v[tri[0]], v[tri[1]], v[tri[2]]);
+            for (Index corner = 0; corner < 3; ++corner) std::copy_n(corners[tri[corner]], 2, frames.corner[size_t(uv)].at(t, corner));
         }
     }
-    computeNormals(billboard);
+    computeNormals(frames);
 
     // What each texel shows: the first surface along the ray from outside that the materials do not cut out.
     const bool sourceHas = source.materials.size() == source.triangleCount();
@@ -692,7 +666,7 @@ bool bakeBillboards(const Mesh& source, const GltfAppearance& look, const Billbo
     };
     MappingImage mapping(size, size);
     Image coverage(size, size, 1);
-    forEachAtlasTexel(billboard, size, size, [&](uint32_t x, uint32_t y, Index t, Real, Real) {
+    forEachAtlasTexel(frames, size, size, [&](uint32_t x, uint32_t y, Index t, Real, Real) {
         const Quad& q = quads[t / 2];
         int covered = 0;
         bool mapped = false;
@@ -708,12 +682,18 @@ bool bakeBillboards(const Mesh& source, const GltfAppearance& look, const Billbo
                 mapping.bary[(size_t(y) * size + x) * 2] = hit.u;
                 mapping.bary[(size_t(y) * size + x) * 2 + 1] = hit.v;
                 mapped = true;
+                if (depth) {
+                    const Index* c = &source.indices[size_t(hit.triangle) * 3];
+                    const Vec3 point = source.positions[c[0]] * (Real(1) - hit.u - hit.v) + source.positions[c[1]] * hit.u + source.positions[c[2]] * hit.v;
+                    const Real value = std::clamp(Real(0.5) + Real(0.5) * dot(point - middle, q.normal) / radius, Real(0), Real(1));
+                    depth->setTexel(int(x), int(y), &value);
+                }
             }
         }
         coverage.bytes[size_t(y) * size + x] = uint8_t((covered * 255 + 2) / 4);  // two of four is a half, and stays
     });
     if (mapping.mappedCount() == 0) {
-        error = "the billboard shows nothing";
+        error = "the frames shows nothing";
         return false;
     }
     // How much of the sky each shown point sees, in the colour: a crown is darker within, from the shadows of its own
@@ -721,7 +701,7 @@ bool bakeBillboards(const Mesh& source, const GltfAppearance& look, const Billbo
     // through what is cut out, as above.
     Image ambient(size, size, 1);
     const Real far = Real(0.3) * reach;
-    forEachAtlasTexel(billboard, size, size, [&](uint32_t x, uint32_t y, Index t, Real, Real) {
+    forEachAtlasTexel(frames, size, size, [&](uint32_t x, uint32_t y, Index t, Real, Real) {
         const size_t texel = size_t(y) * size + x;
         const Index st = mapping.triangle[texel];
         if (st == kInvalidIndex) return;
@@ -741,7 +721,157 @@ bool bakeBillboards(const Mesh& source, const GltfAppearance& look, const Billbo
         }
         ambient.bytes[texel] = uint8_t((open * 255 + rays / 2) / rays);
     });
-    return bakeMaterials(source, look, query, mapping, settings.bake, billboard, result, error, &coverage, &ambient);
+    return bakeMaterials(source, look, query, mapping, bake, frames, result, error, &coverage, &ambient);
+}
+
+bool bakeBillboards(const Mesh& source, const GltfAppearance& look, const BillboardSettings& settings, Mesh& billboard,
+                    MeshLoadInfo& result, std::string& error) {
+    billboard.clear();
+    if (source.empty()) {
+        error = "there is nothing to make a billboard of";
+        return false;
+    }
+    const AABB bounds = source.bounds();
+    const Vec3 middle = bounds.center();
+    // The quads: vertical ones at even angles, each as wide as the model seen square to it, one for each side, as each side
+    // shows another view and engines turn the normals of a back around. And one across, from above, if asked.
+    std::vector<Quad> quads;
+    const uint32_t planes = std::clamp<uint32_t>(settings.planes, 1, 16);
+    const Real tall = bounds.mx.y - bounds.mn.y;
+    for (uint32_t k = 0; k < planes && tall > Real(0); ++k) {
+        const Real angle = Real(3.14159265358979323846) * Real(k) / Real(planes), c = fp::cos(angle), s = fp::sin(angle);
+        const Vec3 along{c, 0, s}, normal{-s, 0, c};  // normal = along x up
+        Real wide = 0;
+        for (const Vec3& p : source.positions) wide = std::max(wide, std::fabs(dot(p - middle, along)));
+        if (!(wide > Real(0))) continue;
+        const Vec3 foot{middle.x, bounds.mn.y, middle.z}, up{0, tall, 0};
+        quads.push_back({foot - along * wide, along * (2 * wide), up, normal});
+        quads.push_back({foot + along * wide, along * (-2 * wide), up, -normal});
+    }
+    const Vec3 extent = bounds.size();
+    if (settings.top && extent.x > Real(0) && extent.z > Real(0)) {
+        quads.push_back({Vec3{bounds.mn.x, middle.y, bounds.mx.z}, Vec3{extent.x, 0, 0}, Vec3{0, 0, -extent.z}, Vec3{0, 1, 0}});
+    }
+    if (quads.empty()) {
+        error = "the model is flat; for one that lies flat, use --top";
+        return false;
+    }
+    // In a grid of square cells, each as large as the widest, V downwards; a cell keeps the proportions of its quad.
+    const uint32_t columns = uint32_t(std::ceil(std::sqrt(double(quads.size())))), rows = uint32_t((quads.size() + columns - 1) / columns);
+    Real largest = 0;
+    for (const Quad& q : quads) largest = std::max({largest, length(q.across), length(q.up)});
+    const uint32_t size = std::max<uint32_t>(settings.size, 16);
+    const Real gutter = Real(4) / Real(size), cell = Real(1) / Real(std::max(columns, rows)), inner = cell - 2 * gutter;
+    for (size_t k = 0; k < quads.size(); ++k) {
+        Quad& q = quads[k];
+        q.u0 = Real(k % columns) * cell + gutter;
+        q.v0 = Real(k / columns) * cell + gutter;
+        q.w = inner * length(q.across) / largest;
+        q.h = inner * length(q.up) / largest;
+    }
+    return bakeViews(source, look, quads, size, settings.bake, billboard, result, error, nullptr);
+}
+
+bool bakeImpostor(const Mesh& source, const GltfAppearance& look, const ImpostorSettings& settings, Mesh& quad,
+                  MeshLoadInfo& result, Image& normals, Image& depth, Json& description, std::string& error) {
+    quad.clear();
+    if (source.empty()) {
+        error = "there is nothing to make an impostor of";
+        return false;
+    }
+    const Vec3 middle = source.bounds().center();
+    Real radius = 0;
+    for (const Vec3& p : source.positions) radius = std::max(radius, length(p - middle));
+    if (!(radius > Real(0))) {
+        error = "the model is a point";
+        return false;
+    }
+    const uint32_t n = std::clamp<uint32_t>(settings.frames, 2, 64), frame = std::clamp<uint32_t>(settings.frameSize, 16, 2048), size = n * frame;
+    const Real cell = Real(1) / Real(n), gutter = Real(2) / Real(size);
+    // Frame (column i, row j) looks from the direction that octahedral mapping gives the middle of its cell, +Y up.
+    std::vector<Quad> frames;
+    Json views = Json::array();
+    for (uint32_t j = 0; j < n; ++j) {
+        for (uint32_t i = 0; i < n; ++i) {
+            const Real u = (Real(i) + Real(0.5)) * cell * 2 - 1, v = (Real(j) + Real(0.5)) * cell * 2 - 1;
+            Real x, z;
+            if (settings.hemisphere) {  // the square turned into the upper half: |x| + |z| <= 1 everywhere
+                x = (u + v) / 2;
+                z = (u - v) / 2;
+            } else {
+                x = u;
+                z = v;
+            }
+            Real y = 1 - std::fabs(x) - std::fabs(z);
+            if (y < 0) {  // the lower half folds into the corners
+                const Real fx = (1 - std::fabs(z)) * (x < 0 ? -1 : 1), fz = (1 - std::fabs(x)) * (z < 0 ? -1 : 1);
+                x = fx;
+                z = fz;
+            }
+            const Vec3 d = normalize(Vec3{x, y, z});
+            const Vec3 worldUp = std::fabs(d.y) < Real(0.999) ? Vec3{0, 1, 0} : Vec3{0, 0, -1};
+            const Vec3 right = normalize(cross(worldUp, d)), up = cross(d, right);
+            Quad q{middle - right * radius - up * radius, right * (2 * radius), up * (2 * radius), d};
+            q.u0 = Real(i) * cell + gutter;
+            q.v0 = Real(j) * cell + gutter;
+            q.w = q.h = cell - 2 * gutter;
+            frames.push_back(q);
+            Json view = Json::object();
+            view.set("column", Json::number_(i));
+            view.set("row", Json::number_(j));
+            view.set("direction", numbers({d.x, d.y, d.z}));
+            view.set("up", numbers({up.x, up.y, up.z}));
+            views.push(std::move(view));
+        }
+    }
+    depth = Image(size, size, 1, Image::SampleType::UInt16);
+    BakeSettings bake = settings.bake;
+    bake.objectSpaceNormals = true;
+    Mesh all;
+    if (!bakeViews(source, look, frames, size, bake, all, result, error, &depth, middle, radius)) return false;
+    // The normal image goes apart: it is the last that the bake added, and only the impostor shader reads it.
+    GltfAppearance& appearance = *result.appearance;
+    if (appearance.images.empty() || appearance.images.back().properties.getString("name", "") != "normal") {
+        error = "the impostor has no normals";
+        return false;
+    }
+    const std::vector<uint8_t>& bytes = *appearance.images.back().bytes;
+    if (!loadImage(bytes.data(), bytes.size(), normals, {}, &error)) return false;
+    appearance.images.pop_back();
+    appearance.textures.items.pop_back();
+    // One quad, the frame that looks most nearly along +Z, so that it shows something sensible without the shader.
+    size_t front = 0;
+    for (size_t k = 0; k < frames.size(); ++k) if (frames[k].normal.z > frames[front].normal.z) front = k;
+    const Quad& q = frames[front];
+    const int uv = quad.requireAttribute(attr::kUv, 2);
+    const Index v[4] = {quad.addVertex(q.corner), quad.addVertex(q.corner + q.across), quad.addVertex(q.corner + q.across + q.up), quad.addVertex(q.corner + q.up)};
+    const Real corners[4][2] = {{q.u0, q.v0 + q.h}, {q.u0 + q.w, q.v0 + q.h}, {q.u0 + q.w, q.v0}, {q.u0, q.v0}};
+    for (const std::array<int, 3>& tri : {std::array<int, 3>{0, 1, 2}, {0, 2, 3}}) {
+        const Index t = quad.addTriangle(v[tri[0]], v[tri[1]], v[tri[2]]);
+        for (Index corner = 0; corner < 3; ++corner) std::copy_n(corners[tri[corner]], 2, quad.corner[size_t(uv)].at(t, corner));
+    }
+    quad.materials.assign(2, 0);
+    computeNormals(quad);
+
+    description = Json::object();
+    description.set("layout", Json::string(settings.hemisphere ? "hemi-octahedral" : "octahedral"));
+    description.set("frames", Json::number_(n));
+    description.set("frameSize", Json::number_(frame));
+    description.set("imageSize", Json::number_(size));
+    description.set("gutter", Json::number_(2));
+    description.set("order", Json::string("rows, from the top left"));
+    description.set("center", numbers({middle.x, middle.y, middle.z}));
+    description.set("radius", Json::number_(double(radius)));
+    description.set("up", numbers({0, 1, 0}));
+    description.set("quadFrame", Json::number_(double(front)));
+    description.set("mapping", Json::string(settings.hemisphere ? "u, v in [-1, 1] across the grid; x = (u + v) / 2, z = (u - v) / 2, y = 1 - |x| - |z|"
+                                                                : "u, v in [-1, 1] across the grid; x = u, z = v, y = 1 - |x| - |z|; where y < 0, x and z fold to (1 - |z|) sign x and (1 - |x|) sign z"));
+    description.set("pixels", Json::string("a frame shows the square of side 2 * radius around the centre, seen along -direction: from x = gutter to frameSize - gutter "
+                                            "along right = cross(up, direction), and as far downwards along -up"));
+    description.set("normals", Json::string("in the model's own space, RGB = n * 0.5 + 0.5"));
+    description.set("depth", Json::string("along each frame's direction, 0.5 at the centre, 0 and 1 at the radius behind and in front; 16-bit grey"));
+    description.set("views", std::move(views));
+    return true;
 }
 
 }  // namespace optima

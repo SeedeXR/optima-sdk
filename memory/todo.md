@@ -74,7 +74,9 @@ None was requested; listed so that the distance to large commercial tools is kno
     triangles at 128 rays, none at 512. Spreading between parts that are near each other, not only joined ones, would help
 - [x] Occlusion meshes (`occluder`, `makeOccluder`, 2026-12-18)
 - [x] Billboards (`billboard`, `bakeBillboards`, 2026-12-18), the colour darkened by the sky each point sees
-- [ ] Impostors (octahedral): need a shader in each engine; Unreal has its own
+- [x] Impostors (`impostor`, `bakeImpostor`, 2026-12-18): octahedral and hemi-octahedral, colour, object-space normals,
+  depth, JSON layout; `examples/impostor/view.py` is the reference runtime. Open: a shader for an engine (three.js or
+  glTF viewers first), and wrapping across the border of the full-sphere grid in the reference
 - [x] As-rigid-as-possible parameterization (R6, `src/unwrap.cpp`, 2026-12-17)
 - [x] Displacement and opacity bakes, 16-bit PNG (`bake --displacement`, `--opacity`, 2026-12-17)
 - [x] T-junction removal (`repair --t-junctions`, 2026-12-17)

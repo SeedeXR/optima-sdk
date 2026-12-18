@@ -98,6 +98,7 @@ struct BakeSettings {
     bool outputSRGB = true;          ///< colour outputs are gamma encoded
     bool flipGreen = false;          ///< normal maps: false = green points up (OpenGL, glTF), true = down (DirectX)
     bool distances = false;          ///< displacement: the distances themselves, 32-bit floats, as for EXR; no scale
+    bool objectSpaceNormals = false; ///< materials: normals in the model's own space, RGB = n * 0.5 + 0.5, as impostors use
 };
 
 /// Samples a source texture through the source mesh's "uv" attribute.
@@ -129,6 +130,21 @@ struct BillboardSettings {
 /// transparent, so the holes of leaves stay holes. `look` may be empty for files without materials.
 bool bakeBillboards(const Mesh& source, const GltfAppearance& look, const BillboardSettings& settings, Mesh& billboard,
                     MeshLoadInfo& result, std::string& error);
+
+struct ImpostorSettings {
+    uint32_t frames = 12;     ///< views along each side of the grid: frames x frames in all
+    bool hemisphere = true;   ///< views from above only (+Y); for things that stand on the ground. Twice the detail
+    uint32_t frameSize = 128; ///< of one frame; the images are frames x frameSize square
+    BakeSettings bake;
+};
+/// An octahedral impostor: the model seen from frames x frames directions spread over the sphere or the upper half, one
+/// square frame each, all as large as the bounding sphere, laid out by octahedral mapping (Brucks 2018). Writes the colour
+/// with alpha, roughness and metal into `result`'s material, normals in the model's own space and the depth in front of
+/// the middle (0.5) in units of the radius as separate images, and `description`: the layout and, for each frame, its
+/// direction and up vector, so that a runtime need not know the mapping. `quad` faces the first view; an impostor shader
+/// turns it to the viewer and blends the three frames nearest to the view.
+bool bakeImpostor(const Mesh& source, const GltfAppearance& look, const ImpostorSettings& settings, Mesh& quad,
+                  MeshLoadInfo& result, Image& normals, Image& depth, Json& description, std::string& error);
 /// Distance from the processed surface to the source along the processed normal, outwards positive, as a
 /// 16-bit grey image: 0.5 + 0.5 * distance / scale. A `scale` of 0 is set to the largest distance found. With
 /// `settings.distances` the image holds the distances in the units of the model as 32-bit floats, and `scale` is 1.

@@ -39,6 +39,12 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
   leaves keep their holes. The colour is darkened by how little sky each point sees, as a crown is within from the
   shadows of its leaves. A tree of 600 leaf cards seen from 25 m in Blender: the silhouettes overlap by 70 to 84% from
   five directions, and the colours differ by 6 to 9% (7 to 10% without the darkening).
+- `impostor <in> -o <out.glb>` makes an octahedral impostor: the model from 12 x 12 directions over the upper half of the
+  sphere (`--sphere` for all of it), one frame each, laid out by octahedral mapping (`bakeImpostor`). Beside the quad and
+  its colour go the normals in the model's own space, a 16-bit depth for parallax and a JSON file with the layout and
+  the direction of every frame. `examples/impostor/view.py` shows it from any direction as a shader would, from the
+  three nearest frames. The test tree seen from 12 random directions between frames: its silhouette overlaps the real
+  one by 80% on average with the depth, 78% without, 75% from the nearest frame alone, and 90% at the frames.
 
 ### Changed
 

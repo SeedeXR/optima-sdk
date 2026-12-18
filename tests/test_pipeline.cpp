@@ -3306,6 +3306,25 @@ OPTIMA_TEST(pipeline, baked_normals_point_out_of_the_surface) {
     bake(steep, texturedSquare(1, 0, true), over);
 }
 
+// A unit ball of 32 rings without bumps, around the origin.
+Mesh smoothBall() {
+    Mesh ball;
+    for (int r = 0; r <= 32; ++r) {
+        for (int k = 0; k < 64; ++k) {
+            const Real th = Real(3.14159265) * Real(r) / 32, ph = Real(6.2831853) * Real(k) / 64;
+            ball.addVertex({fp::sin(th) * fp::cos(ph), fp::cos(th), fp::sin(th) * fp::sin(ph)});
+        }
+    }
+    for (Index r = 0; r < 32; ++r) {
+        for (Index k = 0; k < 64; ++k) {
+            const Index a = r * 64 + k, b = r * 64 + (k + 1) % 64, c = a + 64, d = b + 64;
+            ball.addTriangle(a, b, d);
+            ball.addTriangle(a, d, c);
+        }
+    }
+    return ball;
+}
+
 // A stand-in for far away: the model as seen square to each quad, cut out where nothing is, and through what its
 // materials cut out.
 OPTIMA_TEST(pipeline, billboards_show_the_model_and_see_through_cut_outs) {
@@ -3374,20 +3393,7 @@ OPTIMA_TEST(pipeline, billboards_show_the_model_and_see_through_cut_outs) {
     CHECK(behind[2] > Real(0.95) && behind[1] < Real(0.05) && behind[3] > Real(0.99));
     CHECK(left[2] < behind[2] - Real(0.05));  // in front, the leaf takes some of its sky
     // Far from the origin, where floats are coarse, a convex model sees all its sky as at the origin: no black patches.
-    Mesh smooth;  // a ball of 32 rings without bumps
-    for (int r = 0; r <= 32; ++r) {
-        for (int k = 0; k < 64; ++k) {
-            const Real th = Real(3.14159265) * Real(r) / 32, ph = Real(6.2831853) * Real(k) / 64;
-            smooth.addVertex({fp::sin(th) * fp::cos(ph), fp::cos(th), fp::sin(th) * fp::sin(ph)});
-        }
-    }
-    for (Index r = 0; r < 32; ++r) {
-        for (Index k = 0; k < 64; ++k) {
-            const Index a = r * 64 + k, b = r * 64 + (k + 1) % 64, c = a + 64, d = b + 64;
-            smooth.addTriangle(a, b, d);
-            smooth.addTriangle(a, d, c);
-        }
-    }
+    const Mesh smooth = smoothBall();
     Mesh far = smooth;
     for (Vec3& p : far.positions) p = p + Vec3{1000, 0, 0};
     settings.planes = 1;
@@ -3408,6 +3414,92 @@ OPTIMA_TEST(pipeline, billboards_show_the_model_and_see_through_cut_outs) {
     for (Index quad = 0; quad < 2; ++quad) {
         const Vec3 n = triangleNormal(billboard.positions[billboard.indices[quad * 6]], billboard.positions[billboard.indices[quad * 6 + 1]], billboard.positions[billboard.indices[quad * 6 + 2]]);
         CHECK(n.z * (quad == 0 ? 1 : -1) > 0);
+    }
+}
+
+// An impostor: the model from frames x frames directions, laid out by octahedral mapping, with what a runtime needs to
+// find the frames: each listed direction must map back to its own frame by the mapping it states.
+OPTIMA_TEST(pipeline, impostors_show_each_direction_in_its_frame) {
+    Mesh model = smoothBall(), nub = boxMesh(Real(0.2), true);  // a blue nub on the side of +X
+    for (Vec3& p : nub.positions) p = p + Vec3{Real(0.9), 0, 0};
+    model.materials.assign(model.triangleCount(), 0);
+    nub.materials.assign(nub.triangleCount(), 1);
+    CHECK(model.append(nub));
+    const GltfAppearance look = lookFrom(R"({"materials": [{"pbrMetallicRoughness": {"baseColorFactor": [1, 0, 0, 1]}},
+        {"pbrMetallicRoughness": {"baseColorFactor": [0, 0, 1, 1]}}]})", {});
+    for (const bool hemisphere : {true, false}) {
+        ImpostorSettings settings;
+        settings.frames = 8;
+        settings.frameSize = 64;
+        settings.hemisphere = hemisphere;
+        Mesh quad;
+        MeshLoadInfo result;
+        Image normals, depth;
+        Json description;
+        std::string error;
+        CHECK_MSG(bakeImpostor(model, look, settings, quad, result, normals, depth, description, error), error);
+        CHECK_EQ(quad.triangleCount(), 2u);
+        const Image colour = combinedImage(result, result.appearance->materials.items[0].find("pbrMetallicRoughness")->find("baseColorTexture"));
+        CHECK(colour.width == 512 && colour.height == 512 && normals.width == 512 && depth.width == 512);
+        const Json* views = description.find("views");
+        CHECK(views && views->items.size() == 64);
+        if (!views || views->items.size() != 64 || colour.width != 512) continue;
+        const Real radius = Real(description.getNumber("radius", 0));
+        CHECK_NEAR(radius, std::sqrt(1.05 * 1.05 + 0.08), 0.005);  // from the middle of the box to the far corners of the nub
+        size_t towardsX = 0, awayX = 0;
+        bool below = false;
+        for (size_t k = 0; k < 64; ++k) {
+            const Json& view = views->items[k];
+            const Json* d = view.find("direction");
+            const Vec3 dir{Real(d->items[0].number), Real(d->items[1].number), Real(d->items[2].number)};
+            CHECK_NEAR(length(dir), 1, 1e-6);
+            below |= dir.y < Real(-0.01);
+            // Back to the square by the mapping the description states.
+            const Vec3 p = dir * (Real(1) / (std::fabs(dir.x) + std::fabs(dir.y) + std::fabs(dir.z)));
+            Real u, v;
+            if (hemisphere) {
+                u = p.x + p.z;
+                v = p.x - p.z;
+            } else if (p.y >= 0) {
+                u = p.x;
+                v = p.z;
+            } else {
+                u = (1 - std::fabs(p.z)) * (p.x < 0 ? -1 : 1);
+                v = (1 - std::fabs(p.x)) * (p.z < 0 ? -1 : 1);
+            }
+            CHECK_EQ(int(std::floor((u + 1) / 2 * 8)), int(view.getNumber("column", -1)));
+            CHECK_EQ(int(std::floor((v + 1) / 2 * 8)), int(view.getNumber("row", -1)));
+            CHECK_EQ(size_t(view.getNumber("row", 0) * 8 + view.getNumber("column", 0)), k);
+            const Json* first = views->items[towardsX].find("direction");
+            const Json* last = views->items[awayX].find("direction");
+            if (dir.x > first->items[0].number) towardsX = k;
+            if (dir.x < last->items[0].number) awayX = k;
+        }
+        CHECK_EQ(below, !hemisphere);
+        // The middle of a frame, and how much of it the model covers.
+        auto at = [&](const Image& image, size_t k, Real x, Real y) {  // x, y in [-1, 1] across the frame, y upwards
+            std::array<Real, 4> c{};
+            const Real gutter = 2;
+            const Real px = Real(k % 8) * 64 + gutter + (x + 1) / 2 * (64 - 2 * gutter), py = Real(k / 8) * 64 + gutter + (1 - y) / 2 * (64 - 2 * gutter);
+            image.texelClamped(int(px), int(py), c.data());
+            return c;
+        };
+        const std::array<Real, 4> nubSeen = at(colour, towardsX, 0, 0), ballSeen = at(colour, awayX, 0, 0);
+        CHECK(nubSeen[2] > Real(0.5) && nubSeen[0] < Real(0.1));  // the nub faces this frame
+        CHECK(ballSeen[0] > Real(0.5) && ballSeen[2] < Real(0.1));  // and is hidden behind the ball in that one
+        for (const size_t k : {towardsX, awayX, size_t(27)}) {
+            const Json* d = views->items[k].find("direction");
+            const Vec3 dir{Real(d->items[0].number), Real(d->items[1].number), Real(d->items[2].number)};
+            const std::array<Real, 4> n = at(normals, k, 0, 0);
+            CHECK(dot(Vec3{n[0] * 2 - 1, n[1] * 2 - 1, n[2] * 2 - 1}, dir) > Real(0.95));  // facing the viewer, in the model's space
+            CHECK(at(depth, k, 0, 0)[0] > Real(0.9));                                       // in front of the middle
+            CHECK_EQ(at(colour, k, Real(0.97), Real(0.97))[3], Real(0));                    // the corners are empty
+            double covered = 0;
+            for (int j = 0; j < 40; ++j) {
+                for (int i = 0; i < 40; ++i) covered += at(colour, k, (Real(i) + Real(0.5)) / 20 - 1, (Real(j) + Real(0.5)) / 20 - 1)[3];
+            }
+            if (k == 27) CHECK_NEAR(covered / 1600, 3.14159 / 4 / (radius * radius), 0.05);  // nearly the disc of the ball
+        }
     }
 }
 

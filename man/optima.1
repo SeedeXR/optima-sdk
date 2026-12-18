@@ -369,6 +369,38 @@ And one across, for views from above.
 .It Fl -size Ar n
 Width and height of the images; the default is 1024.
 .El
+.It Cm impostor Ar mesh Fl o Ar out.glb
+Write an octahedral impostor: the model seen from
+.Ar n
+by
+.Ar n
+directions over the upper half of the sphere, or all of it, one square frame each,
+laid out by octahedral mapping, with what an impostor shader needs to show it from
+any direction by blending the three nearest frames.
+The colour with its cut-out, roughness and metal go into the material of
+.Ar out.glb ,
+on one quad that faces the frame nearest to +Z.
+Beside it go
+.Pa out_normal.png ,
+the normals in the model's own space,
+.Pa out_depth.png ,
+16-bit, how far each shown point lies in front of the middle along the frame's
+direction, for parallax, and
+.Pa out.json ,
+the layout: frame count and size, gutter, centre and radius, the mapping, and the
+direction and up vector of every frame, so that a shader need not know the mapping.
+.Pa examples/impostor/view.py
+renders it from any direction the way a shader does.
+No engine shows such an impostor without a shader of its own.
+.Bl -tag -width Ds
+.It Fl -frames Ar n
+Directions along each side of the grid; the default is 12.
+.It Fl -frame-size Ar n
+Width and height of one frame; the default is 128.
+.It Fl -sphere
+Directions from all round, not only from above; for things that are seen from
+below.
+.El
 .It Cm occluder Ar mesh Fl o Ar out
 Write a closed mesh of few triangles that lies entirely inside the model, for
 engines that cull with occluder meshes: drawn only into the depth buffer, it hides
