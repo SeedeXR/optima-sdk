@@ -70,7 +70,7 @@ void printHelp() {
         << "  merge    <in> <in> ... -o <out>     Join several files into one, each with its materials\n"
         << "  billboard <in> -o <out.glb>         Quads that show the model from far away, cut out\n"
         << "             --planes <n>             Vertical planes at even angles, a quad for each side (default 3)\n"
-        << "             --no-top                 Without the quad across, for views from above\n"
+        << "             --no-top                 Leave out the quad across that shows it from above\n"
         << "             --size <n>               Image size (default 1024)\n"
         << "  impostor <in> -o <out.glb>          The model from many directions, for an impostor shader\n"
         << "             --frames <n>             Directions along each side of the grid (default 12)\n"
@@ -106,7 +106,7 @@ const Command kCommands[] = {
     {"lod", 1, "--ratios:R --prefix:s --ext:m"},
     {"merge", -2, "-o:m --output:m"},
     {"occluder", 1, "-o:m --output:m --triangles:n --resolution:n"},
-    {"billboard", 1, "-o:m --output:m --planes:n --top:- --no-top:- --size:n"},
+    {"billboard", 1, "-o:m --output:m --planes:n --no-top:- --size:n"},
     {"impostor", 1, "-o:m --output:m --frames:n --frame-size:n --sphere:-"},
     {"pipeline", 1, ""},
 };
@@ -334,7 +334,6 @@ int run(int argc, char** argv) {
             std::string a = argv[i];
             if (a == "-o" || a == "--output") outPath = getArg(i);
             else if (a == "--planes") bs.planes = uint32_t(std::atoi(getArg(i).c_str()));
-            else if (a == "--top") bs.top = true;  // the default; still accepted
             else if (a == "--no-top") bs.top = false;
             else if (a == "--size") bs.size = uint32_t(std::atoi(getArg(i).c_str()));
         }

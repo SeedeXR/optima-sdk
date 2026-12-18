@@ -50,7 +50,8 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
   the direction of every frame. `examples/impostor/view.py` shows it from any direction as a shader would, from the
   three nearest frames. The test tree seen from 12 random directions between frames: its silhouette overlaps the real
   one by 80% on average with the depth, 78% without, 75% from the nearest frame alone, and 90% at the frames; over 64
-  directions in an independent check 82%, where billboards of the same image size reach 67%.
+  directions in an independent check 82%, where billboards with the quad across reach 67% at the same image size, 1536
+  pixels.
 
 ### Changed
 

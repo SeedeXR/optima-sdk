@@ -746,7 +746,7 @@ bool bakeBillboards(const Mesh& source, const GltfAppearance& look, const Billbo
     const AABB bounds = source.bounds();
     const Vec3 middle = bounds.center();
     // The quads: vertical ones at even angles, each as wide as the model seen square to it, one for each side, as each side
-    // shows another view and engines turn the normals of a back around. And one across, from above, if asked.
+    // shows another view and engines turn the normals of a back around. And one across, from above.
     std::vector<Quad> quads;
     const uint32_t planes = std::clamp<uint32_t>(settings.planes, 1, 16);
     const Real tall = bounds.mx.y - bounds.mn.y;
@@ -765,7 +765,8 @@ bool bakeBillboards(const Mesh& source, const GltfAppearance& look, const Billbo
         quads.push_back({Vec3{bounds.mn.x, middle.y, bounds.mx.z}, Vec3{extent.x, 0, 0}, Vec3{0, 0, -extent.z}, Vec3{0, 1, 0}});
     }
     if (quads.empty()) {
-        error = "the model lies flat, so only the quad across shows it, and that was left out";
+        error = !settings.top && tall == Real(0) && extent.x > Real(0) && extent.z > Real(0) ? "the model lies flat, so only the quad across shows it, and that was left out"
+                                                                                           : "the model is a line or a point; no quad shows it";
         return false;
     }
     // In a grid of square cells, each as large as the widest, V downwards; a cell keeps the proportions of its quad.

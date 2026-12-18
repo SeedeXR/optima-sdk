@@ -3384,6 +3384,7 @@ OPTIMA_TEST(pipeline, billboards_show_the_model_and_see_through_cut_outs) {
         }
         CHECK_NEAR(covered / all, 3.14159 / 4, 0.04);  // a disc in its square
     }
+    CHECK(triangleNormal(billboard.positions[billboard.indices[36]], billboard.positions[billboard.indices[37]], billboard.positions[billboard.indices[38]]).y > 0);  // the quad across faces up
     // A leaf, transparent on its left, in front of a blue box: the box shows through the left, the leaf on the right.
     Mesh leaf = texturedSquare(1, Real(0.6), true), box = boxMesh(Real(0.25), true);
     for (Vec3& p : leaf.positions) p = Vec3{p.x * 2 - 1, p.y * 2 - 1, p.z};
