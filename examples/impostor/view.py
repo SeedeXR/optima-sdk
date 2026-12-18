@@ -15,44 +15,23 @@ import numpy as np
 
 
 def read_png(data):
-    """PNGs as optima writes them (8-bit RGB or RGBA, 8- or 16-bit grey), to floats in [0, 1]."""
+    """PNGs as optima writes them (8-bit RGB or RGBA, 8- or 16-bit grey, every row with the Sub filter), to floats in [0, 1]."""
     width, height, depth, kind = struct.unpack('>IIBB', data[16:26])
     samples = {6: 4, 2: 3, 0: 1}[kind]
-    channels = samples * depth // 8  # bytes a pixel
+    size = samples * depth // 8  # bytes a pixel
     chunks, at = [], 8
     while at < len(data):
         length, name = struct.unpack('>I4s', data[at:at + 8])
         if name == b'IDAT':
             chunks.append(data[at + 8:at + 8 + length])
         at += length + 12
-    raw = np.frombuffer(zlib.decompress(b''.join(chunks)), np.uint8).reshape(height, width * channels + 1)
-    out = np.zeros((height, width * channels), np.int32)
-    for y in range(height):
-        f, row = raw[y, 0], raw[y, 1:].astype(np.int32)
-        up = out[y - 1] if y else np.zeros_like(row)
-        if f == 0:
-            out[y] = row
-        elif f == 2:
-            out[y] = (row + up) & 255
-        else:  # left, average and Paeth need the pixel to the left: one at a time
-            line = np.zeros_like(row)
-            for x in range(len(row)):
-                a = line[x - channels] if x >= channels else 0
-                b = up[x]
-                c = up[x - channels] if x >= channels else 0
-                if f == 1:
-                    p = a
-                elif f == 3:
-                    p = (a + b) // 2
-                else:
-                    pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
-                    p = a if pa <= pb and pa <= pc else (b if pb <= pc else c)
-                line[x] = (row[x] + p) & 255
-            out[y] = line
+    raw = np.frombuffer(zlib.decompress(b''.join(chunks)), np.uint8).reshape(height, width * size + 1)
+    assert (raw[:, 0] == 1).all(), 'only the Sub filter, as optima writes'
+    out = (np.cumsum(raw[:, 1:].reshape(height, width, size).astype(np.int64), axis=1) & 255)
     if depth == 16:
-        out = out.reshape(height, width * samples, 2)
-        return (out[..., 0] * 256 + out[..., 1]).reshape(height, width, samples) / 65535.0
-    return out.reshape(height, width, samples) / 255.0
+        out = out.reshape(height, width, samples, 2)
+        out = out[..., 0] * 256 + out[..., 1]
+    return out.reshape(height, width, samples) / (65535.0 if depth == 16 else 255.0)
 
 
 def write_png(path, rgba):
@@ -102,7 +81,8 @@ def nearest_frames(d, layout):
 
 
 def render(atlas, layout, d, size=256, depth=None):
-    """With `depth`, each frame is read where the view ray meets the surface that frame saw: one step of parallax."""
+    """With `depth`, each frame is read where the view ray meets the surface that frame saw: one step of parallax.
+    Blends as a GPU does: colours in linear light, weighted by alpha (premultiplied), back to sRGB at the end."""
     d = np.asarray(d, float) / np.linalg.norm(d)
     world_up = np.array([0, 1, 0]) if abs(d[1]) < 0.999 else np.array([0, 0, -1])
     right = np.cross(world_up, d)
@@ -112,7 +92,7 @@ def render(atlas, layout, d, size=256, depth=None):
     s = (np.arange(size) + 0.5) / size * 2 - 1  # across the picture, in radii
     x, y = np.meshgrid(s, -s)
     points = x[..., None] * right + y[..., None] * up  # around the centre, in the picture's plane
-    out = np.zeros((size, size, 4))
+    colour, alpha = np.zeros((size, size, 3)), np.zeros((size, size))
     for k, w in nearest_frames(d, layout):
         view = layout['views'][k]
         fd, fu = np.array(view['direction']), np.array(view['up'])
@@ -129,8 +109,12 @@ def render(atlas, layout, d, size=256, depth=None):
             ahead = np.where(seen, (depth[y, x, 0] - 0.5) * 2, points @ fd)  # along the frame's direction, in radii
             at = points + d * ((ahead - points @ fd) / max(d @ fd, 0.1))[..., None]
         y, x, inside = pixel(at)
-        out += w * np.where(inside[..., None], atlas[y, x], 0)
-    return out
+        a = w * np.where(inside, atlas[y, x, 3], 0)
+        colour += a[..., None] * np.where(atlas[y, x, :3] <= 0.04045, atlas[y, x, :3] / 12.92, ((atlas[y, x, :3] + 0.055) / 1.055) ** 2.4)
+        alpha += a
+    colour /= np.maximum(alpha, 1e-6)[..., None]
+    colour = np.where(colour <= 0.0031308, colour * 12.92, 1.055 * colour ** (1 / 2.4) - 0.055)
+    return np.dstack([colour, alpha])
 
 
 if __name__ == '__main__':

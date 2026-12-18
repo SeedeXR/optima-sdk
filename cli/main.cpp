@@ -370,10 +370,6 @@ int run(int argc, char** argv) {
             std::cerr << "impostor: -o needs a .glb or .gltf file\n";
             return 1;
         }
-        if (is.frames < 2 || is.frames > 64 || is.frameSize < 16 || size_t(is.frames) * is.frameSize > 16384) {
-            std::cerr << "impostor: --frames goes from 2 to 64, --frame-size from 16, and together at most 16384 pixels\n";
-            return 1;
-        }
         Mesh m; MeshLoadInfo info; std::string err;
         if (!loadMeshFile(inPath, {}, m, info, err)) { std::cerr << err << "\n"; return 1; }
         noteWarnings(info);
@@ -384,7 +380,10 @@ int run(int argc, char** argv) {
         if (!bakeImpostor(m, info.appearance ? *info.appearance : GltfAppearance{}, is, quad, made, normals, depth, layout, err)) { std::cerr << "impostor: " << err << "\n"; return 1; }
         noteWarnings(made);
         const std::string stem = outPath.substr(0, outPath.size() - extensionOf(outPath).size());
-        if (!saveImageFile(stem + "_normal.png", normals, {}, &err) || !saveImageFile(stem + "_depth.png", depth, {}, &err)) {
+        ImageSaveOptions rgb, grey;
+        rgb.forceChannels = 3;
+        grey.forceChannels = 1;
+        if (!saveImageFile(stem + "_normal.png", normals, rgb, &err) || !saveImageFile(stem + "_depth.png", depth, grey, &err)) {
             std::cerr << "impostor: " << err << "\n";
             return 1;
         }
@@ -393,7 +392,7 @@ int run(int argc, char** argv) {
         description.close();
         if (!description) { std::cerr << "impostor: cannot write " << stem << ".json\n"; return 1; }
         if (!saveResult(outPath, quad, made)) return 1;
-        std::cout << "impostor: frames=" << is.frames << "x" << is.frames << " size=" << is.frames * is.frameSize << "\n";
+        std::cout << "impostor: frames=" << is.frames << "x" << is.frames << " size=" << depth.width << "\n";
         return 0;
     }
 

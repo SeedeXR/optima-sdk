@@ -344,7 +344,7 @@ Json numbers(std::initializer_list<Real> values) {
 }  // namespace
 
 bool bakeMaterials(const Mesh& source, const GltfAppearance& look, const MeshQuery& sourceQuery, const MappingImage& mapping, const BakeSettings& settings,
-                   Mesh& processed, MeshLoadInfo& result, std::string& error, const Image* coverage, const Image* occlusion) {
+                   Mesh& processed, MeshLoadInfo& result, std::string& error, const Image* coverage, const Image* occlusion, Image* objectNormals) {
     result = {};
     const int newUv = processed.findAttribute(attr::kUv);
     if (source.empty() || processed.empty() || newUv < 0 || processed.corner[size_t(newUv)].dim != 2 || mapping.mappedCount() == 0) {
@@ -535,20 +535,24 @@ bool bakeMaterials(const Mesh& source, const GltfAppearance& look, const MeshQue
     Image normalImage;
     BakeSettings upwards = settings;
     upwards.flipGreen = false;
-    if (settings.objectSpaceNormals) {  // as they are: the frames of an impostor face every way
-        normalImage = Image(mapping.width, mapping.height, 4);
-        for (size_t i = 0; i < normalImage.texelCount(); ++i) {
-            const Vec3 n = normals[i];
-            const Real c[4] = {n.x * Real(0.5) + Real(0.5), n.y * Real(0.5) + Real(0.5), n.z * Real(0.5) + Real(0.5), 1};
-            if (mapping.triangle[i] != kInvalidIndex) normalImage.setTexel(int(i % mapping.width), int(i / mapping.width), c);
+    if (objectNormals) {  // in the model's space, turned to the side each texel's triangle shows: rays meet backs of sheets
+        *objectNormals = Image(mapping.width, mapping.height, 3);
+        for (size_t i = 0; i < objectNormals->texelCount(); ++i) {
+            if (target[i] == kInvalidIndex) continue;
+            const Index* c = &processed.indices[size_t(target[i]) * 3];
+            Vec3 n = normals[i];
+            if (dot(n, triangleNormal(processed.positions[c[0]], processed.positions[c[1]], processed.positions[c[2]])) < 0) n = -n;
+            const Real rgb[3] = {n.x * Real(0.5) + Real(0.5), n.y * Real(0.5) + Real(0.5), n.z * Real(0.5) + Real(0.5)};
+            objectNormals->setTexel(int(i % mapping.width), int(i / mapping.width), rgb);
         }
+        if (settings.dilation > 0) dilateImage(*objectNormals, mapping, settings.dilation);
     } else if (!bakeNormals(source, processed, mapping, upwards, normalImage, &normals)) {
         error = "the normal map cannot be baked";
         return false;
     }
-    bool hasNormals = settings.objectSpaceNormals;
+    bool hasNormals = false;
     for (size_t i = 0; i < normalImage.texelCount() && !hasNormals; ++i) {
-        hasNormals = mapping.triangle[i] != kInvalidIndex && (std::abs(normalImage.bytes[i * 4] - 128) > 2 || std::abs(normalImage.bytes[i * 4 + 1] - 128) > 2);
+        hasNormals = !objectNormals && mapping.triangle[i] != kInvalidIndex && (std::abs(normalImage.bytes[i * 4] - 128) > 2 || std::abs(normalImage.bytes[i * 4 + 1] - 128) > 2);
     }
     const Json normalMap = hasNormals ? add("normal", normalImage, false) : Json();
     if ((colourVaries && colourMap.isNull()) || (surfaceVaries && surfaceMap.isNull()) || (glowVaries && glowMap.isNull()) || (hasNormals && normalMap.isNull())) return false;
@@ -562,7 +566,7 @@ bool bakeMaterials(const Mesh& source, const GltfAppearance& look, const MeshQue
         surfaceOf.set("metallicFactor", Json::number_(surfaceVaries ? 1.0 : double(first.metal)));
         surfaceOf.set("roughnessFactor", Json::number_(surfaceVaries ? 1.0 : double(first.rough)));
         material.set("pbrMetallicRoughness", std::move(surfaceOf));
-        if (hasNormals && !settings.objectSpaceNormals) material.set("normalTexture", normalMap);  // else for the impostor shader only
+        if (hasNormals) material.set("normalTexture", normalMap);
         if (hasOcclusion) material.set("occlusionTexture", surfaceMap);
         Json extensions = Json::object();
         if (unlit) extensions.set("KHR_materials_unlit", Json::object());
@@ -590,6 +594,8 @@ bool bakeMaterials(const Mesh& source, const GltfAppearance& look, const MeshQue
     return true;
 }
 
+namespace {
+
 /// A quad that shows the model as seen square to it, from the side of `normal`, and its rectangle in the image.
 struct Quad {
     Vec3 corner, across, up, normal;  ///< corner + s * across + t * up, for s and t in [0, 1], facing `normal`
@@ -600,20 +606,23 @@ struct Quad {
 /// coverage from four samples a texel, colour darkened by the sky each shown point sees. `frames` gets the quads with their
 /// texture coordinates. With `depth`, how far in front of the middle each shown point lies along the normal, in units of
 /// `radius`, 0.5 at the middle.
+/// Two triangles of `q` with their texture coordinates.
+void addQuad(Mesh& mesh, const Quad& q) {
+    const int uv = mesh.requireAttribute(attr::kUv, 2);
+    const Index v[4] = {mesh.addVertex(q.corner), mesh.addVertex(q.corner + q.across), mesh.addVertex(q.corner + q.across + q.up), mesh.addVertex(q.corner + q.up)};
+    const Real corners[4][2] = {{q.u0, q.v0 + q.h}, {q.u0 + q.w, q.v0 + q.h}, {q.u0 + q.w, q.v0}, {q.u0, q.v0}};
+    for (const std::array<int, 3>& tri : {std::array<int, 3>{0, 1, 2}, {0, 2, 3}}) {
+        const Index t = mesh.addTriangle(v[tri[0]], v[tri[1]], v[tri[2]]);
+        for (Index corner = 0; corner < 3; ++corner) std::copy_n(corners[tri[corner]], 2, mesh.corner[size_t(uv)].at(t, corner));
+    }
+}
+
 bool bakeViews(const Mesh& source, const GltfAppearance& look, const std::vector<Quad>& quads, uint32_t size, const BakeSettings& bake,
-               Mesh& frames, MeshLoadInfo& result, std::string& error, Image* depth, Vec3 middle = {}, Real radius = 1) {
+               Mesh& frames, MeshLoadInfo& result, std::string& error, Image* depth = nullptr, Image* normals = nullptr, Vec3 middle = {}, Real radius = 1) {
     const AABB bounds = source.bounds();
     const Real reach = std::max(bounds.diagonal(), Real(1e-6));
     frames.clear();
-    const int uv = frames.requireAttribute(attr::kUv, 2);
-    for (const Quad& q : quads) {
-        const Index v[4] = {frames.addVertex(q.corner), frames.addVertex(q.corner + q.across), frames.addVertex(q.corner + q.across + q.up), frames.addVertex(q.corner + q.up)};
-        const Real corners[4][2] = {{q.u0, q.v0 + q.h}, {q.u0 + q.w, q.v0 + q.h}, {q.u0 + q.w, q.v0}, {q.u0, q.v0}};
-        for (const std::array<int, 3>& tri : {std::array<int, 3>{0, 1, 2}, {0, 2, 3}}) {
-            const Index t = frames.addTriangle(v[tri[0]], v[tri[1]], v[tri[2]]);
-            for (Index corner = 0; corner < 3; ++corner) std::copy_n(corners[tri[corner]], 2, frames.corner[size_t(uv)].at(t, corner));
-        }
-    }
+    for (const Quad& q : quads) addQuad(frames, q);
     computeNormals(frames);
 
     // What each texel shows: the first surface along the ray from outside that the materials do not cut out.
@@ -693,7 +702,7 @@ bool bakeViews(const Mesh& source, const GltfAppearance& look, const std::vector
         coverage.bytes[size_t(y) * size + x] = uint8_t((covered * 255 + 2) / 4);  // two of four is a half, and stays
     });
     if (mapping.mappedCount() == 0) {
-        error = "the frames shows nothing";
+        error = "the model shows nothing in the pictures";
         return false;
     }
     // How much of the sky each shown point sees, in the colour: a crown is darker within, from the shadows of its own
@@ -721,8 +730,11 @@ bool bakeViews(const Mesh& source, const GltfAppearance& look, const std::vector
         }
         ambient.bytes[texel] = uint8_t((open * 255 + rays / 2) / rays);
     });
-    return bakeMaterials(source, look, query, mapping, bake, frames, result, error, &coverage, &ambient);
+    if (depth && bake.dilation > 0) dilateImage(*depth, mapping, bake.dilation);  // so that filtering at the outline stays near it
+    return bakeMaterials(source, look, query, mapping, bake, frames, result, error, &coverage, &ambient, normals);
 }
+
+}  // namespace
 
 bool bakeBillboards(const Mesh& source, const GltfAppearance& look, const BillboardSettings& settings, Mesh& billboard,
                     MeshLoadInfo& result, std::string& error) {
@@ -769,7 +781,7 @@ bool bakeBillboards(const Mesh& source, const GltfAppearance& look, const Billbo
         q.w = inner * length(q.across) / largest;
         q.h = inner * length(q.up) / largest;
     }
-    return bakeViews(source, look, quads, size, settings.bake, billboard, result, error, nullptr);
+    return bakeViews(source, look, quads, size, settings.bake, billboard, result, error);
 }
 
 bool bakeImpostor(const Mesh& source, const GltfAppearance& look, const ImpostorSettings& settings, Mesh& quad,
@@ -786,7 +798,11 @@ bool bakeImpostor(const Mesh& source, const GltfAppearance& look, const Impostor
         error = "the model is a point";
         return false;
     }
-    const uint32_t n = std::clamp<uint32_t>(settings.frames, 2, 64), frame = std::clamp<uint32_t>(settings.frameSize, 16, 2048), size = n * frame;
+    if (settings.frames < 2 || settings.frames > 64 || settings.frameSize < 16 || uint64_t(settings.frames) * settings.frameSize > 8192) {
+        error = "frames go from 2 to 64 and their size from 16 pixels, and together at most 8192 pixels";
+        return false;
+    }
+    const uint32_t n = settings.frames, frame = settings.frameSize, size = n * frame;
     const Real cell = Real(1) / Real(n), gutter = Real(2) / Real(size);
     // Frame (column i, row j) looks from the direction that octahedral mapping gives the middle of its cell, +Y up.
     std::vector<Quad> frames;
@@ -825,31 +841,14 @@ bool bakeImpostor(const Mesh& source, const GltfAppearance& look, const Impostor
         }
     }
     depth = Image(size, size, 1, Image::SampleType::UInt16);
-    BakeSettings bake = settings.bake;
-    bake.objectSpaceNormals = true;
     Mesh all;
-    if (!bakeViews(source, look, frames, size, bake, all, result, error, &depth, middle, radius)) return false;
-    // The normal image goes apart: it is the last that the bake added, and only the impostor shader reads it.
-    GltfAppearance& appearance = *result.appearance;
-    if (appearance.images.empty() || appearance.images.back().properties.getString("name", "") != "normal") {
-        error = "the impostor has no normals";
-        return false;
-    }
-    const std::vector<uint8_t>& bytes = *appearance.images.back().bytes;
-    if (!loadImage(bytes.data(), bytes.size(), normals, {}, &error)) return false;
-    appearance.images.pop_back();
-    appearance.textures.items.pop_back();
+    if (!bakeViews(source, look, frames, size, settings.bake, all, result, error, &depth, &normals, middle, radius)) return false;
+    result.materials = {"impostor"};
+    result.appearance->materials.items[0].set("name", Json::string("impostor"));
     // One quad, the frame that looks most nearly along +Z, so that it shows something sensible without the shader.
     size_t front = 0;
     for (size_t k = 0; k < frames.size(); ++k) if (frames[k].normal.z > frames[front].normal.z) front = k;
-    const Quad& q = frames[front];
-    const int uv = quad.requireAttribute(attr::kUv, 2);
-    const Index v[4] = {quad.addVertex(q.corner), quad.addVertex(q.corner + q.across), quad.addVertex(q.corner + q.across + q.up), quad.addVertex(q.corner + q.up)};
-    const Real corners[4][2] = {{q.u0, q.v0 + q.h}, {q.u0 + q.w, q.v0 + q.h}, {q.u0 + q.w, q.v0}, {q.u0, q.v0}};
-    for (const std::array<int, 3>& tri : {std::array<int, 3>{0, 1, 2}, {0, 2, 3}}) {
-        const Index t = quad.addTriangle(v[tri[0]], v[tri[1]], v[tri[2]]);
-        for (Index corner = 0; corner < 3; ++corner) std::copy_n(corners[tri[corner]], 2, quad.corner[size_t(uv)].at(t, corner));
-    }
+    addQuad(quad, frames[front]);
     quad.materials.assign(2, 0);
     computeNormals(quad);
 
@@ -862,7 +861,6 @@ bool bakeImpostor(const Mesh& source, const GltfAppearance& look, const Impostor
     description.set("order", Json::string("rows, from the top left"));
     description.set("center", numbers({middle.x, middle.y, middle.z}));
     description.set("radius", Json::number_(double(radius)));
-    description.set("up", numbers({0, 1, 0}));
     description.set("quadFrame", Json::number_(double(front)));
     description.set("mapping", Json::string(settings.hemisphere ? "u, v in [-1, 1] across the grid; x = (u + v) / 2, z = (u - v) / 2, y = 1 - |x| - |z|"
                                                                 : "u, v in [-1, 1] across the grid; x = u, z = v, y = 1 - |x| - |z|; where y < 0, x and z fold to (1 - |z|) sign x and (1 - |x|) sign z"));

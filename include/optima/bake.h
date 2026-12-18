@@ -98,7 +98,6 @@ struct BakeSettings {
     bool outputSRGB = true;          ///< colour outputs are gamma encoded
     bool flipGreen = false;          ///< normal maps: false = green points up (OpenGL, glTF), true = down (DirectX)
     bool distances = false;          ///< displacement: the distances themselves, 32-bit floats, as for EXR; no scale
-    bool objectSpaceNormals = false; ///< materials: normals in the model's own space, RGB = n * 0.5 + 0.5, as impostors use
 };
 
 /// Samples a source texture through the source mesh's "uv" attribute.
@@ -113,10 +112,11 @@ bool bakeNormals(const Mesh& source, const Mesh& processed, const MappingImage& 
 /// one-sided and two-sided parts, which share the images. Its vertex colours go, those of the source are in the images. `result` gets the materials, and warnings about what they cannot
 /// show. Needs images that `loadImage` reads.
 /// With `coverage`, one grey value per texel, the result is one cut-out material whose alpha is that. `occlusion`, one
-/// grey value per texel, darkens its colour.
+/// grey value per texel, darkens its colour. With `objectNormals`, the normals go there instead, in the model's own space
+/// as RGB = n * 0.5 + 0.5 and turned to the side that each texel's triangle of `processed` faces, and not into a material.
 bool bakeMaterials(const Mesh& source, const GltfAppearance& look, const MeshQuery& sourceQuery, const MappingImage& mapping,
                    const BakeSettings& settings, Mesh& processed, MeshLoadInfo& result, std::string& error,
-                   const Image* coverage = nullptr, const Image* occlusion = nullptr);
+                   const Image* coverage = nullptr, const Image* occlusion = nullptr, Image* objectNormals = nullptr);
 
 struct BillboardSettings {
     uint32_t planes = 3;      ///< vertical quads through the middle, at even angles around the up axis (+Y), one per side
@@ -134,7 +134,7 @@ bool bakeBillboards(const Mesh& source, const GltfAppearance& look, const Billbo
 struct ImpostorSettings {
     uint32_t frames = 12;     ///< views along each side of the grid: frames x frames in all
     bool hemisphere = true;   ///< views from above only (+Y); for things that stand on the ground. Twice the detail
-    uint32_t frameSize = 128; ///< of one frame; the images are frames x frameSize square
+    uint32_t frameSize = 128; ///< of one frame; the images are frames x frameSize square, at most 8192
     BakeSettings bake;
 };
 /// An octahedral impostor: the model seen from frames x frames directions spread over the sphere or the upper half, one

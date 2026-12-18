@@ -389,6 +389,7 @@ direction, for parallax, and
 .Pa out.json ,
 the layout: frame count and size, gutter, centre and radius, the mapping, and the
 direction and up vector of every frame, so that a shader need not know the mapping.
+Frames and their size together are at most 8192 pixels.
 .Pa examples/impostor/view.py
 renders it from any direction the way a shader does.
 No engine shows such an impostor without a shader of its own.

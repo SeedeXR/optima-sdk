@@ -3487,6 +3487,9 @@ OPTIMA_TEST(pipeline, impostors_show_each_direction_in_its_frame) {
         const std::array<Real, 4> nubSeen = at(colour, towardsX, 0, 0), ballSeen = at(colour, awayX, 0, 0);
         CHECK(nubSeen[2] > Real(0.5) && nubSeen[0] < Real(0.1));  // the nub faces this frame
         CHECK(ballSeen[0] > Real(0.5) && ballSeen[2] < Real(0.1));  // and is hidden behind the ball in that one
+        size_t towardsZ = 0;  // seen from +Z, +X is on the right: not mirrored
+        for (size_t k = 0; k < 64; ++k) towardsZ = views->items[k].find("direction")->items[2].number > views->items[towardsZ].find("direction")->items[2].number ? k : towardsZ;
+        CHECK(at(colour, towardsZ, Real(0.92), 0)[2] > Real(0.5) && at(colour, towardsZ, Real(-0.92), 0)[0] > Real(0.5));  // the ball hides the nub up to 0.86
         for (const size_t k : {towardsX, awayX, size_t(27)}) {
             const Json* d = views->items[k].find("direction");
             const Vec3 dir{Real(d->items[0].number), Real(d->items[1].number), Real(d->items[2].number)};
@@ -3501,6 +3504,24 @@ OPTIMA_TEST(pipeline, impostors_show_each_direction_in_its_frame) {
             if (k == 27) CHECK_NEAR(covered / 1600, 3.14159 / 4 / (radius * radius), 0.05);  // nearly the disc of the ball
         }
     }
+    // A two-sided sheet facing +Z, seen from behind: its normals face the viewer there too.
+    Mesh sheet = texturedSquare(2, 0, true);
+    sheet.materials.assign(sheet.triangleCount(), 0);
+    ImpostorSettings settings;
+    settings.frames = 8;
+    settings.frameSize = 32;
+    Mesh quad;
+    MeshLoadInfo result;
+    Image normals, depth;
+    Json description;
+    std::string error;
+    CHECK_MSG(bakeImpostor(sheet, lookFrom(R"({"materials": [{"doubleSided": true}]})", {}), settings, quad, result, normals, depth, description, error), error);
+    const Json* views = description.find("views");
+    size_t behind = 0;
+    for (size_t k = 0; k < views->items.size(); ++k) behind = views->items[k].find("direction")->items[2].number < views->items[behind].find("direction")->items[2].number ? k : behind;
+    Real n[4] = {};
+    normals.texelClamped(int(behind % 8) * 32 + 16, int(behind / 8) * 32 + 16, n);
+    CHECK(n[2] < Real(0.2));  // -Z, as seen from there
 }
 
 // Large models go in eight parts at once first. They must not lose to the whole way at once, and the parts depend on the
