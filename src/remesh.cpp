@@ -727,6 +727,23 @@ std::vector<Index> firstAtPosition(const Mesh& mesh) {
     for (Index v = 0; v < first.size(); ++v) first[v] = firstAt.emplace(mesh.positions[v], v).first->second;
     return first;
 }
+/// The part of each triangle, given `place` from firstAtPosition: triangles that share a position are in one part,
+/// numbered by a vertex of it.
+std::vector<Index> partsOf(const Mesh& mesh, std::vector<Index> part) {
+    auto root = [&](Index v) {
+        while (part[v] != v) v = part[v] = part[part[v]];
+        return v;
+    };
+    const Index count = mesh.triangleCount();
+    for (Index t = 0; t < count; ++t) {
+        const Index a = root(mesh.indices[size_t(t) * 3]);
+        part[root(mesh.indices[size_t(t) * 3 + 1])] = a;
+        part[root(mesh.indices[size_t(t) * 3 + 2])] = root(a);
+    }
+    std::vector<Index> of(count);
+    for (Index t = 0; t < count; ++t) of[t] = root(mesh.indices[size_t(t) * 3]);
+    return of;
+}
 }  // namespace
 
 Index removeInteriorTriangles(Mesh& mesh, uint32_t resolution) {
@@ -753,21 +770,12 @@ Index removeInteriorTriangles(Mesh& mesh, uint32_t resolution) {
     // for whole parts: triangles that share a position stay together when any of them is reachable.
     // Positions, not indices, because seams and unwelded files repeat vertices.
     const Index tCount = mesh.triangleCount();
-    std::vector<Index> part = firstAtPosition(mesh);
-    auto partOf = [&](Index v) {
-        while (part[v] != v) v = part[v] = part[part[v]];
-        return v;
-    };
-    for (Index t = 0; t < tCount; ++t) {
-        const Index a = partOf(mesh.indices[t * 3]);
-        part[partOf(mesh.indices[t * 3 + 1])] = a;
-        part[partOf(mesh.indices[t * 3 + 2])] = partOf(a);
-    }
+    const std::vector<Index> partOf = partsOf(mesh, firstAtPosition(mesh));
 
-    std::vector<uint8_t> reachable(part.size(), 0);  // per part, stored at its representative
+    std::vector<uint8_t> reachable(mesh.vertexCount(), 0);  // per part
     for (Index t = 0; t < tCount; ++t) {
         const Index* v = &local.indices[size_t(t) * 3];
-        uint8_t& seen = reachable[partOf(v[0])];
+        uint8_t& seen = reachable[partOf[t]];
         if (seen) continue;
         bool tested = false;
         forEachOverlappedVoxel(
@@ -780,7 +788,7 @@ Index removeInteriorTriangles(Mesh& mesh, uint32_t resolution) {
     }
     for (Index t = 0; t < tCount; ++t) {
         Index* v = &mesh.indices[size_t(t) * 3];
-        if (!reachable[partOf(v[0])]) v[1] = v[2] = v[0];  // marks it for removal below
+        if (!reachable[partOf[t]]) v[1] = v[2] = v[0];  // marks it for removal below
     }
     const Index removed = mesh.removeDegenerateTriangles();
     if (removed > 0) mesh.compact();
@@ -963,22 +971,10 @@ Index removeHiddenTriangles(Mesh& mesh, const VisibilitySettings& settings) {
     // What spreading cannot reach, as small things behind a slit or the far faces of one: up to 64 unseen triangles of
     // each part try the viewers of the four nearest visible triangles of other parts that were seen from the side they
     // are on, and what they find spreads; again while that finds more.
-    std::vector<Index> part(place.size());
-    std::iota(part.begin(), part.end(), Index(0));
-    auto root = [&](Index v) {
-        while (part[v] != v) v = part[v] = part[part[v]];
-        return v;
-    };
-    for (Index t = 0; t < count; ++t) {
-        const Index a = root(place[mesh.indices[size_t(t) * 3]]);
-        part[root(place[mesh.indices[size_t(t) * 3 + 1]])] = a;
-        part[root(place[mesh.indices[size_t(t) * 3 + 2]])] = root(a);
-    }
-    std::vector<Index> partOf(count);
-    for (Index t = 0; t < count; ++t) partOf[t] = root(place[mesh.indices[size_t(t) * 3]]);
+    const std::vector<Index> partOf = partsOf(mesh, place);
     const AABB box = mesh.bounds();
     const Real cellSize = std::max(box.diagonal() / Real(64), Real(1e-9));
-    auto cellOf = [&](Vec3 p, int d) { return int64_t(std::floor(double(((&p.x)[d] - (&box.mn.x)[d]) / cellSize))); };
+    auto cellOf = [&](Vec3 p, int d) { return int64_t(std::floor(double((p[d] - box.mn[d]) / cellSize))); };
     auto keyOf = [](int64_t x, int64_t y, int64_t z) { return (x + 1048576) * 4398046511104LL + (y + 1048576) * 2097152 + (z + 1048576); };
     auto middleOf = [&](Index t) { return (corner(t, 0) + corner(t, 1) + corner(t, 2)) * Real(1.0 / 3.0); };
     // Whether `t` sees out through where the way from `q` to its viewer `to` passes: through points along that way, as one
@@ -996,14 +992,20 @@ Index removeHiddenTriangles(Mesh& mesh, const VisibilitySettings& settings) {
         return false;
     };
     for (int round = 0; round < 4; ++round) {
-        std::vector<std::pair<int64_t, Index>> cells;  // visible triangles by the cell of their middle
+        struct Shown {
+            int64_t key;  ///< the cell of its middle
+            Index t;
+            Vec3 middle, normal;
+            bool viewerAbove;  ///< whether its viewer is on the side its normal points to
+        };
+        std::vector<Shown> cells;
         for (Index t = 0; t < count; ++t) {
             if (!visible[t]) continue;
-            const Vec3 m = middleOf(t);
-            cells.push_back({keyOf(cellOf(m, 0), cellOf(m, 1), cellOf(m, 2)), t});
+            const Vec3 m = middleOf(t), n = triangleNormal(corner(t, 0), corner(t, 1), corner(t, 2));
+            cells.push_back({keyOf(cellOf(m, 0), cellOf(m, 1), cellOf(m, 2)), t, m, n, dot(viewer[t] - m, n) > 0});
         }
         if (cells.empty()) break;
-        std::sort(cells.begin(), cells.end());
+        std::sort(cells.begin(), cells.end(), [](const Shown& a, const Shown& b) { return a.key != b.key ? a.key < b.key : a.t < b.t; });
         std::vector<Index> tries, rank(place.size(), 0), unseen(place.size(), 0);
         for (Index t = 0; t < count; ++t) unseen[partOf[t]] += !visible[t];
         for (Index t = 0; t < count; ++t) {
@@ -1016,16 +1018,17 @@ Index removeHiddenTriangles(Mesh& mesh, const VisibilitySettings& settings) {
                 const Vec3 m = middleOf(t);
                 const int64_t x = cellOf(m, 0), y = cellOf(m, 1), z = cellOf(m, 2);
                 std::vector<std::pair<Real, Index>> near;  // visible triangles of other parts, by distance
-                for (int64_t r = 0; r <= 8 && near.size() < 4; ++r) {  // shells of cells, out to an eighth of the model
+                uint32_t looked = 0;  // a dense wall seen from the other side would be looked through cell by cell
+                for (int64_t r = 0; r <= 8 && near.size() < 4 && looked < 1024; ++r) {  // shells, out to an eighth of the model
                     for (int64_t i = x - r; i <= x + r; ++i) {
                         for (int64_t j = y - r; j <= y + r; ++j) {
                             for (int64_t k = z - r; k <= z + r; ++k) {
                                 if (std::max({std::llabs(i - x), std::llabs(j - y), std::llabs(k - z)}) != r) continue;
                                 const int64_t key = keyOf(i, j, k);
-                                for (auto it = std::lower_bound(cells.begin(), cells.end(), std::pair<int64_t, Index>{key, 0}); it != cells.end() && it->first == key; ++it) {
-                                    const Index q = it->second;  // of another part, and seen from the side that t is on
-                                    const Vec3 nq = triangleNormal(corner(q, 0), corner(q, 1), corner(q, 2)), mq = middleOf(q);
-                                    if (partOf[q] != partOf[t] && (dot(viewer[q] - mq, nq) > 0) == (dot(m - mq, nq) > 0)) near.push_back({length(mq - m), q});
+                                auto it = std::lower_bound(cells.begin(), cells.end(), key, [](const Shown& a, int64_t k) { return a.key < k; });
+                                for (; it != cells.end() && it->key == key && looked < 1024; ++it) {  // of another part, seen from t's side
+                                    looked += partOf[it->t] != partOf[t];
+                                    if (partOf[it->t] != partOf[t] && it->viewerAbove == (dot(m - it->middle, it->normal) > 0)) near.push_back({length(it->middle - m), it->t});
                                 }
                             }
                         }
