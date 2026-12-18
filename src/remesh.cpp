@@ -965,8 +965,8 @@ Index removeHiddenTriangles(Mesh& mesh, const VisibilitySettings& settings) {
     for (size_t i = 0; i < mesh.indices.size(); ++i) touched[place[mesh.indices[i]]] |= visible[i / 3];
     for (size_t i = 0; i < mesh.indices.size(); ++i) visible[i / 3] |= touched[place[mesh.indices[i]]];
     // Last, the corners of what is left, a little inside: a leaf that crosses a trunk may show only its tip, which no spread
-    // point lies on. A tip that shows sees about half the sky, so 16 rays each way miss it about once in four billion
-    // times. Nothing spreads from these, so what the rest found stays as it is.
+    // point lies on. Its rays are spread evenly, so a quarter or an eighth of the sky that the tip sees always holds some
+    // of 16 of them each way. Nothing spreads from these, so what the rest found stays as it is.
     pool.parallelFor(count, 16, [&](uint64_t begin, uint64_t end) {
         for (Index t = Index(begin); t < end; ++t) {
             const Vec3 middleOf = (corner(t, 0) + corner(t, 1) + corner(t, 2)) * Real(1.0 / 3.0);

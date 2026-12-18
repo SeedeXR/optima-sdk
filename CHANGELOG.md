@@ -81,8 +81,10 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
 
 - `repair --remove-hidden` removed a leaf that crosses a trunk with only its tip outside, as all the points it was tried
   from lay inside. The corners of what is still unseen are tried last, with up to 16 rays each way, and nothing spreads
-  from them: a model of a million triangles comes out the same, in about 6% more time, and one that is all hidden takes
-  about 15% more. Small triangles that touch a wall with one corner and lie within a degree of it can now stay.
+  from them: a model of a million triangles comes out the same. Where most is hidden the sampling takes up to an eighth
+  more at 128 rays, a quarter more at 32 and twice as long at 8. Small triangles that touch a wall with one corner and
+  lie within about 5 degrees of it can now stay, and a tip that sticks out less than a ten-thousandth of the model's size
+  is still lost.
 
 - glTF primitives that share their vertices, as those that optima writes, each took all of them: a file with ten
   materials was read with ten times its vertices (3,315,100 for 331,510) until welded. Now each takes those it uses.

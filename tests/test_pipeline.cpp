@@ -760,9 +760,8 @@ OPTIMA_TEST(pipeline, hidden_removal_keeps_leaves_whose_tip_shows) {
     for (Vec3& p : far.positions) p = p + Vec3{50, 0, 0};
     CHECK(m.append(far));
     m.materials.assign(m.triangleCount(), 0);
-    const Index leaf = m.addTriangle(m.addVertex({Real(-0.3), Real(-0.3), Real(0.1)}), m.addVertex({Real(0.3), Real(-0.3), Real(0.1)}), m.addVertex({0, Real(0.52), Real(0.1)}));
-    m.materials.push_back(1);
-    CHECK_EQ(leaf, 24u);
+    const Index leaf = m.addTriangle(m.addVertex({Real(-0.3), Real(-0.3), Real(0.1)}), m.addVertex({Real(0.3), Real(-0.3), Real(0.1)}), m.addVertex({0, Real(0.52), Real(0.1)}), 1);
+    CHECK(leaf == 24u && m.materials.size() == 25u && m.materials[leaf] == 1u);  // a see-through, two-sided leaf
     removeHiddenTriangles(m, visibilityOf(lookFrom(R"({"materials": [{}, {"alphaMode": "MASK", "doubleSided": true}]})", {})));
     CHECK_EQ(m.triangleCount(), 25u);
 }
