@@ -49,8 +49,8 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
   all of a closed part it has some of, on a quad for each side (`BillboardSettings::cloud`). With images of 1536 pixels,
   over 64 directions in masks of 128 pixels: a tree of 600 leaf cards overlaps its silhouette by 80% on average and 75% at
   worst with 48 planes (192 triangles), against 67% and 57% for crossed planes with the quad across and 82% for an
-  impostor; a long body with thin fins 79% against 73%. It needs no shader, and takes about two and a half times as long
-  to bake as crossed planes.
+  impostor; a long body with thin fins 79% against 73%. It needs no shader; the tree takes two and a half times as long
+  to bake as crossed planes, and a terrain of 2 million triangles 7.5 s.
 - `impostor <in> -o <out.glb>` makes an octahedral impostor: the model from 12 x 12 directions over the upper half of the
   sphere (`--sphere` for all of it), one frame each, laid out by octahedral mapping (`bakeImpostor`). Beside the quad and
   its colour go the normals in the model's own space, a 16-bit depth for parallax and a JSON file with the layout and

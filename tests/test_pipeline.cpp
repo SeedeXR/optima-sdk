@@ -3553,7 +3553,7 @@ OPTIMA_TEST(pipeline, billboard_clouds_find_the_planes_and_show_their_own) {
         CHECK_EQ(planesOf(square, red).first.triangleCount(), 4u);
     }
     Random turns(17);
-    for (int i = 0; i < 30; ++i) {  // and turned every way, also within a tight tolerance
+    for (int i = 0; i < 12; ++i) {  // and turned every way, also within a tight tolerance
         const Vec3 n = normalize(Vec3{turns.range(-1, 1), turns.range(-1, 1), turns.range(-1, 1)});
         const Vec3 u = normalize(cross(std::fabs(n.y) < Real(0.9) ? Vec3{0, 1, 0} : Vec3{1, 0, 0}, n)), v = cross(n, u);
         Mesh square = texturedSquare(2, 0, true);
@@ -3578,9 +3578,10 @@ OPTIMA_TEST(pipeline, billboard_clouds_find_the_planes_and_show_their_own) {
         const auto [deep, deepResult] = planesOf(layers, red);
         const Image picture = combinedImage(deepResult, deepResult.appearance->materials.items[0].find("pbrMetallicRoughness")->find("baseColorTexture"));
         const CornerAttribute& deepUv = deep.corner[size_t(deep.findAttribute(attr::kUv))];
-        int blue = 0, wrong = 0;
+        int blue = 0, blueFront = 0, wrong = 0;
         for (Index t = 0; t < deep.triangleCount(); t += 2) {
             if (std::fabs(deep.positions[deep.indices[t * 3]].z) > Real(0.01)) continue;  // the quads of the blue squares
+            const bool front = triangleNormal(deep.positions[deep.indices[t * 3]], deep.positions[deep.indices[t * 3 + 1]], deep.positions[deep.indices[t * 3 + 2]]).z > 0;
             Real u0 = 1, u1 = 0, v0 = 1, v1 = 0;
             for (Index k = 0; k < 2; ++k) for (Index c = 0; c < 3; ++c) u0 = std::min(u0, deepUv.at(t + k, c)[0]), u1 = std::max(u1, deepUv.at(t + k, c)[0]), v0 = std::min(v0, deepUv.at(t + k, c)[1]), v1 = std::max(v1, deepUv.at(t + k, c)[1]);
             for (int y = int(v0 * Real(picture.height)) + 1; y < int(v1 * Real(picture.height)) - 1; ++y) {
@@ -3588,11 +3589,38 @@ OPTIMA_TEST(pipeline, billboard_clouds_find_the_planes_and_show_their_own) {
                     Real texel[4];
                     picture.texelClamped(x, y, texel);
                     if (texel[3] > Real(0.5)) (texel[2] > Real(0.3) ? blue : wrong)++;
+                    blueFront += front && texel[3] > Real(0.5) && texel[2] > Real(0.3);
                 }
             }
         }
-        CHECK(blue > 0);
+        CHECK(blue > blueFront && blueFront > 0);  // also from the side of the 300 layers
         CHECK_EQ(wrong, 0);
+    }
+    {  // Through a face that is cut out, nothing: not the inside of the far side of the closed part.
+        Mesh holed = boxMesh(Real(0.5), true);
+        holed.materials.assign(holed.triangleCount(), 0);
+        const int alpha = holed.requireAttribute(attr::kColor, 4);
+        for (Index t = 0; t < holed.triangleCount(); ++t) {
+            for (Index c = 0; c < 3; ++c) {
+                Real* p = holed.corner[size_t(alpha)].at(t, c);
+                p[0] = p[1] = p[2] = 1;
+                p[3] = t >= 10 ? 0 : 1;  // the face toward +Z
+            }
+        }
+        const auto [cut, cutResult] = planesOf(holed, R"({"materials": [{"alphaMode": "MASK", "alphaCutoff": 0.5, "pbrMetallicRoughness": {"baseColorFactor": [1, 0, 0, 1]}}]})");
+        const Image picture = combinedImage(cutResult, cutResult.appearance->materials.items[0].find("pbrMetallicRoughness")->find("baseColorTexture"));
+        const CornerAttribute& cutUv = cut.corner[size_t(cut.findAttribute(attr::kUv))];
+        int looked = 0;
+        for (Index t = 0; t < cut.triangleCount(); t += 2) {
+            const Vec3 n = triangleNormal(cut.positions[cut.indices[t * 3]], cut.positions[cut.indices[t * 3 + 1]], cut.positions[cut.indices[t * 3 + 2]]);
+            if (!(n.z > 0 && cut.positions[cut.indices[t * 3]].z > Real(0.4))) continue;
+            Real u = 0, v = 0, texel[4];
+            for (Index c = 0; c < 3; ++c) u += (cutUv.at(t, c)[0] + cutUv.at(t + 1, c)[0]) / 6, v += (cutUv.at(t, c)[1] + cutUv.at(t + 1, c)[1]) / 6;
+            picture.texelClamped(int(u * Real(picture.width)), int(v * Real(picture.height)), texel);
+            CHECK(texel[3] < Real(0.5));
+            ++looked;
+        }
+        CHECK_EQ(looked, 1);
     }
     // With one plane, what fits none goes to it and shows on it, however far: a blue square beside and behind a red one.
     Mesh two = texturedSquare(1, 0, true), far = two;

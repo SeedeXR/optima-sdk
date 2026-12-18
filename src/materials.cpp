@@ -683,13 +683,16 @@ bool bakeViews(const Mesh& source, const GltfAppearance& look, const std::vector
         return true;
     };
     // The first surface along a ray, within `distance`, that the materials do not cut out, and that quad q shows if it is
-    // one. After 256 the last counts, unless it is one that q does not show.
+    // one. After 256 such surfaces that are cut out the last counts; those that q does not show are passed without
+    // counting, as each pass shortens the way by a step.
     auto firstSolid = [&](Vec3 from, Vec3 dir, Real distance, SurfaceHit& found, const Quad* q = nullptr) {
-        for (int layer = 0; layer < 256 && distance > 0; ++layer) {
+        for (int layer = 0; layer < 256 && distance > 0;) {
             SurfaceHit hit;
             hit.t = distance;
             if (!query.raycast(from, dir, hit)) return false;
-            if (((!q || shows(q, hit.triangle, dir)) && solid(hit)) || (layer == 255 && !q)) {
+            const bool shown = !q || shows(q, hit.triangle, dir);
+            layer += shown;
+            if ((shown && solid(hit)) || (shown && layer == 256)) {
                 found = hit;
                 return true;
             }
@@ -762,67 +765,12 @@ bool bakeViews(const Mesh& source, const GltfAppearance& look, const std::vector
 }  // namespace
 
 namespace {
-bool bakeBillboardCloud(const Mesh& source, const GltfAppearance& look, const BillboardSettings& settings, Mesh& cloud,
-                        MeshLoadInfo& result, std::string& error);
-}  // namespace
-
-bool bakeBillboards(const Mesh& source, const GltfAppearance& look, const BillboardSettings& settings, Mesh& billboard,
-                    MeshLoadInfo& result, std::string& error) {
-    billboard.clear();
-    if (source.empty()) {
-        error = "there is nothing to make a billboard of";
-        return false;
-    }
-    if (settings.cloud > 0) return bakeBillboardCloud(source, look, settings, billboard, result, error);
-    const AABB bounds = source.bounds();
-    const Vec3 middle = bounds.center();
-    // The quads: vertical ones at even angles, each as wide as the model seen square to it, one for each side, as each side
-    // shows another view and engines turn the normals of a back around. And one across, from above.
-    std::vector<Quad> quads;
-    const uint32_t planes = std::clamp<uint32_t>(settings.planes, 1, 16);
-    const Real tall = bounds.mx.y - bounds.mn.y;
-    for (uint32_t k = 0; k < planes && tall > Real(0); ++k) {
-        const Real angle = Real(3.14159265358979323846) * Real(k) / Real(planes), c = fp::cos(angle), s = fp::sin(angle);
-        const Vec3 along{c, 0, s}, normal{-s, 0, c};  // normal = along x up
-        Real wide = 0;
-        for (const Vec3& p : source.positions) wide = std::max(wide, std::fabs(dot(p - middle, along)));
-        if (!(wide > Real(0))) continue;
-        const Vec3 foot{middle.x, bounds.mn.y, middle.z}, up{0, tall, 0};
-        quads.push_back({foot - along * wide, along * (2 * wide), up, normal});
-        quads.push_back({foot + along * wide, along * (-2 * wide), up, -normal});
-    }
-    const Vec3 extent = bounds.size();
-    if (settings.top && extent.x > Real(0) && extent.z > Real(0)) {
-        quads.push_back({Vec3{bounds.mn.x, middle.y, bounds.mx.z}, Vec3{extent.x, 0, 0}, Vec3{0, 0, -extent.z}, Vec3{0, 1, 0}});
-    }
-    if (quads.empty()) {
-        error = !settings.top && tall == Real(0) && extent.x > Real(0) && extent.z > Real(0) ? "the model lies flat, so only the quad across shows it, and that was left out"
-                                                                                           : "the model is a line or a point; no quad shows it";
-        return false;
-    }
-    // In a grid of square cells, each as large as the widest, V downwards; a cell keeps the proportions of its quad.
-    const uint32_t columns = uint32_t(std::ceil(std::sqrt(double(quads.size())))), rows = uint32_t((quads.size() + columns - 1) / columns);
-    Real largest = 0;
-    for (const Quad& q : quads) largest = std::max({largest, length(q.across), length(q.up)});
-    const uint32_t size = std::max<uint32_t>(settings.size, 16);
-    const Real gutter = Real(4) / Real(size), cell = Real(1) / Real(std::max(columns, rows)), inner = cell - 2 * gutter;
-    for (size_t k = 0; k < quads.size(); ++k) {
-        Quad& q = quads[k];
-        q.u0 = Real(k % columns) * cell + gutter;
-        q.v0 = Real(k / columns) * cell + gutter;
-        q.w = inner * length(q.across) / largest;
-        q.h = inner * length(q.up) / largest;
-    }
-    return bakeViews(source, look, quads, size, settings.bake, billboard, result, error);
-}
-
-namespace {
 
 bool bakeBillboardCloud(const Mesh& source, const GltfAppearance& look, const BillboardSettings& settings, Mesh& cloud,
                         MeshLoadInfo& result, std::string& error) {
     const Index count = source.triangleCount();
     const AABB bounds = source.bounds();
-    const Real e = std::max(settings.tolerance, Real(1e-4)) * std::max(bounds.diagonal(), Real(1e-6));
+    const Real e = std::max(settings.tolerance, Real(1e-3)) * std::max(bounds.diagonal(), Real(1e-6));  // finer would need much memory
     const Real minCos = Real(0.5);  // a triangle may lean 60 degrees against its plane, as leaves do
     const uint32_t maxPlanes = std::clamp<uint32_t>(settings.cloud, 1, 64);
     std::vector<Vec3> normal(count);
@@ -852,6 +800,9 @@ bool bakeBillboardCloud(const Mesh& source, const GltfAppearance& look, const Bi
         const Vec3 n = normal[largest[i]];
         dirs.push_back(n.y < 0 || (n.y == 0 && (n.x < 0 || (n.x == 0 && n.z < 0))) ? -n : n);
     }
+    std::vector<Vec3> distinct;  // the largest triangles share their normals often
+    for (const Vec3& d : dirs) if (std::find(distinct.begin(), distinct.end(), d) == distinct.end()) distinct.push_back(d);
+    dirs.swap(distinct);
     const size_t K = dirs.size();
     // Offsets along each direction in bins of a quarter of the tolerance, so that the planes that two triangles of one
     // face both fit always include a bin.
@@ -877,28 +828,27 @@ bool bakeBillboardCloud(const Mesh& source, const GltfAppearance& look, const Bi
         b1 = std::min(b1, bins[k] - 1);
         return b0 <= b1;
     };
-    auto vote = [&](Index t, double sign) {
-        for (size_t k = 0; k < K; ++k) {
-            size_t b0, b1;
-            if (!range(t, k, b0, b1)) continue;
-            const double w = sign * area[t] * std::fabs(double(dot(normal[t], dirs[k])));
-            for (size_t b = b0; b <= b1; ++b) votes[first[k] + b] += w;
-        }
+    // The votes of `tris`, added or taken away: each direction its own, in triangle order, so any number of threads
+    // gives the same sums.
+    platform::ThreadPool pool(platform::hardwareThreads());
+    auto addVotes = [&](const std::vector<Index>& tris, double sign) {
+        pool.parallelFor(K, 4, [&](uint64_t begin, uint64_t end) {
+            for (uint64_t k = begin; k < end; ++k) {
+                for (Index t : tris) {
+                    size_t b0, b1;
+                    if (!range(t, size_t(k), b0, b1)) continue;
+                    const double w = sign * area[t] * std::fabs(double(dot(normal[t], dirs[k])));
+                    for (size_t b = b0; b <= b1; ++b) votes[first[k] + b] += w;
+                }
+            }
+        });
     };
     PlaneShows shows;
     std::vector<int>& owner = shows.owner;
     owner.assign(count, -1);
-    platform::ThreadPool pool(platform::hardwareThreads());
-    pool.parallelFor(K, 4, [&](uint64_t begin, uint64_t end) {  // each direction adds its own votes, in triangle order
-        for (uint64_t k = begin; k < end; ++k) {
-            for (Index t = 0; t < count; ++t) {
-                size_t b0, b1;
-                if (!range(t, size_t(k), b0, b1)) continue;
-                const double w = area[t] * std::fabs(double(dot(normal[t], dirs[k])));
-                for (size_t b = b0; b <= b1; ++b) votes[first[k] + b] += w;
-            }
-        }
-    });
+    std::vector<Index> all(count);
+    std::iota(all.begin(), all.end(), Index(0));
+    addVotes(all, 1);
     struct Plane {
         Vec3 n;
         Real offset;
@@ -913,13 +863,15 @@ bool bakeBillboardCloud(const Mesh& source, const GltfAppearance& look, const Bi
         const size_t k = size_t(std::upper_bound(first.begin(), first.end(), best) - first.begin()) - 1, b = best - first[k];
         const int id = int(planes.size());
         planes.push_back({dirs[k], low[k] + Real(b) * bin});
+        std::vector<Index> taken;
         for (Index t = 0; t < count; ++t) {
             size_t b0, b1;
             if (owner[t] < 0 && range(t, k, b0, b1) && b0 <= b && b <= b1) {
                 owner[t] = id;
-                vote(t, -1);
+                taken.push_back(t);
             }
         }
+        addVotes(taken, -1);
     }
     if (planes.empty()) {
         error = "no plane fits the model";
@@ -1024,6 +976,56 @@ bool bakeBillboardCloud(const Mesh& source, const GltfAppearance& look, const Bi
 }
 
 }  // namespace
+
+bool bakeBillboards(const Mesh& source, const GltfAppearance& look, const BillboardSettings& settings, Mesh& billboard,
+                    MeshLoadInfo& result, std::string& error) {
+    billboard.clear();
+    if (source.empty()) {
+        error = "there is nothing to make a billboard of";
+        return false;
+    }
+    if (settings.cloud > 0) return bakeBillboardCloud(source, look, settings, billboard, result, error);
+    const AABB bounds = source.bounds();
+    const Vec3 middle = bounds.center();
+    // The quads: vertical ones at even angles, each as wide as the model seen square to it, one for each side, as each side
+    // shows another view and engines turn the normals of a back around. And one across, from above.
+    std::vector<Quad> quads;
+    const uint32_t planes = std::clamp<uint32_t>(settings.planes, 1, 16);
+    const Real tall = bounds.mx.y - bounds.mn.y;
+    for (uint32_t k = 0; k < planes && tall > Real(0); ++k) {
+        const Real angle = Real(3.14159265358979323846) * Real(k) / Real(planes), c = fp::cos(angle), s = fp::sin(angle);
+        const Vec3 along{c, 0, s}, normal{-s, 0, c};  // normal = along x up
+        Real wide = 0;
+        for (const Vec3& p : source.positions) wide = std::max(wide, std::fabs(dot(p - middle, along)));
+        if (!(wide > Real(0))) continue;
+        const Vec3 foot{middle.x, bounds.mn.y, middle.z}, up{0, tall, 0};
+        quads.push_back({foot - along * wide, along * (2 * wide), up, normal});
+        quads.push_back({foot + along * wide, along * (-2 * wide), up, -normal});
+    }
+    const Vec3 extent = bounds.size();
+    if (settings.top && extent.x > Real(0) && extent.z > Real(0)) {
+        quads.push_back({Vec3{bounds.mn.x, middle.y, bounds.mx.z}, Vec3{extent.x, 0, 0}, Vec3{0, 0, -extent.z}, Vec3{0, 1, 0}});
+    }
+    if (quads.empty()) {
+        error = !settings.top && tall == Real(0) && extent.x > Real(0) && extent.z > Real(0) ? "the model lies flat, so only the quad across shows it, and that was left out"
+                                                                                           : "the model is a line or a point; no quad shows it";
+        return false;
+    }
+    // In a grid of square cells, each as large as the widest, V downwards; a cell keeps the proportions of its quad.
+    const uint32_t columns = uint32_t(std::ceil(std::sqrt(double(quads.size())))), rows = uint32_t((quads.size() + columns - 1) / columns);
+    Real largest = 0;
+    for (const Quad& q : quads) largest = std::max({largest, length(q.across), length(q.up)});
+    const uint32_t size = std::max<uint32_t>(settings.size, 16);
+    const Real gutter = Real(4) / Real(size), cell = Real(1) / Real(std::max(columns, rows)), inner = cell - 2 * gutter;
+    for (size_t k = 0; k < quads.size(); ++k) {
+        Quad& q = quads[k];
+        q.u0 = Real(k % columns) * cell + gutter;
+        q.v0 = Real(k / columns) * cell + gutter;
+        q.w = inner * length(q.across) / largest;
+        q.h = inner * length(q.up) / largest;
+    }
+    return bakeViews(source, look, quads, size, settings.bake, billboard, result, error);
+}
 
 bool bakeImpostor(const Mesh& source, const GltfAppearance& look, const ImpostorSettings& settings, Mesh& quad,
                   MeshLoadInfo& result, Image& normals, Image& depth, Json& description, std::string& error) {
