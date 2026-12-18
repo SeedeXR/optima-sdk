@@ -978,14 +978,21 @@ Index removeHiddenTriangles(Mesh& mesh, const VisibilitySettings& settings) {
     auto cellOf = [&](Vec3 p, int d) { return int64_t(std::floor(double((p[d] - box.mn[d]) / cellSize))); };
     auto keyOf = [](int64_t x, int64_t y, int64_t z) { return (x + 1048576) * 4398046511104LL + (y + 1048576) * 2097152 + (z + 1048576); };
     auto middleOf = [&](Index t) { return (corner(t, 0) + corner(t, 1) + corner(t, 2)) * Real(1.0 / 3.0); };
-    // Whether `t` sees out through where the way from `q` to its viewer `to` passes: through points along that way, as one
-    // of them lies in the opening that `q` is seen through; where, in viewer[t].
+    // Whether `t` sees out through where the way from `q` to its viewer `to` passes: first through where that way leaves
+    // the bounding box, where an opening in the outside lies, then through points along it, as one of them may lie in an
+    // opening further in; where, in viewer[t].
     auto through = [&](Index t, Vec3 q, Vec3 to) {
         const Vec3 n = normalize(triangleNormal(corner(t, 0), corner(t, 1), corner(t, 2)));
+        Real exit = 1;  // where the way leaves the bounding box: an opening in the outside lies there
+        for (int d = 0; d < 3; ++d) {
+            const Real step = to[d] - q[d];
+            if (step > 0) exit = std::min(exit, (box.mx[d] - q[d]) / step);
+            if (step < 0) exit = std::min(exit, (box.mn[d] - q[d]) / step);
+        }
         for (uint32_t i = 0, points = std::min<uint32_t>(pointCount(t), 8); i < points; ++i) {
             double turn;
             const Vec3 p = pointOf(t, i, turn);
-            for (Real f : {Real(0), Real(0.05), Real(0.1), Real(0.2), Real(0.35), Real(0.5)}) {
+            for (Real f : {Real(0), std::max(exit, Real(0)), Real(0.05), Real(0.1), Real(0.2), Real(0.35), Real(0.5)}) {
                 const Vec3 via = q + (to - q) * f, at = f == Real(0) ? to : p + normalize(via - p) * (4 * radius);
                 if (length(via - p) > Real(0) && reaches(p, n, at)) return viewer[t] = at, true;
             }

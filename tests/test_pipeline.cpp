@@ -707,6 +707,69 @@ OPTIMA_TEST(pipeline, hidden_removal_keeps_small_parts_seen_through_a_slit) {
     CHECK_EQ(changed, 0);
 }
 
+// A closed box of one-sided walls with a slit, and small cubes close to its walls, far from what the slit shows of others:
+// a cube seen through the slit aims through where the way of a visible part leaves the box, the opening.
+OPTIMA_TEST(pipeline, hidden_removal_keeps_small_parts_near_walls_seen_through_a_slit) {
+    const int n = 10;
+    const Real slit = Real(2) / 150;  // as wide as a row of 150 x 150 quads: narrow, as seen from the walls
+    Mesh m;
+    auto quad = [&](Vec3 a, Vec3 b, Vec3 c, Vec3 d) {
+        const Index i = m.addVertex(a), j = m.addVertex(b), k = m.addVertex(c), l = m.addVertex(d);
+        m.addTriangle(i, j, k);
+        m.addTriangle(i, k, l);
+    };
+    for (int axis = 0; axis < 3; ++axis) {  // one-sided walls facing out
+        for (int side : {-1, 1}) {
+            if (axis == 1 && side < 0) continue;  // the front, below
+            const int u = (axis + 1) % 3, v = (axis + 2) % 3;
+            for (int i = 0; i < n; ++i) {
+                for (int j = 0; j < n; ++j) {
+                    Vec3 q[4];
+                    const int corners[4][2] = {{i, j}, {i + 1, j}, {i + 1, j + 1}, {i, j + 1}};
+                    for (int k = 0; k < 4; ++k) {
+                        q[k][axis] = Real(side);
+                        q[k][u] = Real(-1) + Real(2 * corners[k][0]) / n;
+                        q[k][v] = Real(-1) + Real(2 * corners[k][1]) / n;
+                    }
+                    if (side < 0) std::swap(q[1], q[3]);
+                    quad(q[0], q[1], q[2], q[3]);
+                }
+            }
+        }
+    }
+    quad({-1, -1, -1}, {0, -1, -1}, {0, -1, 1}, {-1, -1, 1});  // the front in two, the slit between at x in (0, slit)
+    quad({slit, -1, -1}, {1, -1, -1}, {1, -1, 1}, {slit, -1, 1});
+    Random rng(2);
+    for (int i = 0; i < 2000; ++i) {
+        Vec3 at;
+        do at = {rng.range(Real(-0.98), Real(0.98)), rng.range(Real(-0.98), Real(0.98)), rng.range(Real(-0.98), Real(0.98))};
+        while (Real(1) - std::max({std::fabs(at.x), at.y, std::fabs(at.z)}) >= Real(0.08));  // near the back, sides, top or bottom
+        Mesh cube = boxMesh(Real(0.004), true);
+        for (Vec3& p : cube.positions) p = p + at;
+        CHECK(m.append(cube));
+    }
+    Mesh less = m;
+    removeHiddenTriangles(less);
+    MeshQuery before, after;
+    before.build(m);
+    after.build(less);
+    int through = 0, changed = 0;
+    for (int e = 0; e < 49; ++e) {
+        const Vec3 eye{Real(e % 7 - 3) * Real(0.3), Real(-1.3), Real(e / 7 - 3) * Real(0.3)};
+        for (int i = 0; i < 1000; ++i) {
+            for (int j = 1; j < 8; ++j) {
+                const Vec3 at{Real(j) / 8 * slit, Real(-1), Real(i) / 500 - 1};
+                SurfaceHit a, b;
+                if (!before.raycast(eye, at - eye, a) || a.t < Real(1.01)) continue;
+                ++through;
+                changed += !after.raycast(eye, at - eye, b) || a.t != b.t;
+            }
+        }
+    }
+    CHECK(through > 100000);
+    CHECK_EQ(changed, 0);
+}
+
 // Seen only through a window or deep in a pipe: neighbours of what is seen find their way out too.
 OPTIMA_TEST(pipeline, hidden_removal_finds_the_way_through_openings) {
     auto box = [](Mesh& m, Vec3 a, Vec3 b) {

@@ -72,8 +72,9 @@ None was requested; listed so that the distance to large commercial tools is kno
   directions, as for buildings seen only from above, would remove more
   - Small separate parts behind a slit lost triangles: 920 of 378,000 rays through a 1 cm slit into a room of 600 small
     cubes saw something else. Unseen triangles now try the views of nearby parts seen from their side: none (2026-12-18)
-  - Small parts close to a dense wall still lose some: of 679,000 rays through a slit into a box of 300 x 300 quads per
-    face with 3,000 cubes of 8 mm near its walls, 1,149 meet something else (3,897 before the pass above)
+  - Small parts close to walls lost some: of 679,000 rays through a slit into a box of 300 x 300 quads per face with
+    3,000 cubes of 8 mm near its walls, 1,149 met something else. A line through a point beside a 7 mm slit misses it;
+    unseen triangles now aim first through where the way of a nearby part leaves the bounding box: none (2026-12-19)
 - [x] Occlusion meshes (`occluder`, `makeOccluder`, 2026-12-18)
 - [x] Billboards (`billboard`, `bakeBillboards`, 2026-12-18), the colour darkened by the sky each point sees
 - [x] Hidden removal keeps leaves of which only the tip shows (2026-12-18): their corners are tried last.
@@ -86,6 +87,10 @@ None was requested; listed so that the distance to large commercial tools is kno
 - [x] Billboards get the quad across by default (2026-12-18, owner's approval): worst view from above 14% to 57%
 - [x] Billboard clouds (`billboard --cloud`, 2026-12-18): 80% on the test tree with 48 planes, above the 67% of crossed
   planes, near the 82% of impostors and without a shader
+- [ ] Billboard clouds cover too much: an independent check found their error almost all extra coverage (4 to 15% of
+  the outline against 1 to 3% missing); a trunk comes out 3 to 4 pixels too wide on each side. Likely the slab rule
+  and showing all of a closed part flatten thick parts onto planes they do not lie in. Try giving each closed part to
+  one plane, or no slab for parts thicker than it, and measure with `build-work/ic/cmp.py`
 - [x] As-rigid-as-possible parameterization (R6, `src/unwrap.cpp`, 2026-12-17)
 - [x] Displacement and opacity bakes, 16-bit PNG (`bake --displacement`, `--opacity`, 2026-12-17)
 - [x] T-junction removal (`repair --t-junctions`, 2026-12-17)
