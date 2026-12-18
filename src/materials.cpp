@@ -685,6 +685,8 @@ bool bakeViews(const Mesh& source, const GltfAppearance& look, const std::vector
     // The first surface along a ray, within `distance`, that the materials do not cut out, and that quad q shows if it is
     // one. After 256 such surfaces that are cut out the last counts; those that q does not show are passed without
     // counting, as each pass shortens the way by a step.
+    // ponytail: a ray of a cloud's quad crosses every triangle of other planes on its way, one cast each; for scenes
+    // hundreds of layers deep, a cast that skips them inside the tree would be faster.
     auto firstSolid = [&](Vec3 from, Vec3 dir, Real distance, SurfaceHit& found, const Quad* q = nullptr) {
         for (int layer = 0; layer < 256 && distance > 0;) {
             SurfaceHit hit;
