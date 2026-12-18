@@ -344,7 +344,7 @@ Json numbers(std::initializer_list<Real> values) {
 }  // namespace
 
 bool bakeMaterials(const Mesh& source, const GltfAppearance& look, const MeshQuery& sourceQuery, const MappingImage& mapping, const BakeSettings& settings,
-                   Mesh& processed, MeshLoadInfo& result, std::string& error) {
+                   Mesh& processed, MeshLoadInfo& result, std::string& error, const Image* coverage) {
     result = {};
     const int newUv = processed.findAttribute(attr::kUv);
     if (source.empty() || processed.empty() || newUv < 0 || processed.corner[size_t(newUv)].dim != 2 || mapping.mappedCount() == 0) {
@@ -378,13 +378,17 @@ bool bakeMaterials(const Mesh& source, const GltfAppearance& look, const MeshQue
         result.materials.push_back(std::string("combined") + (mode == "MASK" ? "_cut" : mode == "BLEND" ? "_transparent" : "") + (groups.size() > 1 && doubleSided ? "_two_sided" : ""));
     }
     const std::vector<Index> target = texelOwners(source, processed, mapping);
+    std::vector<Index> groupOf(processed.triangleCount(), 0);
+    if (coverage) {  // one material, cut out where nothing is; each quad of a billboard shows one side
+        groups = {{Group{"MASK", false}, 0}};
+        result.materials = {"billboard"};
+    } else {
     std::vector<uint32_t> votes(size_t(processed.triangleCount()) * groups.size(), 0);
     for (size_t i = 0; i < target.size(); ++i) {
         if (target[i] == kInvalidIndex) continue;
         const Material& m = materials.at(materialOf(mapping.triangle[i]));
         ++votes[size_t(target[i]) * groups.size() + groups.at({m.mode, m.doubleSided})];
     }
-    std::vector<Index> groupOf(processed.triangleCount());
     for (Index t = 0; t < processed.triangleCount(); ++t) {
         const auto from = votes.begin() + std::ptrdiff_t(size_t(t) * groups.size()), most = std::max_element(from, from + std::ptrdiff_t(groups.size()));
         groupOf[t] = Index(most - from);
@@ -396,12 +400,13 @@ bool bakeMaterials(const Mesh& source, const GltfAppearance& look, const MeshQue
         const Material& m = hit == kInvalidIndex ? materials.begin()->second : materials.at(materialOf(hit));
         groupOf[t] = groups.at({m.mode, m.doubleSided});
     }
+    }
 
     // Which images are needed, and the brightest glow: an image ends at 1.
     if (const int own = processed.findAttribute(attr::kColor); own >= 0) processed.corner.erase(processed.corner.begin() + own);
     const int colours = source.findAttribute(attr::kColor);
     const Material& first = materials.begin()->second;
-    bool colourVaries = colours >= 0, surfaceVaries = false, hasOcclusion = false, glowVaries = false;
+    bool colourVaries = colours >= 0 || coverage, surfaceVaries = false, hasOcclusion = false, glowVaries = false;
     Real brightest = 0;
     for (const auto& [id, m] : materials) {
         colourVaries = colourVaries || m.colourMap.image || m.colour != first.colour || (m.mode == "MASK" && m.cutoff != Real(0.5));
@@ -503,6 +508,9 @@ bool bakeMaterials(const Mesh& source, const GltfAppearance& look, const MeshQue
     auto add = [&](const char* name, Image& image, bool alpha) {  // returns a reference to the new texture
         if (settings.dilation > 0) dilateImage(image, mapping, settings.dilation);
         if (settings.fill != FillMode::None) fillUnmapped(image, mapping, settings.fill);
+        if (alpha && coverage) {  // after the colours have spread, so that what is empty stays so
+            for (size_t i = 0; i < image.texelCount(); ++i) image.bytes[i * 4 + 3] = coverage->bytes[i];
+        }
         std::vector<uint8_t> bytes;
         ImageSaveOptions save;
         save.forceChannels = alpha ? 4 : 3;
@@ -518,7 +526,7 @@ bool bakeMaterials(const Mesh& source, const GltfAppearance& look, const MeshQue
         out->textures.push(std::move(texture));
         return reference;
     };
-    const bool anyAlpha = std::any_of(materials.begin(), materials.end(), [](const auto& m) { return m.second.mode != "OPAQUE"; });
+    const bool anyAlpha = coverage || std::any_of(materials.begin(), materials.end(), [](const auto& m) { return m.second.mode != "OPAQUE"; });
     const Json colourMap = colourVaries ? add("baseColor", colourImage, anyAlpha) : Json();
     const Json surfaceMap = surfaceVaries ? add("occlusionRoughnessMetallic", surfaceImage, false) : Json();
     const Json glowMap = glowVaries ? add("emissive", glowImage, false) : Json();
@@ -572,6 +580,141 @@ bool bakeMaterials(const Mesh& source, const GltfAppearance& look, const MeshQue
     processed.materials = std::move(groupOf);
     result.appearance = std::move(out);
     return true;
+}
+
+bool bakeBillboards(const Mesh& source, const GltfAppearance& look, const BillboardSettings& settings, Mesh& billboard,
+                    MeshLoadInfo& result, std::string& error) {
+    billboard.clear();
+    if (source.empty()) {
+        error = "there is nothing to make a billboard of";
+        return false;
+    }
+    const AABB bounds = source.bounds();
+    const Vec3 middle = bounds.center();
+    const Real reach = std::max(bounds.diagonal(), Real(1e-6));
+    // The quads: vertical ones at even angles, each as wide as the model seen square to it, one for each side, as each side
+    // shows another view and engines turn the normals of a back around. And one across, from above, if asked.
+    struct Quad {
+        Vec3 corner, across, up, normal;  ///< corner + s * across + t * up, for s and t in [0, 1], facing `normal`
+        Real u0 = 0, v0 = 0, w = 0, h = 0;  ///< its rectangle in the image, V downwards
+    };
+    std::vector<Quad> quads;
+    const uint32_t planes = std::clamp<uint32_t>(settings.planes, 1, 16);
+    const Real tall = bounds.mx.y - bounds.mn.y;
+    for (uint32_t k = 0; k < planes && tall > Real(0); ++k) {
+        const Real angle = Real(3.14159265358979323846) * Real(k) / Real(planes), c = fp::cos(angle), s = fp::sin(angle);
+        const Vec3 along{c, 0, s}, normal{-s, 0, c};  // normal = along x up
+        Real wide = 0;
+        for (const Vec3& p : source.positions) wide = std::max(wide, std::fabs(dot(p - middle, along)));
+        if (!(wide > Real(0))) continue;
+        const Vec3 foot{middle.x, bounds.mn.y, middle.z}, up{0, tall, 0};
+        quads.push_back({foot - along * wide, along * (2 * wide), up, normal});
+        quads.push_back({foot + along * wide, along * (-2 * wide), up, -normal});
+    }
+    const Vec3 extent = bounds.size();
+    if (settings.top && extent.x > Real(0) && extent.z > Real(0)) {
+        quads.push_back({Vec3{bounds.mn.x, middle.y, bounds.mx.z}, Vec3{extent.x, 0, 0}, Vec3{0, 0, -extent.z}, Vec3{0, 1, 0}});
+    }
+    if (quads.empty()) {
+        error = "the model is flat; for one that lies flat, use --top";
+        return false;
+    }
+    // In a grid of square cells, each as large as the widest, V downwards; a cell keeps the proportions of its quad.
+    const uint32_t columns = uint32_t(std::ceil(std::sqrt(double(quads.size())))), rows = uint32_t((quads.size() + columns - 1) / columns);
+    Real largest = 0;
+    for (const Quad& q : quads) largest = std::max({largest, length(q.across), length(q.up)});
+    const int uv = billboard.requireAttribute(attr::kUv, 2);
+    const uint32_t size = std::max<uint32_t>(settings.size, 16);
+    const Real gutter = Real(4) / Real(size), cell = Real(1) / Real(std::max(columns, rows)), inner = cell - 2 * gutter;
+    for (size_t k = 0; k < quads.size(); ++k) {
+        Quad& q = quads[k];
+        q.u0 = Real(k % columns) * cell + gutter;
+        q.v0 = Real(k / columns) * cell + gutter;
+        q.w = inner * length(q.across) / largest;
+        q.h = inner * length(q.up) / largest;
+        const Index v[4] = {billboard.addVertex(q.corner), billboard.addVertex(q.corner + q.across), billboard.addVertex(q.corner + q.across + q.up), billboard.addVertex(q.corner + q.up)};
+        const Real corners[4][2] = {{q.u0, q.v0 + q.h}, {q.u0 + q.w, q.v0 + q.h}, {q.u0 + q.w, q.v0}, {q.u0, q.v0}};
+        for (const std::array<int, 3>& tri : {std::array<int, 3>{0, 1, 2}, {0, 2, 3}}) {
+            const Index t = billboard.addTriangle(v[tri[0]], v[tri[1]], v[tri[2]]);
+            for (Index corner = 0; corner < 3; ++corner) std::copy_n(corners[tri[corner]], 2, billboard.corner[size_t(uv)].at(t, corner));
+        }
+    }
+    computeNormals(billboard);
+
+    // What each texel shows: the first surface along the ray from outside that the materials do not cut out.
+    const bool sourceHas = source.materials.size() == source.triangleCount();
+    std::map<Index, Material> materials;
+    LookReader reader(look, source);
+    for (Index t = 0; t < source.triangleCount(); ++t) {
+        const auto [at, fresh] = materials.try_emplace(sourceHas ? source.materials[t] : Index(0));
+        if (fresh && !reader.read(at->first, at->second)) {
+            error = reader.error;
+            return false;
+        }
+    }
+    const int colours = source.findAttribute(attr::kColor);
+    auto solid = [&](const SurfaceHit& hit) {
+        const Material& m = materials.at(sourceHas ? source.materials[hit.triangle] : Index(0));
+        if (m.mode == "OPAQUE") return true;
+        Real alpha = m.colour[3];
+        const Real w = Real(1) - hit.u - hit.v;
+        if (m.colourMap.image) {
+            const CornerAttribute& uvs = source.corner[size_t(m.colourMap.attribute)];
+            const Real at[2] = {w * uvs.at(hit.triangle, 0)[0] + hit.u * uvs.at(hit.triangle, 1)[0] + hit.v * uvs.at(hit.triangle, 2)[0],
+                                w * uvs.at(hit.triangle, 0)[1] + hit.u * uvs.at(hit.triangle, 1)[1] + hit.v * uvs.at(hit.triangle, 2)[1]};
+            alpha *= m.colourMap.image->sample(m.colourMap.at(at), m.colourMap.wrap, 1)[3];
+        }
+        if (colours >= 0 && source.corner[size_t(colours)].dim == 4) {
+            const CornerAttribute& c = source.corner[size_t(colours)];
+            alpha *= w * c.at(hit.triangle, 0)[3] + hit.u * c.at(hit.triangle, 1)[3] + hit.v * c.at(hit.triangle, 2)[3];
+        }
+        return alpha >= (m.mode == "MASK" ? m.cutoff : Real(0.5));
+    };
+    MeshQuery query;
+    query.build(source);
+    const Real step = Real(1e-5) * reach;
+    auto firstSolid = [&](Vec3 at, Vec3 normal, SurfaceHit& found) {
+        Vec3 from = at + normal * reach;
+        Real left = 2 * reach;
+        for (int layer = 0; layer < 256 && left > 0; ++layer) {
+            SurfaceHit hit;
+            hit.t = left;
+            if (!query.raycast(from, -normal, hit)) return false;
+            if (solid(hit) || layer == 255) {  // the last one counts, rather than nothing
+                found = hit;
+                return true;
+            }
+            from = from - normal * (hit.t + step);
+            left -= hit.t + step;
+        }
+        return false;
+    };
+    MappingImage mapping(size, size);
+    Image coverage(size, size, 1);
+    forEachAtlasTexel(billboard, size, size, [&](uint32_t x, uint32_t y, Index t, Real, Real) {
+        const Quad& q = quads[t / 2];
+        int covered = 0;
+        bool mapped = false;
+        for (int sample = -1; sample < 4; ++sample) {  // the middle, then four for how much is covered
+            const Real su = (Real(x) + (sample < 0 ? Real(0.5) : Real(0.25) + Real(0.5) * Real(sample % 2))) / Real(size);
+            const Real sv = (Real(y) + (sample < 0 ? Real(0.5) : Real(0.25) + Real(0.5) * Real(sample / 2))) / Real(size);
+            SurfaceHit hit;
+            if (!firstSolid(q.corner + q.across * ((su - q.u0) / q.w) + q.up * ((q.v0 + q.h - sv) / q.h), q.normal, hit)) continue;
+            covered += sample >= 0;
+            if (!mapped) {
+                mapping.triangle[size_t(y) * size + x] = hit.triangle;
+                mapping.bary[(size_t(y) * size + x) * 2] = hit.u;
+                mapping.bary[(size_t(y) * size + x) * 2 + 1] = hit.v;
+                mapped = true;
+            }
+        }
+        coverage.bytes[size_t(y) * size + x] = uint8_t((covered * 255 + 2) / 4);  // two of four is a half, and stays
+    });
+    if (mapping.mappedCount() == 0) {
+        error = "the billboard shows nothing";
+        return false;
+    }
+    return bakeMaterials(source, look, query, mapping, settings.bake, billboard, result, error, &coverage);
 }
 
 }  // namespace optima

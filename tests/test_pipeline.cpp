@@ -3304,3 +3304,77 @@ OPTIMA_TEST(pipeline, baked_normals_point_out_of_the_surface) {
     for (size_t i = 0; i < normals.data.size(); i += 3) std::copy_n(&over.x, 3, &normals.data[i]);
     bake(steep, texturedSquare(1, 0, true), over);
 }
+
+// A stand-in for far away: the model as seen square to each quad, cut out where nothing is, and through what its
+// materials cut out.
+OPTIMA_TEST(pipeline, billboards_show_the_model_and_see_through_cut_outs) {
+    auto texel = [](const Image& image, Real u, Real v) {
+        std::array<Real, 4> c{};
+        image.texelClamped(int(u * Real(image.width)), int(v * Real(image.height)), c.data());
+        return c;
+    };
+    // The picture of quad `k`: its texture coordinates span a rectangle of the image.
+    auto rectOf = [](const Mesh& b, Index quad) {
+        const CornerAttribute& uv = b.corner[size_t(b.findAttribute(attr::kUv))];
+        Real lo[2] = {1, 1}, hi[2] = {0, 0};
+        for (Index t = quad * 2; t < quad * 2 + 2; ++t) {
+            for (Index c = 0; c < 3; ++c) {
+                for (int k = 0; k < 2; ++k) lo[k] = std::min(lo[k], uv.at(t, c)[k]), hi[k] = std::max(hi[k], uv.at(t, c)[k]);
+            }
+        }
+        return std::array<Real, 4>{lo[0], lo[1], hi[0], hi[1]};
+    };
+    Mesh ball = detailedSphere(48);
+    ball.materials.assign(ball.triangleCount(), 0);
+    Mesh billboard;
+    MeshLoadInfo result;
+    std::string error;
+    BillboardSettings settings;
+    settings.size = 256;
+    CHECK_MSG(bakeBillboards(ball, lookFrom(R"({"materials": [{"pbrMetallicRoughness": {"baseColorFactor": [1, 0, 0, 1]}}]})", {}), settings, billboard, result, error), error);
+    CHECK_EQ(billboard.triangleCount(), 12u);  // three planes, two sides
+    const Json& material = result.appearance->materials.items[0];
+    CHECK(material.getString("alphaMode", "") == "MASK" && !material.getBool("doubleSided", false));
+    const Image colour = combinedImage(result, material.find("pbrMetallicRoughness")->find("baseColorTexture"));
+    for (Index quad = 0; quad < 6; ++quad) {
+        const std::array<Real, 4> r = rectOf(billboard, quad);
+        const std::array<Real, 4> middle = texel(colour, (r[0] + r[2]) / 2, (r[1] + r[3]) / 2), corner = texel(colour, r[0] + Real(0.01), r[1] + Real(0.01));
+        CHECK(middle[0] > Real(0.95) && middle[1] < Real(0.05) && middle[3] > Real(0.99));
+        CHECK_EQ(corner[3], Real(0));
+        double covered = 0, all = 0;
+        for (int j = 0; j < 40; ++j) {
+            for (int i = 0; i < 40; ++i) {
+                covered += texel(colour, r[0] + (r[2] - r[0]) * (Real(i) + Real(0.5)) / 40, r[1] + (r[3] - r[1]) * (Real(j) + Real(0.5)) / 40)[3];
+                ++all;
+            }
+        }
+        CHECK_NEAR(covered / all, 3.14159 / 4, 0.04);  // a disc in its square
+    }
+    // A leaf, transparent on its left, in front of a blue box: the box shows through the left, the leaf on the right.
+    Mesh leaf = texturedSquare(1, Real(0.6), true), box = boxMesh(Real(0.25), true);
+    for (Vec3& p : leaf.positions) p = Vec3{p.x * 2 - 1, p.y * 2 - 1, p.z};
+    leaf.materials.assign(leaf.triangleCount(), 0);
+    box.materials.assign(box.triangleCount(), 1);
+    CHECK(leaf.append(box));
+    const GltfAppearance::Image half = picture(64, [](Real u, Real) { return std::array<Real, 4>{0, 1, 0, u < Real(0.5) ? Real(0) : Real(1)}; });
+    settings.planes = 1;
+    CHECK_MSG(bakeBillboards(leaf, lookFrom(R"({"materials": [{"alphaMode": "MASK", "doubleSided": true, "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}},
+        {"pbrMetallicRoughness": {"baseColorFactor": [0, 0, 1, 1]}}], "textures": [{"source": 0}]})", {half}), settings, billboard, result, error), error);
+    const Image seen = combinedImage(result, result.appearance->materials.items[0].find("pbrMetallicRoughness")->find("baseColorTexture"));
+    const std::array<Real, 4> r = rectOf(billboard, 0);
+    const std::array<Real, 4> left = texel(seen, r[0] + (r[2] - r[0]) * Real(0.45), (r[1] + r[3]) / 2), right = texel(seen, r[0] + (r[2] - r[0]) * Real(0.8), (r[1] + r[3]) / 2);
+    const std::array<Real, 4> beside = texel(seen, r[0] + (r[2] - r[0]) * Real(0.15), (r[1] + r[3]) / 2);
+    CHECK(left[2] > Real(0.95) && left[3] > Real(0.99));    // the box, through the leaf
+    CHECK(right[1] > Real(0.95) && right[3] > Real(0.99));  // the leaf
+    CHECK_EQ(beside[3], Real(0));                           // nothing: cut out, and no box behind
+    // From behind: the box, nothing of the leaf in front of it, and the picture square to that side.
+    const std::array<Real, 4> back = rectOf(billboard, 1);
+    const std::array<Real, 4> behind = texel(seen, (back[0] + back[2]) / 2, (back[1] + back[3]) / 2);
+    CHECK(behind[2] > Real(0.95) && behind[1] < Real(0.05) && behind[3] > Real(0.99));
+    // Each quad faces the side it shows.
+    for (Index quad = 0; quad < 2; ++quad) {
+        const Vec3 n = triangleNormal(billboard.positions[billboard.indices[quad * 6]], billboard.positions[billboard.indices[quad * 6 + 1]], billboard.positions[billboard.indices[quad * 6 + 2]]);
+        CHECK(n.z * (quad == 0 ? 1 : -1) > 0);
+    }
+}
+

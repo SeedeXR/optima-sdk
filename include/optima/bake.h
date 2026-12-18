@@ -111,8 +111,22 @@ bool bakeNormals(const Mesh& source, const Mesh& processed, const MappingImage& 
 /// normals and glow. `processed` gets new material numbers: one material, or one each for opaque, cut-out and transparent,
 /// one-sided and two-sided parts, which share the images. Its vertex colours go, those of the source are in the images. `result` gets the materials, and warnings about what they cannot
 /// show. Needs images that `loadImage` reads.
+/// With `coverage`, one grey value per texel, the result is one cut-out material whose alpha is that.
 bool bakeMaterials(const Mesh& source, const GltfAppearance& look, const MeshQuery& sourceQuery, const MappingImage& mapping,
-                   const BakeSettings& settings, Mesh& processed, MeshLoadInfo& result, std::string& error);
+                   const BakeSettings& settings, Mesh& processed, MeshLoadInfo& result, std::string& error,
+                   const Image* coverage = nullptr);
+
+struct BillboardSettings {
+    uint32_t planes = 3;      ///< vertical quads through the middle, at even angles around the up axis (+Y), one per side
+    bool top = false;         ///< and one across, for views from above
+    uint32_t size = 1024;     ///< of the images
+    BakeSettings bake;
+};
+/// A stand-in for far away: quads that show the model as seen square to each, in colour with its cut-out, roughness,
+/// metal and normals, in one cut-out material. Each side of a plane is a quad of its own, with the view from that side. Rays pass through what the materials cut out or make
+/// transparent, so the holes of leaves stay holes. `look` may be empty for files without materials.
+bool bakeBillboards(const Mesh& source, const GltfAppearance& look, const BillboardSettings& settings, Mesh& billboard,
+                    MeshLoadInfo& result, std::string& error);
 /// Distance from the processed surface to the source along the processed normal, outwards positive, as a
 /// 16-bit grey image: 0.5 + 0.5 * distance / scale. A `scale` of 0 is set to the largest distance found. With
 /// `settings.distances` the image holds the distances in the units of the model as 32-bit floats, and `scale` is 1.

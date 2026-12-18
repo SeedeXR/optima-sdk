@@ -343,6 +343,30 @@ Vertex colours that a file lacks are white, normals that it lacks are computed.
 Reduce, unwrap and bake the result like any other mesh; with
 .Cm bake Fl o
 all its materials become one set of textures.
+.It Cm billboard Ar mesh Fl o Ar out.glb
+Write a stand-in for far away: vertical quads through the middle of the model, at
+even angles around the up axis
+.Pq +Y ,
+each side showing the model as seen square to it, in colour with its cut-out,
+roughness, metal and normals.
+Each side is a quad of its own, so that the back of a tree shows its back and is
+lit the right way.
+One cut-out material.
+Rays pass through what the materials cut out or make transparent, so the holes of
+leaves stay holes.
+The output needs a format with textures:
+.Pa .glb ,
+.Pa .gltf
+or
+.Pa .fbx .
+.Bl -tag -width Ds
+.It Fl -planes Ar n
+Vertical planes, of two quads each; the default is 3.
+.It Fl -top
+And one across, for views from above.
+.It Fl -size Ar n
+Width and height of the images; the default is 1024.
+.El
 .It Cm occluder Ar mesh Fl o Ar out
 Write a closed mesh of few triangles that lies entirely inside the model, for
 engines that cull with occluder meshes: drawn only into the depth buffer, it hides

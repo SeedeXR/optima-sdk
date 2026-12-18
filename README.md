@@ -30,6 +30,7 @@ optima lod high.glb --ratios 0.5,0.25,0.1 --prefix high               # a chain 
 optima remesh scan.glb -o proxy.glb --on-screen-size 128              # one closed proxy surface
 optima merge chair.glb table.glb lamp.fbx -o room.glb                 # several files into one
 optima occluder building.glb -o building_occluder.obj                 # for occlusion culling, always inside
+optima billboard tree.glb -o tree_far.glb --planes 3                  # crossed quads for far away
 optima pipeline examples/pipeline_suzanne.json                        # several steps from a file
 ```
 

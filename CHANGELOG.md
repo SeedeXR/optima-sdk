@@ -33,6 +33,11 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
   entirely inside the model, so it never hides what can be seen: from the voxels inside the model that touch none of
   its triangles, reduced, and checked triangle by triangle against the model as it is stored (`makeOccluder`). Suzanne
   gets one of 256 triangles that fills 47% of her inside in under a second; a box gets 12.
+- `billboard <in> -o <out>` makes a stand-in for far away: crossed planes whose sides show the model as seen square to
+  each, in colour with its cut-out, roughness, metal and normals, in one cut-out material (`bakeBillboards`). Each side
+  is a quad of its own, so a back shows the back and is lit the right way. Rays pass through what materials cut out, so
+  leaves keep their holes. A tree of 600 leaf cards seen from 25 m in Blender: the
+  silhouettes overlap by 70 to 84% from five directions; the crown is a little brighter, as it is not shaded within.
 
 ### Changed
 

@@ -67,6 +67,10 @@ void printHelp() {
         << "             --color-in <in.png> --color-out <out.png>\n"
         << "  lod      <in> --ratios r1,r2,... --prefix <out_prefix> [--ext .glb]\n"
         << "  merge    <in> <in> ... -o <out>     Join several files into one, each with its materials\n"
+        << "  billboard <in> -o <out.glb>         Quads that show the model from far away, cut out\n"
+        << "             --planes <n>             Vertical planes at even angles, a quad for each side (default 3)\n"
+        << "             --top                    And one across, for views from above\n"
+        << "             --size <n>               Image size (default 1024)\n"
         << "  occluder <in> -o <out>              A closed mesh inside the model, for occlusion culling\n"
         << "             --triangles <n>          Goal (default 256)\n"
         << "             --resolution <n>         Voxels along the diagonal (default 128)\n"
@@ -96,6 +100,7 @@ const Command kCommands[] = {
     {"lod", 1, "--ratios:R --prefix:s --ext:m"},
     {"merge", -2, "-o:m --output:m"},
     {"occluder", 1, "-o:m --output:m --triangles:n --resolution:n"},
+    {"billboard", 1, "-o:m --output:m --planes:n --top:- --size:n"},
     {"pipeline", 1, ""},
 };
 
@@ -314,6 +319,33 @@ int run(int argc, char** argv) {
         }
         std::cout << "\n";
         return 2;
+    }
+
+    if (cmd == "billboard") {
+        BillboardSettings bs;
+        for (int i = 3; i < argc; ++i) {
+            std::string a = argv[i];
+            if (a == "-o" || a == "--output") outPath = getArg(i);
+            else if (a == "--planes") bs.planes = uint32_t(std::atoi(getArg(i).c_str()));
+            else if (a == "--top") bs.top = true;
+            else if (a == "--size") bs.size = uint32_t(std::atoi(getArg(i).c_str()));
+        }
+        if (outPath.empty()) { std::cerr << "missing -o <out>\n"; return 1; }
+        const MeshFormat format = meshFormatFromPath(outPath);
+        if (format != MeshFormat::Glb && format != MeshFormat::Gltf && format != MeshFormat::Fbx) {
+            std::cerr << "billboard: -o needs a .glb, .gltf or .fbx file; the others have no place for textures\n";
+            return 1;
+        }
+        Mesh m; MeshLoadInfo info; std::string err;
+        if (!loadMeshFile(inPath, {}, m, info, err)) { std::cerr << err << "\n"; return 1; }
+        noteWarnings(info);
+        Mesh board;
+        MeshLoadInfo made;
+        if (!bakeBillboards(m, info.appearance ? *info.appearance : GltfAppearance{}, bs, board, made, err)) { std::cerr << "billboard: " << err << "\n"; return 1; }
+        noteWarnings(made);
+        if (!saveResult(outPath, board, made)) return 1;
+        std::cout << "billboard: quads=" << board.triangleCount() / 2 << " size=" << bs.size << "\n";  // a side each
+        return 0;
     }
 
     if (cmd == "occluder") {
