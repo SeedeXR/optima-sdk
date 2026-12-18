@@ -367,14 +367,12 @@ if(OPTIMA_BUILD_TESTS)
     foreach(suite queue math fpmath image io mesh spatial pipeline robust capi)
         add_test(NAME unit.${suite} COMMAND optima_tests ${suite}.)
     endforeach()
-    # The impostor reference, where Python has numpy.
-    find_package(Python3 COMPONENTS Interpreter QUIET)
-    if(Python3_Interpreter_FOUND)
-        execute_process(COMMAND "${Python3_EXECUTABLE}" -c "import numpy" RESULT_VARIABLE optima_numpy_missing OUTPUT_QUIET ERROR_QUIET)
-        if(optima_numpy_missing EQUAL 0)
-            add_test(NAME impostor_view COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/examples/impostor/test_view.py")
-        endif()
+    # The impostor reference needs numpy, which uv provides.
+    find_program(OPTIMA_UV uv)
+    if(OPTIMA_UV)
+        add_test(NAME impostor_view COMMAND "${OPTIMA_UV}" run --no-project --with numpy python "${CMAKE_CURRENT_SOURCE_DIR}/examples/impostor/test_view.py")
     endif()
+    find_package(Python3 COMPONENTS Interpreter QUIET)
     # The bindings against the shared library, where Python or the .NET SDK is installed. Not with sanitizers: a library
     # built with them cannot be loaded into a program built without (the C interface is tested in optima_tests then).
     if(OPTIMA_BUILD_C_LIBRARY AND OPTIMA_SANITIZERS STREQUAL "OFF")

@@ -1,4 +1,5 @@
-"""Checks the frame choice of view.py against all frames, on layouts built as bakeImpostor builds them: python3 test_view.py"""
+"""Checks the frame choice of view.py against all frames, on layouts built as bakeImpostor builds them:
+uv run --no-project --with numpy python test_view.py"""
 import math
 import os
 import sys

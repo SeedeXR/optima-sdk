@@ -1,9 +1,9 @@
 """How a runtime shows an impostor from `optima impostor`: the three frames nearest to the view, blended.
 
-    python3 view.py tree.glb x y z out.png [size]
+    uv run --no-project --with numpy python view.py tree.glb x y z out.png [size]
 
 renders the impostor in `tree.glb` (with `tree.json` and `tree_depth.png` beside it) as seen from direction (x, y, z), orthographic, in the
-model's own space (+Y up), as a picture of `size` pixels (default 256). It needs numpy only, and it is a reference for
+model's own space (+Y up), as a picture of `size` pixels (default 256). It needs numpy alone, and it is a reference for
 a shader, not a fast way to draw: a shader does the same per pixel, with the frame weights computed once per quad.
 """
 import json
