@@ -43,7 +43,7 @@ jobs:
           curl -sSfL https://raw.githubusercontent.com/leanprover/elan/v4.5.0/elan-init.sh | sh -s -- -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - name: uv, which gives the test of the impostor reference its numpy
-        uses: astral-sh/setup-uv@v10
+        uses: astral-sh/setup-uv@v10.4.2
       - run: scripts/verify.sh ${{ matrix.mode }}
       - run: scripts/build.sh
 
