@@ -72,6 +72,8 @@ None was requested; listed so that the distance to large commercial tools is kno
   directions, as for buildings seen only from above, would remove more
   - Small separate parts behind a slit lost triangles: 920 of 378,000 rays through a 1 cm slit into a room of 600 small
     cubes saw something else. Unseen triangles now try the views of nearby parts seen from their side: none (2026-12-18)
+  - Small parts close to a dense wall still lose some: of 679,000 rays through a slit into a box of 300 x 300 quads per
+    face with 3,000 cubes of 8 mm near its walls, 1,149 meet something else (3,897 before the pass above)
 - [x] Occlusion meshes (`occluder`, `makeOccluder`, 2026-12-18)
 - [x] Billboards (`billboard`, `bakeBillboards`, 2026-12-18), the colour darkened by the sky each point sees
 - [x] Hidden removal keeps leaves of which only the tip shows (2026-12-18): their corners are tried last.

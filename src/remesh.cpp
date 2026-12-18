@@ -970,7 +970,8 @@ Index removeHiddenTriangles(Mesh& mesh, const VisibilitySettings& settings) {
     spread(found);
     // What spreading cannot reach, as small things behind a slit or the far faces of one: up to 64 unseen triangles of
     // each part try the viewers of the four nearest visible triangles of other parts that were seen from the side they
-    // are on, and what they find spreads; again while that finds more.
+    // are on, and what they find spreads; again while that finds more. One try looks at no more than 4,096 of them, so a
+    // dense wall seen from its other side is not looked through cell by cell.
     const std::vector<Index> partOf = partsOf(mesh, place);
     const AABB box = mesh.bounds();
     const Real cellSize = std::max(box.diagonal() / Real(64), Real(1e-9));
@@ -1018,15 +1019,15 @@ Index removeHiddenTriangles(Mesh& mesh, const VisibilitySettings& settings) {
                 const Vec3 m = middleOf(t);
                 const int64_t x = cellOf(m, 0), y = cellOf(m, 1), z = cellOf(m, 2);
                 std::vector<std::pair<Real, Index>> near;  // visible triangles of other parts, by distance
-                uint32_t looked = 0;  // a dense wall seen from the other side would be looked through cell by cell
-                for (int64_t r = 0; r <= 8 && near.size() < 4 && looked < 1024; ++r) {  // shells, out to an eighth of the model
+                uint32_t looked = 0;
+                for (int64_t r = 0; r <= 8 && near.size() < 4 && looked < 4096; ++r) {  // shells, out to an eighth of the model
                     for (int64_t i = x - r; i <= x + r; ++i) {
                         for (int64_t j = y - r; j <= y + r; ++j) {
                             for (int64_t k = z - r; k <= z + r; ++k) {
                                 if (std::max({std::llabs(i - x), std::llabs(j - y), std::llabs(k - z)}) != r) continue;
                                 const int64_t key = keyOf(i, j, k);
                                 auto it = std::lower_bound(cells.begin(), cells.end(), key, [](const Shown& a, int64_t k) { return a.key < k; });
-                                for (; it != cells.end() && it->key == key && looked < 1024; ++it) {  // of another part, seen from t's side
+                                for (; it != cells.end() && it->key == key && looked < 4096; ++it) {  // of another part, seen from t's side
                                     looked += partOf[it->t] != partOf[t];
                                     if (partOf[it->t] != partOf[t] && it->viewerAbove == (dot(m - it->middle, it->normal) > 0)) near.push_back({length(it->middle - m), it->t});
                                 }
