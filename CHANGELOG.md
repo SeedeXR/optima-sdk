@@ -52,8 +52,10 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
   one by 80% on average with the depth, 78% without, 75% from the nearest frame alone, and 90% at the frames; over 64
   directions in an independent check 82%, where billboards with the quad across reach 67% at the same image size, 1536
   pixels. The reference takes the three frames nearest by angle, each weighted by how much nearer it is than the
-  fourth, so none jumps in or out as the view turns: on a long body with thin fins its silhouette comes 0.015 closer on
-  average and 0.08 at worst than with the three around the view in the grid, which the mapping stretches.
+  fourth, so a frame comes and goes with weight 0 as the view turns, except where frames are equally near, as straight
+  above. On a long body with thin fins, over 64 directions in the same independent check, its silhouette overlaps the
+  real one by 92% instead of 90% on average and 77% instead of 69% at worst, against the three around the view in the
+  grid, which the mapping stretches; the tree is unchanged.
 
 ### Changed
 

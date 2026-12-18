@@ -1,4 +1,4 @@
-"""Checks the frame choice of view.py on layouts built the way bakeImpostor builds them: python3 test_view.py"""
+"""Checks the frame choice of view.py against all frames, on layouts built as bakeImpostor builds them: python3 test_view.py"""
 import math
 import os
 import sys
@@ -18,30 +18,26 @@ def layout(n, hemisphere):
             y = 1 - abs(x) - abs(z)
             if y < 0:
                 x, z = (1 - abs(z)) * math.copysign(1, x), (1 - abs(x)) * math.copysign(1, z)
-            d = np.array([x, y, z]) / np.linalg.norm([x, y, z])
-            views.append({'column': i, 'row': j, 'direction': d.tolist()})
+            views.append({'direction': (np.array([x, y, z]) / np.linalg.norm([x, y, z])).tolist()})
     return {'frames': n, 'layout': 'hemi-octahedral' if hemisphere else 'octahedral', 'views': views}
 
 
 rng = np.random.default_rng(1)
-for hemisphere in (True, False):
-    L = layout(8, hemisphere)
-    for k, frame in enumerate(L['views']):  # from a frame's own direction, that frame comes first
-        chosen = view.nearest_frames(frame['direction'], L)
-        assert chosen[0][0] == k and abs(sum(w for _, w in chosen) - 1) < 1e-9 and min(w for _, w in chosen) >= 0, (k, chosen)
-    for _ in range(500):  # a small turn of the view changes the weights only a little: no frame jumps in or out
-        d = rng.normal(size=3)
-        if hemisphere:
-            d[1] = abs(d[1])
-        d /= np.linalg.norm(d)
-        a, b = dict(view.nearest_frames(d, L)), dict(view.nearest_frames(d + rng.normal(size=3) * 1e-4, L))
-        assert all(abs(a.get(k, 0) - b.get(k, 0)) < 0.02 for k in set(a) | set(b)), (d, a, b)
-# Across the border of the full-sphere grid, the folded cell is another frame, and a neighbour on the sphere.
-n, L = 8, layout(8, False)
-step = math.radians(2.5 * 180 / n)
-for t in range(n):
-    for (x, y), (ox, oy) in (((-1, t), (0, t)), ((n, t), (n - 1, t)), ((t, -1), (t, 0)), ((t, n), (t, n - 1))):
-        across, inside = view.cell(x, y, n, False), view.cell(ox, oy, n, False)
-        a, b = L['views'][across]['direction'], L['views'][inside]['direction']
-        assert across != inside and math.acos(min(1.0, float(np.dot(a, b)))) < step, (x, y, ox, oy)
+axes = [np.array(a, float) for a in ((1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (1, 0, 1), (-1, 0, 1), (0, 1, 0), (0, 1, 1e-6), (0, -1, 0))]
+for n in (2, 5, 8, 12):
+    for hemisphere in (True, False):
+        L = layout(n, hemisphere)
+        D = np.array([f['direction'] for f in L['views']])
+        for k in range(2000 + len(axes)):
+            d = axes[k - 2000] if k >= 2000 else rng.normal(size=3)
+            if hemisphere and d[1] < 0:
+                d = d * np.array([1, -1, 1])
+            d = d / np.linalg.norm(d)
+            chosen = view.nearest_frames(d, L)
+            best = np.sort(D @ d)[::-1][:4]  # the four nearest of all frames
+            got = [float(D[f] @ d) for f, _ in chosen]
+            assert np.allclose(got, best[:3], atol=1e-12), (n, hemisphere, d, got, best)
+            want = (best[:3] - best[3]) ** 2
+            want = want / want.sum() if want.sum() > 0 else np.array([1.0, 0, 0])
+            assert np.allclose([w for _, w in chosen], want, atol=1e-9), (n, hemisphere, d, chosen, want)
 print('view.py: frame choice ok')

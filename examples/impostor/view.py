@@ -66,30 +66,31 @@ def to_square(d, hemisphere):
 
 
 def cell(x, y, n, hemisphere):
-    """The frame of grid cell (x, y), also one step outside the grid: the full sphere folds across its border, the upper
-    half stops at the horizon."""
+    """The frame of grid cell (x, y), also up to n cells outside the grid: the full sphere folds across its border,
+    (-1 - x, n - 1 - y) for x < 0 and the same for the other edges; the upper half stops at the horizon."""
     if not hemisphere:
         if x < 0 or x >= n:
-            x, y = (0 if x < 0 else n - 1), n - 1 - y
+            x, y = (-1 - x if x < 0 else 2 * n - 1 - x), n - 1 - y
         if y < 0 or y >= n:
-            x, y = n - 1 - x, (0 if y < 0 else n - 1)
+            x, y = n - 1 - x, (-1 - y if y < 0 else 2 * n - 1 - y)
     return min(max(y, 0), n - 1) * n + min(max(x, 0), n - 1)
 
 
 def nearest_frames(d, layout):
-    """The three frames nearest to direction d by angle, among the 3 x 3 cells around it, as (index, weight). Each weighs
-    the square of how much nearer it is than the fourth, so a frame comes and goes with weight 0 and nothing jumps as the
-    view turns. Nearest by angle, not by place in the grid, which the mapping stretches away from the pole: on a long body
-    with thin fins the silhouette came 0.015 closer on average and 0.08 at worst; on a tree it stayed the same."""
+    """The three frames nearest to direction d by angle, nearest first, as (index, weight). Candidates are the distinct
+    frames of the 5 x 5 cells around the cell that holds d (folded or clamped by cell()); fewer miss the fourth nearest
+    in the upper-half layout, whose grid the mapping stretches most. Each weighs the square of how much nearer it is than
+    the fourth, normalised, so a frame comes and goes with weight 0 as the view turns, except where frames are equally
+    near, as straight above. A shader can rebuild each candidate's direction from its cell with the mapping in the
+    description, or read the listed directions."""
     n, hemisphere = layout['frames'], layout['layout'] == 'hemi-octahedral'
     d = np.asarray(d, float) / np.linalg.norm(d)
-    u, v = to_square(d, hemisphere)
-    x, y = int(np.round((u + 1) / 2 * n - 0.5)), int(np.round((v + 1) / 2 * n - 0.5))
-    near = sorted({cell(x + i, y + j, n, hemisphere) for i in (-1, 0, 1) for j in (-1, 0, 1)}, key=lambda k: -np.dot(layout['views'][k]['direction'], d))
-    c = [np.dot(layout['views'][k]['direction'], d) for k in near[:4]]
-    w = np.array([c[k] - c[3] for k in range(3)]) ** 2
+    x, y = (min(int((t + 1) / 2 * n), n - 1) for t in to_square(d, hemisphere))
+    frames = {cell(x + i, y + j, n, hemisphere) for i in range(-2, 3) for j in range(-2, 3)}
+    near = sorted(((float(np.dot(layout['views'][k]['direction'], d)), k) for k in frames), reverse=True)[:4]
+    w = (np.array([c for c, _ in near[:3]]) - near[3][0]) ** 2
     w = w / w.sum() if w.sum() > 0 else np.array([1.0, 0, 0])
-    return list(zip(near[:3], w))
+    return [(k, wk) for (_, k), wk in zip(near[:3], w)]
 
 
 def render(atlas, layout, d, size=256, depth=None):
