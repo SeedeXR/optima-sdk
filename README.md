@@ -83,6 +83,7 @@ machine, the cost of reproducible floating point, and the effect of the allocato
 | Baking | Normal, ambient-occlusion, colour and vertex-colour maps; closest-point or ray-cast projection |
 | Repair | Welding, T-junction, interior and hidden-triangle removal, orientation, hard-angle normals, validation |
 | Formats | OBJ, PLY, STL, glTF 2.0, GLB; PNG, TGA, BMP, OpenEXR, and JPEG for reading |
+| Languages | C++, and C, Python and C# through [`liboptima_c`](docs/installation.md#use-it-from-python-c-and-c) |
 
 Materials, textures and images of glTF files are kept as they are. FBX works in builds with the
 [FBX SDK of Autodesk](docs/installation.md#fbx), not in the releases. Not supported: animation and skins, Draco and

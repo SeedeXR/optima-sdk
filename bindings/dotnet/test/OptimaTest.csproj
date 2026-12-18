@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The binding against the shared library: dotnet run -p:OptimaLibrary=<path of liboptima_c> -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net$(NETCoreAppMaximumVersion)</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Optima.cs" />
+    <None Include="$(OptimaLibrary)" CopyToOutputDirectory="PreserveNewest" Condition="'$(OptimaLibrary)' != ''" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,5 @@
+/* Only the C interface leaves liboptima_c.so. */
+{
+    global: optima_mesh_*; optima_version; optima_last_error; optima_free;
+    local: *;
+};

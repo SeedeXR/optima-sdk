@@ -110,6 +110,33 @@ Good to know:
   convert.
 - Functions report failure through their return value and an error string.
 
+## Use it from Python, C# and C
+
+The packages contain `liboptima_c` (`.dylib`, `.so`, `optima_c.dll` in `bin`), its C header
+[`optima_c.h`](../include/optima/optima_c.h) and two bindings in `share/optima/bindings`. A mesh goes in as arrays or a
+file, the stages of a [pipeline](../man/optima.1) change it, and it comes back as arrays or a file.
+
+```python
+import optima                                     # share/optima/bindings/optima.py: ctypes only, Python 3.8 or newer
+mesh = optima.Mesh(positions, indices)            # flat or (x, y, z) per vertex; or optima.Mesh.load("high.glb")
+mesh.set_attribute("uv", uvs, 2)
+report = mesh.run({"stages": [{"type": "simplify", "triangleRatio": 0.1}]})
+positions, indices, uvs = mesh.positions(), mesh.indices(), mesh.attribute("uv")
+```
+
+```csharp
+using (var mesh = new Optima.Mesh(positions, indices)) {   // share/optima/bindings/Optima.cs
+    mesh.SetAttribute("uv", uvs, 2);
+    string report = mesh.Run("{\"stages\": [{\"type\": \"simplify\", \"triangleRatio\": 0.1}]}");
+    float[] p = mesh.Positions(); uint[] i = mesh.Indices();
+}
+```
+
+The Python binding finds the library next to itself, in the installed `lib` or `bin` folder, or in
+`OPTIMA_C_LIBRARY`. It runs in the Python of Blender, Maya and Unreal Engine. The C# file works in .NET and in Unity,
+with the library under `Assets/Plugins`. Vertices come back split where an attribute differs between the corners
+that share them, as engines want them.
+
 ## Build with the verified heap
 
 The simplifier can run on the priority queue that is proved correct in Lean 4. The output is the same;
@@ -120,14 +147,14 @@ curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh 
 scripts/build.sh --lean
 ```
 
-This package contains the executable only, not the library.
+This package contains the executable and `liboptima_c`, not the C++ library.
 
 ## Build options
 
 | CMake option | Default | Effect |
 |---|---|---|
 | `OPTIMA_WITH_LEAN` | `AUTO` | Verified heap: `ON`, `OFF`, or when Lean is found |
-| `OPTIMA_BUILD_CLI`, `OPTIMA_BUILD_TESTS`, `OPTIMA_BUILD_BENCHMARKS` | `ON` | What to build |
+| `OPTIMA_BUILD_CLI`, `OPTIMA_BUILD_TESTS`, `OPTIMA_BUILD_BENCHMARKS`, `OPTIMA_BUILD_C_LIBRARY` | `ON` | What to build |
 | `OPTIMA_FP_CONTRACT` | `OFF` | `ON` is a few percent faster and gives up identical output |
 | `OPTIMA_FBX_SDK` | empty | Folder of the Autodesk FBX SDK, see below |
 | `OPTIMA_SANITIZERS` | `OFF` | `ASAN_UBSAN` or `TSAN` for development |

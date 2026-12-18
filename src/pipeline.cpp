@@ -29,21 +29,30 @@ PipelineRunResult runPipeline(const Json& spec, const std::string& baseDir) {
         res.error = "pipeline specification must be a JSON object";
         return res;
     }
-
     const std::string empty;
-    std::string inputPath = resolvePath(baseDir, spec.getString("input", empty));
+    const std::string inputPath = resolvePath(baseDir, spec.getString("input", empty));
     if (inputPath.empty()) {
         res.error = "pipeline specification missing 'input' path";
         return res;
     }
-
-    Mesh original;
-    MeshLoadInfo loadInfo;
+    Mesh mesh;
+    MeshLoadInfo info;
     MeshLoadOptions loadOpts;
     loadOpts.weldPositions = spec.getBool("weldOnLoad", false);
-    if (!loadMeshFile(inputPath, loadOpts, original, loadInfo, res.error)) return res;
+    if (!loadMeshFile(inputPath, loadOpts, mesh, info, res.error)) return res;
+    return runPipeline(spec, mesh, info, baseDir);
+}
 
-    Mesh current = original;
+PipelineRunResult runPipeline(const Json& spec, Mesh& mesh, MeshLoadInfo& loadInfo, const std::string& baseDir) {
+    PipelineRunResult res{};
+    if (!spec.isObject()) {
+        res.error = "pipeline specification must be a JSON object";
+        return res;
+    }
+    const std::string empty;
+    const std::string inputPath = resolvePath(baseDir, spec.getString("input", empty));
+    const Mesh original = mesh;
+    Mesh& current = mesh;  // becomes the result
     MeshQuery origQuery;
     bool origQueryBuilt = false;
     auto ensureOrigQuery = [&]() {
@@ -60,7 +69,7 @@ PipelineRunResult runPipeline(const Json& spec, const std::string& baseDir) {
     };
 
     Json report = Json::object();
-    report.set("input", Json::string(inputPath));
+    if (!inputPath.empty()) report.set("input", Json::string(inputPath));
     report.set("queueImplementation", Json::string(optima_pq_implementation()));
     report.set("proofId", Json::string(optima_pq_proof_id()));
     report.set("inputVertices", Json::number_(double(original.vertexCount())));

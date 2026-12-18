@@ -26,6 +26,9 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
 - `merge <in> <in> ... -o <out>` joins several files into one, each with its materials, textures and images; colours and
   normals that a file lacks are white and computed (`appendModel`, `GltfAppearance::append`). With `atlas` and `bake -o`
   after it, a set of models becomes one mesh with one set of textures.
+- `liboptima_c`, a shared library with a C interface (`optima_c.h`), and bindings for Python (`optima.py`, ctypes only)
+  and C# (`Optima.cs`, .NET and Unity): meshes from arrays or files, pipeline stages on them, arrays or files back. Tested
+  in the Python of Blender, Maya and Unreal Engine and in Unity.
 
 ### Changed
 

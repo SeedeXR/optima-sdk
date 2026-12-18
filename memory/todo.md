@@ -78,8 +78,9 @@ None was requested; listed so that the distance to large commercial tools is kno
 - [x] T-junction removal (`repair --t-junctions`, 2026-12-17)
 - [x] FBX through the SDK of Autodesk, in builds that have it (`src/fbx.cpp`, 2026-12-17). CI cannot test it
 - [x] OpenEXR: read and written, floats, uncompressed or ZIP (`src/exr.cpp`, 2026-12-18). Not PIZ, DWA, tiles or several parts
-- [ ] C, .NET and Python bindings; distributed runs. ~~Plug-ins for content tools.~~ Small helpers for
-  Blender, Unity and Unreal exist (`examples/`); full plug-ins do not
+- [x] C, .NET and Python bindings (`liboptima_c`, `bindings/`, 2026-12-18)
+- [ ] Distributed runs. ~~Plug-ins for content tools.~~ Small helpers for Blender, Unity and Unreal exist (`examples/`);
+  full plug-ins do not
 
 ## 5. Research
 

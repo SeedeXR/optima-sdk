@@ -9,6 +9,11 @@ Linux only the path of the executable differs. [Install optima](installation.md)
 | glTF, GLB | Needs the package `com.unity.cloud.gltfast` (Package Manager, **Add package by name**) |
 | FBX | Built in. Needs an optima [built with the FBX SDK](installation.md#fbx). Images are inside the file: select the model, **Materials > Extract Textures** |
 
+Inside the editor, without files, use the C# binding instead: copy `share/optima/bindings/Optima.cs` from a
+package anywhere under `Assets` and the library (`liboptima_c.dylib`, `.so` or `optima_c.dll`) to `Assets/Plugins`.
+`new Optima.Mesh(positions, indices)`, `Run(stages)` and `Positions()`, `Indices()`, `Attribute("uv")` work on the
+arrays of a `Mesh`; see [Use it from Python, C# and C](installation.md#use-it-from-python-c-and-c).
+
 ## LOD prefab from the editor
 
 1. Copy [`examples/unity/OptimaLods.cs`](../examples/unity/OptimaLods.cs) into an `Editor` folder of the

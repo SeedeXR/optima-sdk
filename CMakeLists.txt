@@ -295,6 +295,22 @@ if(OPTIMA_USE_LEAN)
     target_include_directories(optima SYSTEM PRIVATE "${LEAN_PREFIX}/include")
 endif()
 
+# ---------------------------------------------------------------- C interface
+#
+# liboptima_c (.so, .dylib, optima_c.dll): include/optima/optima_c.h for Python, .NET and other languages.
+option(OPTIMA_BUILD_C_LIBRARY "Build the shared library with the C interface" ON)
+if(OPTIMA_BUILD_C_LIBRARY)
+    add_library(optima_c SHARED src/capi.cpp)
+    target_link_libraries(optima_c PRIVATE optima)
+    target_compile_definitions(optima_c PRIVATE OPTIMA_C_BUILD)
+    # Only the C functions are exported; on Windows those marked in the header.
+    if(APPLE)
+        target_link_options(optima_c PRIVATE -Wl,-dead_strip "LINKER:-exported_symbol,_optima_mesh_*" "LINKER:-exported_symbol,_optima_version" "LINKER:-exported_symbol,_optima_last_error" "LINKER:-exported_symbol,_optima_free")
+    elseif(UNIX)
+        target_link_options(optima_c PRIVATE -Wl,--gc-sections "LINKER:--version-script=${CMAKE_CURRENT_SOURCE_DIR}/cmake/optima_c.map")
+    endif()
+endif()
+
 # ---------------------------------------------------------------- CLI
 
 if(OPTIMA_BUILD_CLI)
@@ -322,16 +338,34 @@ if(OPTIMA_BUILD_TESTS)
         tests/test_mesh_spatial.cpp
         tests/test_pipeline.cpp
         tests/test_robust.cpp
+        tests/test_capi.cpp
+        src/capi.cpp
     )
     target_link_libraries(optima_tests PRIVATE optima)
+    target_compile_definitions(optima_tests PRIVATE OPTIMA_C_BUILD)
     if(APPLE)
         target_link_options(optima_tests PRIVATE -Wl,-dead_strip)
     elseif(UNIX)
         target_link_options(optima_tests PRIVATE -Wl,--gc-sections)
     endif()
-    foreach(suite queue math fpmath image io mesh spatial pipeline robust)
+    foreach(suite queue math fpmath image io mesh spatial pipeline robust capi)
         add_test(NAME unit.${suite} COMMAND optima_tests ${suite}.)
     endforeach()
+    # The bindings against the shared library, where Python or the .NET SDK is installed. Not with sanitizers: a library
+    # built with them cannot be loaded into a program built without (the C interface is tested in optima_tests then).
+    if(OPTIMA_BUILD_C_LIBRARY AND OPTIMA_SANITIZERS STREQUAL "OFF")
+        find_package(Python3 COMPONENTS Interpreter QUIET)
+        if(Python3_Interpreter_FOUND)
+            add_test(NAME python COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/bindings/python/test_optima.py")
+            set_tests_properties(python PROPERTIES ENVIRONMENT "OPTIMA_C_LIBRARY=$<TARGET_FILE:optima_c>")
+        endif()
+        find_program(OPTIMA_DOTNET dotnet)
+        if(OPTIMA_DOTNET)
+            add_test(NAME dotnet COMMAND "${OPTIMA_DOTNET}" run --project "${CMAKE_CURRENT_SOURCE_DIR}/bindings/dotnet/test/OptimaTest.csproj"
+                --artifacts-path "${CMAKE_CURRENT_BINARY_DIR}/dotnet" "-p:OptimaLibrary=$<TARGET_FILE:optima_c>")
+            set_tests_properties(dotnet PROPERTIES ENVIRONMENT "DOTNET_CLI_TELEMETRY_OPTOUT=1;DOTNET_NOLOGO=1")
+        endif()
+    endif()
     if(OPTIMA_BUILD_CLI)
         # Contracted floating point gives different, equally valid bytes on every compiler.
         add_test(NAME cli COMMAND "${CMAKE_COMMAND}"
@@ -365,6 +399,12 @@ install(FILES LICENSE DESTINATION "${CMAKE_INSTALL_DATADIR}/optima")
 install(FILES man/optima.1 DESTINATION "${CMAKE_INSTALL_MANDIR}/man1")
 if(OPTIMA_BUILD_CLI)
     install(TARGETS optima_cli RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+endif()
+if(OPTIMA_BUILD_C_LIBRARY)  # complete in itself, also with the Lean heap
+    install(TARGETS optima_c LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}" RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+            ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+    install(FILES include/optima/optima_c.h DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/optima")
+    install(FILES bindings/python/optima.py bindings/dotnet/Optima.cs DESTINATION "${CMAKE_INSTALL_DATADIR}/optima/bindings")
 endif()
 if(NOT OPTIMA_USE_LEAN)
     include(CMakePackageConfigHelpers)
