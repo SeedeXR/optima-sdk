@@ -78,8 +78,12 @@ None was requested; listed so that the distance to large commercial tools is kno
 - [ ] Reduction in parts on foliage: leaf cards are taken out first, and the rest goes in parts only at 400,000
   triangles or more. Measure whether parts pay for scenes with many leaves.
 - [x] Impostors (`impostor`, `bakeImpostor`, 2026-12-18): octahedral and hemi-octahedral, colour, object-space normals,
-  depth, JSON layout; `examples/impostor/view.py` is the reference runtime. Open: a shader for an engine (three.js or
-  glTF viewers first), and wrapping across the border of the full-sphere grid in the reference
+  depth, JSON layout; `examples/impostor/view.py` is the reference runtime, blending the three frames nearest by angle
+  (2026-12-18; an independent check: worst view of a solid model 0.55 to 0.83). Open: a shader for an engine (three.js
+  or glTF viewers first)
+- [x] Billboards get the quad across by default (2026-12-18, owner's approval): worst view from above 14% to 57%
+- [ ] Billboard clouds (F8 in the research handoff): worth it only if they beat 67% mean silhouette overlap on the test
+  tree at 1536 pixels, where impostors reach 82% and crossed planes with the quad across 67%
 - [x] As-rigid-as-possible parameterization (R6, `src/unwrap.cpp`, 2026-12-17)
 - [x] Displacement and opacity bakes, 16-bit PNG (`bake --displacement`, `--opacity`, 2026-12-17)
 - [x] T-junction removal (`repair --t-junctions`, 2026-12-17)
