@@ -836,21 +836,24 @@ Index removeHiddenTriangles(Mesh& mesh, const VisibilitySettings& settings) {
     // Where a viewer sees each visible triangle from: there, or near it, its neighbours may be seen too.
     std::vector<uint8_t> visible(count, 0);
     std::vector<Vec3> viewer(count);
+    // Whether one of `n` rays from `p` on triangle `t`, turned by `turn`, gets out on either side; where to, in viewer[t].
+    auto getsOut = [&](Index t, Vec3 p, double turn, uint32_t n) {
+        const Vec3 normal = normalize(triangleNormal(corner(t, 0), corner(t, 1), corner(t, 2))), side = normalize(corner(t, 1) - corner(t, 0)), other = cross(normal, side);
+        for (uint32_t j = 0; j < n; ++j) {
+            const Real up = Real((j + turn) / n), out = std::sqrt(1 - up * up), angle = Real(j) * Real(2.39996322972865332223) + Real(6.28318530717958647692 * turn);
+            const Vec3 along = side * (out * fp::cos(angle)) + other * (out * fp::sin(angle));
+            for (Real way : {Real(1), Real(-1)}) {
+                const Vec3 to = p + (along + normal * (way * up)) * (4 * radius);
+                if (reaches(p, normal * way, to)) return viewer[t] = to, true;
+            }
+        }
+        return false;
+    };
     auto seen = [&](Index t) {
-        const Vec3 n = normalize(triangleNormal(corner(t, 0), corner(t, 1), corner(t, 2))), side = normalize(corner(t, 1) - corner(t, 0)), other = cross(n, side);
         for (uint32_t i = 0, points = pointCount(t); i < points; ++i) {
             double turn;
             const Vec3 p = pointOf(t, i, turn);
-            for (uint32_t j = 0; j < rays; ++j) {
-                const Real up = Real((j + turn) / rays), out = std::sqrt(1 - up * up), angle = Real(j) * Real(2.39996322972865332223) + Real(6.28318530717958647692 * turn);
-                const Vec3 along = side * (out * fp::cos(angle)) + other * (out * fp::sin(angle));
-                for (Real way : {Real(1), Real(-1)}) {
-                    if (reaches(p, n * way, p + (along + n * (way * up)) * (4 * radius))) {
-                        viewer[t] = p + (along + n * (way * up)) * (4 * radius);
-                        return true;
-                    }
-                }
-            }
+            if (getsOut(t, p, turn, rays)) return true;
         }
         return false;
     };
@@ -962,28 +965,17 @@ Index removeHiddenTriangles(Mesh& mesh, const VisibilitySettings& settings) {
     for (size_t i = 0; i < mesh.indices.size(); ++i) touched[place[mesh.indices[i]]] |= visible[i / 3];
     for (size_t i = 0; i < mesh.indices.size(); ++i) visible[i / 3] |= touched[place[mesh.indices[i]]];
     // Last, the corners of what is left, a little inside: a leaf that crosses a trunk may show only its tip, which no spread
-    // point lies on. A tip that shows sees about half the sky, so a quarter of the rays find it. Nothing spreads from
-    // these, so what the rest found stays as it is.
-    const uint32_t tipRays = std::max<uint32_t>(rays / 4, 8);
+    // point lies on. A tip that shows sees about half the sky, so 16 rays each way miss it about once in four billion
+    // times. Nothing spreads from these, so what the rest found stays as it is.
     pool.parallelFor(count, 16, [&](uint64_t begin, uint64_t end) {
-        for (uint64_t t = begin; t < end; ++t) {
-            now[t] = 0;
-            if (visible[t]) continue;
-            const Vec3 n = normalize(triangleNormal(corner(Index(t), 0), corner(Index(t), 1), corner(Index(t), 2)));
-            const Vec3 side = normalize(corner(Index(t), 1) - corner(Index(t), 0)), other = cross(n, side);
-            const Vec3 middleOf = (corner(Index(t), 0) + corner(Index(t), 1) + corner(Index(t), 2)) * Real(1.0 / 3.0);
-            for (int k = 0; k < 3 && !now[t]; ++k) {
-                const Vec3 p = corner(Index(t), k) + (middleOf - corner(Index(t), k)) * Real(1e-2);
-                const double turn = double(k) / 3;
-                for (uint32_t j = 0; j < tipRays && !now[t]; ++j) {
-                    const Real up = Real((j + turn) / tipRays), out = std::sqrt(1 - up * up), angle = Real(j) * Real(2.39996322972865332223) + Real(6.28318530717958647692 * turn);
-                    const Vec3 along = side * (out * fp::cos(angle)) + other * (out * fp::sin(angle));
-                    for (Real way : {Real(1), Real(-1)}) now[t] |= reaches(p, n * way, p + (along + n * (way * up)) * (4 * radius));
-                }
+        for (Index t = Index(begin); t < end; ++t) {
+            const Vec3 middleOf = (corner(t, 0) + corner(t, 1) + corner(t, 2)) * Real(1.0 / 3.0);
+            for (int k = 0; k < 3 && !visible[t]; ++k) {
+                const Vec3 c = corner(t, k), in = middleOf - c;  // at least ten steps in, so that the step out along the normal does not cross a wall the corner touches
+                visible[t] = getsOut(t, c + in * std::min(Real(0.5), std::max(Real(1e-2), 10 * step / std::max(length(in), step))), double(k) / 3, std::clamp<uint32_t>(rays / 4, 8, 16));
             }
         }
     });
-    for (Index t = 0; t < count; ++t) visible[t] |= now[t];
     for (Index t = 0; t < count; ++t) {
         if (!visible[t]) mesh.indices[size_t(t) * 3 + 1] = mesh.indices[size_t(t) * 3 + 2] = mesh.indices[size_t(t) * 3];  // marks it for removal below
     }

@@ -75,7 +75,8 @@ None was requested; listed so that the distance to large commercial tools is kno
 - [x] Occlusion meshes (`occluder`, `makeOccluder`, 2026-12-18)
 - [x] Billboards (`billboard`, `bakeBillboards`, 2026-12-18), the colour darkened by the sky each point sees
 - [x] Hidden removal keeps leaves of which only the tip shows (2026-12-18): their corners are tried last.
-- [ ] Reduction in parts gains nothing on foliage: leaf cards take the model first. Measure parts for the rest of it.
+- [ ] Reduction in parts on foliage: leaf cards are taken out first, and the rest goes in parts only at 400,000
+  triangles or more. Measure whether parts pay for scenes with many leaves.
 - [x] Impostors (`impostor`, `bakeImpostor`, 2026-12-18): octahedral and hemi-octahedral, colour, object-space normals,
   depth, JSON layout; `examples/impostor/view.py` is the reference runtime. Open: a shader for an engine (three.js or
   glTF viewers first), and wrapping across the border of the full-sphere grid in the reference

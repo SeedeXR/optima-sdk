@@ -56,8 +56,9 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
   faster on an Apple M4 (a terrain of 2 million triangles to 2%: 12.0 s to 2.8 s; scans, CAD and a relief of 1 to 10
   million triangles 3.2 to 5.7 times on ten cores), with the same or a smaller mean distance to the original, and 10 to
   30% more memory. The single largest distance can come out up to about 45% larger or smaller, from the other order of
-  collapses, not at the borders. Models that leaf cards take, foliage, go the usual way and gain nothing. The parts depend on the model alone, and their triangles keep the order of
-  the input, so the bytes are the same everywhere.
+  collapses, not at the borders. Leaf cards are taken out first; the rest goes in parts only when it still has 400,000
+  triangles or more. The parts depend on the model alone, and their triangles keep the order of the input, so the bytes
+  are the same everywhere.
   Small targets, where the locked borders would take most of the target, go the whole way at once. Thousands of small
   separate parts reduced to a few triangles each (2%) come out about 10% further from the original; at 10% they come out
   closer.
@@ -79,7 +80,9 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
 ### Fixed
 
 - `repair --remove-hidden` removed a leaf that crosses a trunk with only its tip outside, as all the points it was tried
-  from lay inside. The corners of what is left are tried last, with a quarter of the rays; nothing else changes.
+  from lay inside. The corners of what is still unseen are tried last, with up to 16 rays each way, and nothing spreads
+  from them: a model of a million triangles comes out the same, in about 6% more time, and one that is all hidden takes
+  about 15% more. Small triangles that touch a wall with one corner and lie within a degree of it can now stay.
 
 - glTF primitives that share their vertices, as those that optima writes, each took all of them: a file with ten
   materials was read with ten times its vertices (3,315,100 for 331,510) until welded. Now each takes those it uses.

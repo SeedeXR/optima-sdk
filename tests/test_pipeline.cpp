@@ -753,7 +753,7 @@ OPTIMA_TEST(pipeline, hidden_removal_looks_through_glass_and_backs) {
 }
 
 // A leaf that crosses a trunk, all but its tip inside: the tip shows, so the leaf stays, though every point it is tried
-// from lies inside. In a large scene a small triangle is tried from three points only.
+// from lies inside. In a large scene a small triangle is tried from a few points only.
 OPTIMA_TEST(pipeline, hidden_removal_keeps_leaves_whose_tip_shows) {
     Mesh m = boxMesh(Real(0.5), true);  // the trunk, -0.5 to 0.5
     Mesh far = boxMesh(Real(0.5), true);
