@@ -964,11 +964,17 @@ bool bakeBillboardCloud(const Mesh& source, const GltfAppearance& look, const Bi
     shows.closed.resize(count);
     shows.part.resize(count);
     shows.closedParts.resize(planes.size());
+    // A plane shows all of a closed part only if it holds a tenth of its area or more: then its back shows the far
+    // side, and a cube or a ball has no holes when drawn one-sided; planes with slivers of a part would draw it
+    // flattened where it does not lie, and widen the outline seen at an angle.
+    std::map<std::pair<Index, int>, double> share;
+    std::map<Index, double> whole;
     for (Index t = 0; t < count; ++t) {
         shows.part[t] = find(same[source.indices[size_t(t) * 3]]);
         shows.closed[t] = !open[shows.part[t]];
-        if (shows.closed[t]) shows.closedParts[size_t(owner[t])].push_back(shows.part[t]);
+        if (shows.closed[t]) share[{shows.part[t], owner[t]}] += area[t], whole[shows.part[t]] += area[t];
     }
+    for (const auto& [key, a] : share) if (a >= 0.1 * whole[key.first]) shows.closedParts[size_t(key.second)].push_back(key.first);
     for (std::vector<Index>& parts : shows.closedParts) {
         std::sort(parts.begin(), parts.end());
         parts.erase(std::unique(parts.begin(), parts.end()), parts.end());

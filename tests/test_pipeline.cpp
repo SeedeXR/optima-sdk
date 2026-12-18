@@ -3659,7 +3659,7 @@ OPTIMA_TEST(pipeline, billboard_clouds_find_the_planes_and_show_their_own) {
         CHECK(blue > blueFront && blueFront > 0);  // also from the side of the 300 layers
         CHECK_EQ(wrong, 0);
     }
-    {  // Through a face that is cut out, nothing: not the inside of the far side of the closed part.
+    {  // Through a face that is cut out, nothing: not the inside of the far side of the closed part, which engines do not draw.
         Mesh holed = boxMesh(Real(0.5), true);
         holed.materials.assign(holed.triangleCount(), 0);
         const int alpha = holed.requireAttribute(attr::kColor, 4);
@@ -3676,14 +3676,14 @@ OPTIMA_TEST(pipeline, billboard_clouds_find_the_planes_and_show_their_own) {
         int looked = 0;
         for (Index t = 0; t < cut.triangleCount(); t += 2) {
             const Vec3 n = triangleNormal(cut.positions[cut.indices[t * 3]], cut.positions[cut.indices[t * 3 + 1]], cut.positions[cut.indices[t * 3 + 2]]);
-            if (!(n.z > 0 && cut.positions[cut.indices[t * 3]].z > Real(0.4))) continue;
+            if (!(n.z > 0 && std::fabs(cut.positions[cut.indices[t * 3]].z) > Real(0.4))) continue;  // seen from above: the top, the bottom's inside
             Real u = 0, v = 0, texel[4];
             for (Index c = 0; c < 3; ++c) u += (cutUv.at(t, c)[0] + cutUv.at(t + 1, c)[0]) / 6, v += (cutUv.at(t, c)[1] + cutUv.at(t + 1, c)[1]) / 6;
             picture.texelClamped(int(u * Real(picture.width)), int(v * Real(picture.height)), texel);
             CHECK(texel[3] < Real(0.5));
             ++looked;
         }
-        CHECK_EQ(looked, 1);
+        CHECK_EQ(looked, 2);
     }
     // With one plane, what fits none goes to it and shows on it, however far: a blue square beside and behind a red one.
     Mesh two = texturedSquare(1, 0, true), far = two;

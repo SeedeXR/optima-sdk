@@ -76,6 +76,8 @@ None was requested; listed so that the distance to large commercial tools is kno
     3,000 cubes of 8 mm near its walls, 1,149 met something else. A line through a point beside a 7 mm slit misses it;
     after the nearby part's viewer, unseen triangles now aim through where its line of sight leaves the bounding box:
     none (2026-12-19)
+  - Rendered from 2,000 directions at 2,048 pixels, the slit box still loses 6 seen triangles, all of one cube near the
+    top wall (617 before the fix; 9 at 512 rays). Find what that cube's triangles try
   - Mostly hidden models: on a closed box of 150 x 150 quads per face with 20,000 hidden cubes, the search for nearby
     visible parts spends 4 to 7 s on 240,000 triangles and finds none. A quicker way to tell that a part has no donor
     seen from its side would save that
@@ -88,13 +90,18 @@ None was requested; listed so that the distance to large commercial tools is kno
   depth, JSON layout; `examples/impostor/view.py` is the reference runtime, blending the three frames nearest by angle
   (2026-12-18; an independent check: worst view of a solid model 0.55 to 0.83). Open: a shader for an engine (three.js
   or glTF viewers first)
+- [ ] The quad across billboards faces up only, so views from below lose it: drawn one-sided, a solid model seen from
+  below overlaps 30% instead of 55%. A second quad facing down would cost one quad; needs the owner's word, as it
+  changes the default output again
+- [ ] Clouds of solid models: a tolerance of 0.005 lifts a solid model from 86% to 95%, above the impostor in all 64
+  views, but costs foliage coverage. Choosing the tolerance by the share of closed parts could give both
 - [x] Billboards get the quad across by default (2026-12-18, owner's approval): worst view from above 14% to 57%
 - [x] Billboard clouds (`billboard --cloud`, 2026-12-18): 80% on the test tree with 48 planes, above the 67% of crossed
   planes, near the 82% of impostors and without a shader
-- [ ] Billboard clouds cover too much: an independent check found their error almost all extra coverage (4 to 15% of
-  the outline against 1 to 3% missing); a trunk comes out 3 to 4 pixels too wide on each side. Likely the slab rule
-  and showing all of a closed part flatten thick parts onto planes they do not lie in. Try giving each closed part to
-  one plane, or no slab for parts thicker than it, and measure with `build-work/ic/cmp.py`
+- [x] Billboard clouds covered too much (2026-12-19). Each plane drew all of a closed part it had any of, flattened; now
+  only a plane with a tenth of the part. Drawn one-sided, as engines do: the finned body 79% to 84%, the trees 79.5% to
+  80.5% and 94.7% to 95%, a ball 90% to 92%, a cube the same, a lone cylinder 91% to 89%. Drawing no whole parts left
+  holes (a cube 99% to 97%, the body missing 9% of its outline): measure clouds one-sided (`build-work/review_cov/t/mask_cull`)
 - [x] As-rigid-as-possible parameterization (R6, `src/unwrap.cpp`, 2026-12-17)
 - [x] Displacement and opacity bakes, 16-bit PNG (`bake --displacement`, `--opacity`, 2026-12-17)
 - [x] T-junction removal (`repair --t-junctions`, 2026-12-17)
