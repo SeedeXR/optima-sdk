@@ -765,7 +765,7 @@ bool bakeBillboards(const Mesh& source, const GltfAppearance& look, const Billbo
         quads.push_back({Vec3{bounds.mn.x, middle.y, bounds.mx.z}, Vec3{extent.x, 0, 0}, Vec3{0, 0, -extent.z}, Vec3{0, 1, 0}});
     }
     if (quads.empty()) {
-        error = "the model is flat; for one that lies flat, use --top";
+        error = "the model lies flat, so only the quad across shows it, and that was left out";
         return false;
     }
     // In a grid of square cells, each as large as the widest, V downwards; a cell keeps the proportions of its quad.

@@ -3366,11 +3366,11 @@ OPTIMA_TEST(pipeline, billboards_show_the_model_and_see_through_cut_outs) {
     BillboardSettings settings;
     settings.size = 256;
     CHECK_MSG(bakeBillboards(ball, lookFrom(R"({"materials": [{"pbrMetallicRoughness": {"baseColorFactor": [1, 0, 0, 1]}}]})", {}), settings, billboard, result, error), error);
-    CHECK_EQ(billboard.triangleCount(), 12u);  // three planes, two sides
+    CHECK_EQ(billboard.triangleCount(), 14u);  // three planes, two sides, and one across for views from above
     const Json& material = result.appearance->materials.items[0];
     CHECK(material.getString("alphaMode", "") == "MASK" && !material.getBool("doubleSided", false));
     const Image colour = combinedImage(result, material.find("pbrMetallicRoughness")->find("baseColorTexture"));
-    for (Index quad = 0; quad < 6; ++quad) {
+    for (Index quad = 0; quad < 7; ++quad) {
         const std::array<Real, 4> r = rectOf(billboard, quad);
         const std::array<Real, 4> middle = texel(colour, (r[0] + r[2]) / 2, (r[1] + r[3]) / 2), corner = texel(colour, r[0] + Real(0.01), r[1] + Real(0.01));
         CHECK(middle[0] > Real(0.3) && middle[1] < Real(0.05) && middle[2] < Real(0.05) && middle[3] > Real(0.99));  // red, in the shade of its steep bumps

@@ -120,7 +120,7 @@ bool bakeMaterials(const Mesh& source, const GltfAppearance& look, const MeshQue
 
 struct BillboardSettings {
     uint32_t planes = 3;      ///< vertical quads through the middle, at even angles around the up axis (+Y), one per side
-    bool top = false;         ///< and one across, for views from above
+    bool top = true;          ///< and one across, for views from above: three vertical planes show little from there
     uint32_t size = 1024;     ///< of the images
     BakeSettings bake;
 };
