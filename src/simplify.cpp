@@ -1489,15 +1489,154 @@ static SimplifyResult simplifyWhole(const Mesh& input, Mesh& output, const Simpl
     return res;
 }
 
+/// The same settings, with a number of triangles as the target.
+static SimplifySettings toCount(SimplifySettings s, uint32_t triangles) {
+    s.useTriangleRatio = false;
+    s.useTriangleCount = true;
+    s.triangleCount = triangles;
+    return s;
+}
+
+/// Large models in parts first: eight parts, split at the median of their triangles along the longest side three times,
+/// are reduced at once with their borders locked, to their share of twice the goal; then the whole to the goal, free
+/// across the borders. The parts depend on the model alone, not on the number of threads, so the bytes are the same
+/// everywhere. Small models, deviation limits and symmetry go the whole way at once.
+static SimplifyResult simplifyInParts(const Mesh& input, Mesh& output, const SimplifySettings& settings, const VertexInfluence* influence) {
+    const Index count = input.triangleCount(), target = settings.triangleTarget(input);
+    if (!settings.inParts || count < 400000 || target == 0 || uint64_t(target) * 4 > count || settings.deviationLimit(input) > Real(0) || settings.symmetry.keep) {
+        return simplifyWhole(input, output, settings, influence);
+    }
+    const double start = platform::nowSeconds();
+    // The parts: median splits of the triangles by their centres, in a total order.
+    std::vector<Index> order(count);
+    std::iota(order.begin(), order.end(), Index(0));
+    std::vector<Vec3> middle(count);
+    for (Index t = 0; t < count; ++t) {
+        middle[t] = (input.positions[input.indices[size_t(t) * 3]] + input.positions[input.indices[size_t(t) * 3 + 1]] + input.positions[input.indices[size_t(t) * 3 + 2]]) * Real(1.0 / 3.0);
+    }
+    std::vector<std::pair<size_t, size_t>> parts{{0, count}};
+    for (int level = 0; level < 3; ++level) {
+        std::vector<std::pair<size_t, size_t>> next;
+        for (const auto& [from, to] : parts) {
+            AABB box;
+            for (size_t i = from; i < to; ++i) box.expand(middle[order[i]]);
+            const Vec3 size = box.size();
+            const int axis = size.x >= size.y && size.x >= size.z ? 0 : size.y >= size.z ? 1 : 2;
+            const size_t half = from + (to - from) / 2;
+            std::nth_element(order.begin() + std::ptrdiff_t(from), order.begin() + std::ptrdiff_t(half), order.begin() + std::ptrdiff_t(to),
+                             [&](Index a, Index b) { return middle[a][axis] < middle[b][axis] || (middle[a][axis] == middle[b][axis] && a < b); });
+            next.push_back({from, half});
+            next.push_back({half, to});
+        }
+        parts = std::move(next);
+    }
+    std::vector<uint8_t> partOf(count);
+    for (size_t k = 0; k < parts.size(); ++k) for (size_t i = parts[k].first; i < parts[k].second; ++i) partOf[order[i]] = uint8_t(k);
+
+    // A border vertex is used by triangles of two parts. It stays where it is until the whole is reduced.
+    std::vector<uint8_t> first(input.vertexCount(), 0xff), border(input.vertexCount(), 0);
+    for (Index t = 0; t < count; ++t) {
+        for (size_t k = 0; k < 3; ++k) {
+            const Index v = input.indices[size_t(t) * 3 + k];
+            if (first[v] == 0xff) first[v] = partOf[t];
+            else if (first[v] != partOf[t]) border[v] = 1;
+        }
+    }
+    // The borders stay until the end: where they would take most of the target, the parts would take too much from within.
+    if (uint64_t(target) < 2 * uint64_t(std::count(border.begin(), border.end(), uint8_t(1)))) return simplifyWhole(input, output, settings, influence);
+    struct Part {
+        Mesh mesh, reduced;
+        std::vector<Index> from;  ///< input vertex of each part vertex
+        VertexInfluence influence;
+        SimplifyResult result;
+    };
+    std::vector<Part> work(parts.size());
+    const bool locks = settings.respectVertexLocks && influence && influence->locks.size() == input.vertexCount(), weights = influence && influence->weights.size() == input.vertexCount();
+    for (size_t k = 0; k < parts.size(); ++k) {
+        Part& p = work[k];
+        p.mesh = emptyLike(input);
+        std::vector<Index> number(input.vertexCount(), kInvalidIndex);
+        for (size_t i = parts[k].first; i < parts[k].second; ++i) {
+            const Index t = order[i];
+            Index vertices[3];
+            for (size_t c = 0; c < 3; ++c) {
+                const Index v = input.indices[size_t(t) * 3 + c];
+                if (number[v] == kInvalidIndex) {
+                    number[v] = p.mesh.addVertex(input.positions[v]);
+                    p.from.push_back(v);
+                }
+                vertices[c] = number[v];
+            }
+            copyTriangle(input, t, vertices, p.mesh);
+        }
+
+        for (Index v : p.from) {
+            p.influence.locks.push_back(border[v] || (locks && influence->locks[v]) ? 1 : 0);
+            if (weights) p.influence.weights.push_back(influence->weights[v]);
+        }
+    }
+    platform::ThreadPool pool(platform::hardwareThreads());
+    pool.parallelFor(work.size(), 1, [&](uint64_t begin, uint64_t end) {
+        for (uint64_t k = begin; k < end; ++k) {
+            Part& p = work[k];
+            SimplifySettings s = toCount(settings, uint32_t(2 * uint64_t(target) * p.mesh.triangleCount() / count));
+            s.respectVertexLocks = true;
+            s.keepCardArea = false;  // already apart, in simplify()
+            p.result = simplifyWhole(p.mesh, p.reduced, s, &p.influence);
+            p.mesh = Mesh();  // as soon as it is done
+        }
+    });
+    // Joined again: a border vertex by the input vertex it is, the others as they come. As the parts came out: a mesh
+    // without normals gets them.
+    Mesh joined = emptyLike(work[0].reduced);
+    std::vector<Index> joinedFrom, at(input.vertexCount(), kInvalidIndex);
+    SimplifyResult partly;
+    for (Part& p : work) {
+        partly.collapses += p.result.collapses;
+        partly.rejectedByValidity += p.result.rejectedByValidity;
+        partly.rejectedByDeviation += p.result.rejectedByDeviation;
+        partly.rejectedByLock += p.result.rejectedByLock;
+        std::vector<Index> number(p.reduced.vertexCount());
+        for (Index v = 0; v < p.reduced.vertexCount(); ++v) {
+            const Index original = p.from[p.result.origin[v]];
+            if (border[original] && at[original] != kInvalidIndex) {
+                number[v] = at[original];
+                continue;
+            }
+            number[v] = joined.addVertex(p.reduced.positions[v]);
+            joinedFrom.push_back(original);
+            if (border[original]) at[original] = number[v];
+        }
+        for (Index t = 0; t < p.reduced.triangleCount(); ++t) {
+            const Index* c = &p.reduced.indices[size_t(t) * 3];
+            copyTriangle(p.reduced, t, {number[c[0]], number[c[1]], number[c[2]]}, joined);
+        }
+    }
+    std::vector<Part>().swap(work);
+    VertexInfluence joinedInfluence;
+    if (locks) for (Index v : joinedFrom) joinedInfluence.locks.push_back(influence->locks[v]);
+    if (weights) for (Index v : joinedFrom) joinedInfluence.weights.push_back(influence->weights[v]);
+    SimplifyResult result = simplifyWhole(joined, output, toCount(settings, target), influence ? &joinedInfluence : nullptr);
+    for (Index& v : result.origin) v = joinedFrom[v];
+    result.trianglesBefore = count;
+    result.verticesBefore = input.vertexCount();
+    result.collapses += partly.collapses;
+    result.rejectedByValidity += partly.rejectedByValidity;
+    result.rejectedByDeviation += partly.rejectedByDeviation;
+    result.rejectedByLock += partly.rejectedByLock;
+    result.seconds = platform::nowSeconds() - start;
+    return result;
+}
+
 SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings& settings, const VertexInfluence* influence) {
     const bool counted = settings.useTriangleRatio || settings.useTriangleCount;
     if (!settings.keepCardArea || !counted || settings.deviationLimit(input) > Real(0) || settings.symmetry.keep) {
-        return simplifyWhole(input, output, settings, influence);
+        return simplifyInParts(input, output, settings, influence);
     }
     const double start = platform::nowSeconds();
     const CardSet set = findCards(input, influence);
     const Index target = settings.triangleTarget(input);
-    if (set.cards.empty() || target >= input.triangleCount()) return simplifyWhole(input, output, settings, influence);
+    if (set.cards.empty() || target >= input.triangleCount()) return simplifyInParts(input, output, settings, influence);
 
     // The rest of the model is reduced on its own, by the same share.
     Mesh rest = emptyLike(input);
@@ -1517,11 +1656,8 @@ SimplifyResult simplify(const Mesh& input, Mesh& output, const SimplifySettings&
     VertexInfluence part;
     if (influence && influence->locks.size() == input.vertexCount()) for (Index v : from) part.locks.push_back(influence->locks[v]);
     if (influence && influence->weights.size() == input.vertexCount()) for (Index v : from) part.weights.push_back(influence->weights[v]);
-    SimplifySettings s = settings;
-    s.useTriangleRatio = false;
-    s.useTriangleCount = true;
-    s.triangleCount = uint32_t(double(target) * double(set.rest.size()) / double(input.triangleCount()) + 0.5);
-    SimplifyResult result = simplifyWhole(rest, output, s, influence ? &part : nullptr);
+    const SimplifySettings s = toCount(settings, uint32_t(double(target) * double(set.rest.size()) / double(input.triangleCount()) + 0.5));
+    SimplifyResult result = simplifyInParts(rest, output, s, influence ? &part : nullptr);
     for (Index& v : result.origin) v = from[v];
     const Index left = target > output.triangleCount() ? target - output.triangleCount() : 0;
     result.cardsBefore = Index(set.cards.size());

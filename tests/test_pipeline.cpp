@@ -2,6 +2,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <cstring>
 #include <cstdio>
 #include <functional>
 #include <limits>
@@ -3376,5 +3377,56 @@ OPTIMA_TEST(pipeline, billboards_show_the_model_and_see_through_cut_outs) {
         const Vec3 n = triangleNormal(billboard.positions[billboard.indices[quad * 6]], billboard.positions[billboard.indices[quad * 6 + 1]], billboard.positions[billboard.indices[quad * 6 + 2]]);
         CHECK(n.z * (quad == 0 ? 1 : -1) > 0);
     }
+}
+
+// Large models go in eight parts at once first. They must not lose to the whole way at once, and the parts depend on the
+// model alone: the hash is the same on every machine and with any number of threads.
+OPTIMA_TEST(pipeline, large_models_reduce_in_parts_without_more_error) {
+    const Mesh ball = detailedSphere(330);
+    CHECK(ball.triangleCount() >= 400000);
+    MeshQuery original;
+    original.build(ball);
+    Real error[2] = {};
+    Mesh outputs[2];
+    for (bool parts : {false, true}) {
+        SimplifySettings ss;
+        ss.triangleRatio = Real(0.05);
+        ss.inParts = parts;
+        const SimplifyResult r = simplify(ball, outputs[parts], ss);
+        CHECK(std::abs(int(r.trianglesAfter) - int(ball.triangleCount() / 20)) <= 2);
+        CHECK_EQ(r.origin.size(), size_t(outputs[parts].vertexCount()));
+        MeshQuery reduced;
+        reduced.build(outputs[parts]);
+        error[parts] = std::max(sampledHausdorff(ball, reduced), sampledHausdorff(outputs[parts], original));
+    }
+    CHECK_MSG(error[1] <= error[0] * Real(1.05), std::to_string(error[1]) + " in parts, " + std::to_string(error[0]) + " at once");
+    uint64_t hash = 1469598103934665603ull;
+    for (const Vec3& p : outputs[1].positions) for (Real x : {p.x, p.y, p.z}) { uint32_t b; std::memcpy(&b, &x, 4); hash = (hash ^ b) * 1099511628211ull; }
+    for (Index i : outputs[1].indices) hash = (hash ^ i) * 1099511628211ull;
+    CHECK_MSG(hash == 950812466283357863ull, "hash " + std::to_string(hash));
+    // A small target goes the whole way at once: the locked borders would take most of it. And locks that are not to be
+    // respected are not, also in parts.
+    auto same = [&](const SimplifySettings& a, const SimplifySettings& b, const VertexInfluence* withA) {
+        Mesh x, y;
+        simplify(ball, x, a, withA);
+        simplify(ball, y, b);
+        return x.positions == y.positions && x.indices == y.indices;
+    };
+    SimplifySettings few;
+    few.useTriangleRatio = false;
+    few.useTriangleCount = true;
+    few.triangleCount = 3000;
+    SimplifySettings whole = few;
+    whole.inParts = false;
+    CHECK(same(few, whole, nullptr));
+    SimplifySettings ignoring;
+    ignoring.triangleRatio = Real(0.05);
+    ignoring.respectVertexLocks = false;
+    VertexInfluence everyThird;
+    everyThird.locks.assign(ball.vertexCount(), 0);
+    for (Index v = 0; v < ball.vertexCount(); v += 3) everyThird.locks[v] = 1;
+    SimplifySettings plain;
+    plain.triangleRatio = Real(0.05);
+    CHECK(same(ignoring, plain, &everyThird));
 }
 

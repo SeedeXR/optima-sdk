@@ -48,14 +48,17 @@ reading and writing the files; best of five runs.
 
 | Command | Time | Peak memory |
 |---|---:|---:|
-| `simplify` to 25% (261,631 triangles) | 4.75 s | 636 MiB |
-| `simplify` to 10% (104,653 triangles) | 6.09 s | 633 MiB |
-| `lod`, three levels: 50%, 25%, 10% | 12.91 s | 710 MiB |
+| `simplify` to 25% (251,904 triangles)\* | 3.39 s | 842 MiB |
+| `simplify` to 10% (100,761 triangles)\* | 2.44 s | 850 MiB |
+| `lod`, three levels: 50%, 25%, 10%\* | 9.39 s | 1,465 MiB |
 | `remesh` at 200 pixels | 1.53 s | 411 MiB |
 | `simplify` a flat mesh of 980,000 triangles to 1% | 2.32 s | 685 MiB |
 | `atlas` of the 10% mesh | 0.79 s | 107 MiB |
 | `bake --normal`, 2048 x 2048 | 1.23 s | 501 MiB |
 | `bake --ao`, 1024 x 1024, 32 rays per texel | 2.06 s | 399 MiB |
+
+\* Measured 2026-12-18 on a subdivided Suzanne of 1,007,616 triangles, after large models were reduced in parts:
+before, 5.32 s, 5.88 s and 14.73 s with 654, 656 and 1,357 MiB.
 
 Inside the engine, without files:
 
