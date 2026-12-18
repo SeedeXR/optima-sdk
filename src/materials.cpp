@@ -552,7 +552,7 @@ bool bakeMaterials(const Mesh& source, const GltfAppearance& look, const MeshQue
     }
     bool hasNormals = false;
     for (size_t i = 0; i < normalImage.texelCount() && !hasNormals; ++i) {
-        hasNormals = !objectNormals && mapping.triangle[i] != kInvalidIndex && (std::abs(normalImage.bytes[i * 4] - 128) > 2 || std::abs(normalImage.bytes[i * 4 + 1] - 128) > 2);
+        hasNormals = mapping.triangle[i] != kInvalidIndex && (std::abs(normalImage.bytes[i * 4] - 128) > 2 || std::abs(normalImage.bytes[i * 4 + 1] - 128) > 2);
     }
     const Json normalMap = hasNormals ? add("normal", normalImage, false) : Json();
     if ((colourVaries && colourMap.isNull()) || (surfaceVaries && surfaceMap.isNull()) || (glowVaries && glowMap.isNull()) || (hasNormals && normalMap.isNull())) return false;
@@ -602,10 +602,6 @@ struct Quad {
     Real u0 = 0, v0 = 0, w = 0, h = 0;  ///< its rectangle in the image, V downwards
 };
 
-/// Bakes what each quad shows into one set of images: rays from outside along -normal through what the materials cut out,
-/// coverage from four samples a texel, colour darkened by the sky each shown point sees. `frames` gets the quads with their
-/// texture coordinates. With `depth`, how far in front of the middle each shown point lies along the normal, in units of
-/// `radius`, 0.5 at the middle.
 /// Two triangles of `q` with their texture coordinates.
 void addQuad(Mesh& mesh, const Quad& q) {
     const int uv = mesh.requireAttribute(attr::kUv, 2);
@@ -617,6 +613,10 @@ void addQuad(Mesh& mesh, const Quad& q) {
     }
 }
 
+/// Bakes what each quad shows into one set of images: rays from outside along -normal through what the materials cut out,
+/// coverage from four samples a texel, colour darkened by the sky each shown point sees. `frames` gets the quads with their
+/// texture coordinates. With `depth`, how far in front of the middle each shown point lies along the normal, in units of
+/// `radius`, 0.5 at the middle. With `normals`, the normals in the model's own space, turned to the viewer.
 bool bakeViews(const Mesh& source, const GltfAppearance& look, const std::vector<Quad>& quads, uint32_t size, const BakeSettings& bake,
                Mesh& frames, MeshLoadInfo& result, std::string& error, Image* depth = nullptr, Image* normals = nullptr, Vec3 middle = {}, Real radius = 1) {
     const AABB bounds = source.bounds();
@@ -866,7 +866,7 @@ bool bakeImpostor(const Mesh& source, const GltfAppearance& look, const Impostor
                                                                 : "u, v in [-1, 1] across the grid; x = u, z = v, y = 1 - |x| - |z|; where y < 0, x and z fold to (1 - |z|) sign x and (1 - |x|) sign z"));
     description.set("pixels", Json::string("a frame shows the square of side 2 * radius around the centre, seen along -direction: from x = gutter to frameSize - gutter "
                                             "along right = cross(up, direction), and as far downwards along -up"));
-    description.set("normals", Json::string("in the model's own space, RGB = n * 0.5 + 0.5"));
+    description.set("normals", Json::string("in the model's own space, RGB = n * 0.5 + 0.5, turned towards each frame's viewer"));
     description.set("depth", Json::string("along each frame's direction, 0.5 at the centre, 0 and 1 at the radius behind and in front; 16-bit grey"));
     description.set("views", std::move(views));
     return true;
