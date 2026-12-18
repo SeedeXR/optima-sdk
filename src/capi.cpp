@@ -140,7 +140,7 @@ int optima_mesh_set_materials(optima_mesh* mesh, const uint32_t* materials, size
         if (!mesh || !materials) return fail("optima_mesh_set_materials: no mesh or materials");
         optima::Mesh& m = mesh->mesh;
         if (sized(given, m.triangleCount(), "optima_mesh_set_materials")) return 1;
-        const uint32_t count = given ? *std::max_element(materials, materials + given) + 1 : 0;
+        const size_t count = given ? size_t(*std::max_element(materials, materials + given)) + 1 : 0;  // 2^32 - 1 is a number too
         if (count > std::max<size_t>(m.triangleCount(), 1024)) return fail("optima_mesh_set_materials: material " + std::to_string(count - 1) + " for " + std::to_string(given) + " triangles");
         m.materials.assign(materials, materials + given);
         if (!mesh->info.appearance) {  // names for the files it may be written to

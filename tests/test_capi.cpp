@@ -46,6 +46,8 @@ OPTIMA_TEST(capi, arrays_in_stages_arrays_out) {
     std::vector<uint32_t> huge = sheet.materials;
     huge[7] = 30000000;  // a number that would make as many materials
     CHECK(optima_mesh_set_materials(mesh, huge.data(), huge.size()) != 0);
+    huge[7] = 0xffffffffu;  // and the largest, one more than which is 0 in 32 bits
+    CHECK(optima_mesh_set_materials(mesh, huge.data(), huge.size()) != 0);
     CHECK_EQ(optima_mesh_set_materials(mesh, sheet.materials.data(), sheet.materials.size()), 0);
     std::vector<float> before(size_t(optima_mesh_vertex_count(mesh)) * 3);  // sized for the mesh as it is now
     CHECK_EQ(optima_mesh_vertex_count(mesh), 41u * 41u);  // nothing differs between corners yet

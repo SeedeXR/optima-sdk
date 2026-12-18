@@ -25,24 +25,25 @@ public sealed class OptimaException : Exception {
 /// A triangle mesh with its materials, held by the library.
 public sealed class Mesh : IDisposable {
     const string Library = "optima_c";
+    const CallingConvention C = CallingConvention.Cdecl;
 
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] static extern IntPtr optima_version();
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] static extern IntPtr optima_last_error();
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] static extern void optima_free(IntPtr memory);
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] static extern IntPtr optima_mesh_create(float[] positions, uint vertexCount, uint[] indices, uint indexCount);
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] static extern IntPtr optima_mesh_load(byte[] path);
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] static extern void optima_mesh_destroy(IntPtr mesh);
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] static extern int optima_mesh_save(IntPtr mesh, byte[] path);
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] static extern int optima_mesh_set_vertex_attribute(IntPtr mesh, byte[] name, uint dimension, float[] values, UIntPtr count);
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] static extern int optima_mesh_set_materials(IntPtr mesh, uint[] materials, UIntPtr count);
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] static extern int optima_mesh_run(IntPtr mesh, byte[] stages, out IntPtr report);
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] static extern uint optima_mesh_vertex_count(IntPtr mesh);
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] static extern uint optima_mesh_index_count(IntPtr mesh);
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] static extern uint optima_mesh_attribute_dimension(IntPtr mesh, byte[] name);
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] static extern int optima_mesh_get_positions(IntPtr mesh, [Out] float[] positions, UIntPtr count);
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] static extern int optima_mesh_get_indices(IntPtr mesh, [Out] uint[] indices, UIntPtr count);
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] static extern int optima_mesh_get_vertex_attribute(IntPtr mesh, byte[] name, [Out] float[] values, UIntPtr count);
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] static extern int optima_mesh_get_materials(IntPtr mesh, [Out] uint[] materials, UIntPtr count);
+    [DllImport(Library, CallingConvention = C)] static extern IntPtr optima_version();
+    [DllImport(Library, CallingConvention = C)] static extern IntPtr optima_last_error();
+    [DllImport(Library, CallingConvention = C)] static extern void optima_free(IntPtr memory);
+    [DllImport(Library, CallingConvention = C)] static extern IntPtr optima_mesh_create(float[] positions, uint vertexCount, uint[] indices, uint indexCount);
+    [DllImport(Library, CallingConvention = C)] static extern IntPtr optima_mesh_load(byte[] path);
+    [DllImport(Library, CallingConvention = C)] static extern void optima_mesh_destroy(IntPtr mesh);
+    [DllImport(Library, CallingConvention = C)] static extern int optima_mesh_save(IntPtr mesh, byte[] path);
+    [DllImport(Library, CallingConvention = C)] static extern int optima_mesh_set_vertex_attribute(IntPtr mesh, byte[] name, uint dimension, float[] values, UIntPtr count);
+    [DllImport(Library, CallingConvention = C)] static extern int optima_mesh_set_materials(IntPtr mesh, uint[] materials, UIntPtr count);
+    [DllImport(Library, CallingConvention = C)] static extern int optima_mesh_run(IntPtr mesh, byte[] stages, out IntPtr report);
+    [DllImport(Library, CallingConvention = C)] static extern uint optima_mesh_vertex_count(IntPtr mesh);
+    [DllImport(Library, CallingConvention = C)] static extern uint optima_mesh_index_count(IntPtr mesh);
+    [DllImport(Library, CallingConvention = C)] static extern uint optima_mesh_attribute_dimension(IntPtr mesh, byte[] name);
+    [DllImport(Library, CallingConvention = C)] static extern int optima_mesh_get_positions(IntPtr mesh, [Out] float[] positions, UIntPtr count);
+    [DllImport(Library, CallingConvention = C)] static extern int optima_mesh_get_indices(IntPtr mesh, [Out] uint[] indices, UIntPtr count);
+    [DllImport(Library, CallingConvention = C)] static extern int optima_mesh_get_vertex_attribute(IntPtr mesh, byte[] name, [Out] float[] values, UIntPtr count);
+    [DllImport(Library, CallingConvention = C)] static extern int optima_mesh_get_materials(IntPtr mesh, [Out] uint[] materials, UIntPtr count);
 
     IntPtr handle;
 
