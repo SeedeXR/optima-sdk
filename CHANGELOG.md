@@ -46,10 +46,11 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
   above the horizon the tree's silhouette overlaps by 67% on average and 57% at worst, against 62% and 14% without it.
 - `billboard --cloud <n>` makes a billboard cloud (Decoret et al. 2003) instead: up to n planes that the triangles fit
   within a tolerance (`--tolerance`, 2% of the diagonal), found by their votes, each showing only its own triangles and
-  all of a closed part it has some of, on a quad for each side (`bakeBillboardCloud`). A tree of 600 leaf cards at 1536
-  pixels, over 64 directions: 81% silhouette overlap on average and 74% at worst with 48 planes (192 triangles), against
-  67% and 57% for crossed planes with the quad across and 82% for an impostor; a long body with thin fins 82% against
-  73%. It needs no shader.
+  all of a closed part it has some of, on a quad for each side (`BillboardSettings::cloud`). With images of 1536 pixels,
+  over 64 directions in masks of 128 pixels: a tree of 600 leaf cards overlaps its silhouette by 80% on average and 75% at
+  worst with 48 planes (192 triangles), against 67% and 57% for crossed planes with the quad across and 82% for an
+  impostor; a long body with thin fins 79% against 73%. It needs no shader, and takes about two and a half times as long
+  to bake as crossed planes.
 - `impostor <in> -o <out.glb>` makes an octahedral impostor: the model from 12 x 12 directions over the upper half of the
   sphere (`--sphere` for all of it), one frame each, laid out by octahedral mapping (`bakeImpostor`). Beside the quad and
   its colour go the normals in the model's own space, a 16-bit depth for parallax and a JSON file with the layout and

@@ -332,18 +332,21 @@ int run(int argc, char** argv) {
 
     if (cmd == "billboard") {
         BillboardSettings bs;
-        CloudSettings cloud;
-        cloud.planes = 0;
         for (int i = 3; i < argc; ++i) {
             std::string a = argv[i];
             if (a == "-o" || a == "--output") outPath = getArg(i);
             else if (a == "--planes") bs.planes = uint32_t(std::atoi(getArg(i).c_str()));
             else if (a == "--no-top") bs.top = false;
-            else if (a == "--cloud") cloud.planes = uint32_t(std::atoi(getArg(i).c_str()));
-            else if (a == "--tolerance") cloud.tolerance = Real(std::atof(getArg(i).c_str()));
+            else if (a == "--cloud") bs.cloud = uint32_t(std::atoi(getArg(i).c_str()));
+            else if (a == "--tolerance") bs.tolerance = Real(std::atof(getArg(i).c_str()));
             else if (a == "--size") bs.size = uint32_t(std::atoi(getArg(i).c_str()));
         }
         if (outPath.empty()) { std::cerr << "missing -o <out>\n"; return 1; }
+        for (int i = 3; i < argc; ++i) {
+            const std::string a = argv[i];
+            if (bs.cloud == 0 && a == "--tolerance") { std::cerr << "billboard: --tolerance is for --cloud\n"; return 1; }
+            if (bs.cloud > 0 && (a == "--planes" || a == "--no-top")) { std::cerr << "billboard: " << a << " is not for --cloud\n"; return 1; }
+        }
         const MeshFormat format = meshFormatFromPath(outPath);
         if (format != MeshFormat::Glb && format != MeshFormat::Gltf && format != MeshFormat::Fbx) {
             std::cerr << "billboard: -o needs a .glb, .gltf or .fbx file; the others have no place for textures\n";
@@ -354,9 +357,7 @@ int run(int argc, char** argv) {
         noteWarnings(info);
         Mesh board;
         MeshLoadInfo made;
-        cloud.size = bs.size;
-        const GltfAppearance& look = info.appearance ? *info.appearance : GltfAppearance{};
-        if (!(cloud.planes > 0 ? bakeBillboardCloud(m, look, cloud, board, made, err) : bakeBillboards(m, look, bs, board, made, err))) { std::cerr << "billboard: " << err << "\n"; return 1; }
+        if (!bakeBillboards(m, info.appearance ? *info.appearance : GltfAppearance{}, bs, board, made, err)) { std::cerr << "billboard: " << err << "\n"; return 1; }
         noteWarnings(made);
         if (!saveResult(outPath, board, made)) return 1;
         std::cout << "billboard: quads=" << board.triangleCount() / 2 << " size=" << bs.size << "\n";  // a side each

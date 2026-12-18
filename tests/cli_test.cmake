@@ -143,6 +143,8 @@ run(0 "billboard: quads=6 size=64" billboard in.obj -o board_sides.glb --size 64
 same_bytes(board_sides.glb e1812b3b2c4a7f33)
 run(0 "billboard: quads=[0-9]+ size=64" billboard in.obj -o cloud.glb --size 64 --cloud 8)
 same_bytes(cloud.glb 30dd63dac6c1cd9f)
+run(1 "--tolerance is for --cloud" billboard in.obj -o cloud.glb --tolerance 0.1)
+run(1 "--planes is not for --cloud" billboard in.obj -o cloud.glb --cloud 8 --planes 2)
 run(1 "no place for textures" billboard in.obj -o board.obj)
 run(0 "impostor: frames=4x4 size=128" impostor in.obj -o imp.glb --frames 4 --frame-size 32)
 same_bytes(imp.glb 521288ddc689ea9d)

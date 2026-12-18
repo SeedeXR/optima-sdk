@@ -3485,13 +3485,15 @@ OPTIMA_TEST(pipeline, billboards_show_the_model_and_see_through_cut_outs) {
 
 // A billboard cloud: planes that its triangles fit, each showing only its own triangles on a quad for each side.
 OPTIMA_TEST(pipeline, billboard_clouds_find_the_planes_and_show_their_own) {
-    auto planesOf = [](const Mesh& m, const char* look) {
+    auto planesOf = [](const Mesh& m, const char* look, Real tolerance = Real(0.02)) {
         Mesh cloud;
         MeshLoadInfo result;
         std::string error;
-        CloudSettings settings;
+        BillboardSettings settings;
         settings.size = 256;
-        CHECK_MSG(bakeBillboardCloud(m, lookFrom(look, {}), settings, cloud, result, error), error);
+        settings.cloud = 48;
+        settings.tolerance = tolerance;
+        CHECK_MSG(bakeBillboards(m, lookFrom(look, {}), settings, cloud, result, error), error);
         return std::make_pair(cloud, result);
     };
     const char* red = R"({"materials": [{"pbrMetallicRoughness": {"baseColorFactor": [1, 0, 0, 1]}}, {"pbrMetallicRoughness": {"baseColorFactor": [0, 0, 1, 1]}}]})";
@@ -3542,6 +3544,80 @@ OPTIMA_TEST(pipeline, billboard_clouds_find_the_planes_and_show_their_own) {
         ++checked;
     }
     CHECK_EQ(checked, 2);
+    // One flat square at any turn, or lying, fits one plane: a large face fits only a plane close to its own.
+    for (int yaw = 0; yaw <= 95; yaw += 5) {
+        Mesh square = texturedSquare(2, 0, true);
+        const Real a = Real(yaw) * Real(3.14159265 / 180);
+        for (Vec3& p : square.positions) p = yaw == 95 ? Vec3{p.x, 0, p.y} : Vec3{p.x * fp::cos(a), p.y, p.x * fp::sin(a)};  // 95: lying
+        square.materials.assign(square.triangleCount(), 0);
+        CHECK_EQ(planesOf(square, red).first.triangleCount(), 4u);
+    }
+    Random turns(17);
+    for (int i = 0; i < 30; ++i) {  // and turned every way, also within a tight tolerance
+        const Vec3 n = normalize(Vec3{turns.range(-1, 1), turns.range(-1, 1), turns.range(-1, 1)});
+        const Vec3 u = normalize(cross(std::fabs(n.y) < Real(0.9) ? Vec3{0, 1, 0} : Vec3{1, 0, 0}, n)), v = cross(n, u);
+        Mesh square = texturedSquare(2, 0, true);
+        for (Vec3& p : square.positions) p = u * p.x + v * p.y;
+        square.materials.assign(square.triangleCount(), 0);
+        CHECK_EQ(planesOf(square, red, Real(0.005)).first.triangleCount(), 4u);
+    }
+    // Behind 300 layers of other planes a quad still shows only its own: blue squares, and nothing of the red in front.
+    Mesh layers;
+    for (int i = 0; i < 300; ++i) {
+        Mesh sheet = texturedSquare(1, Real(0.5) + Real(i) * Real(0.004), true);
+        sheet.materials.assign(sheet.triangleCount(), 0);
+        CHECK(layers.append(sheet));
+    }
+    for (int c = 0; c < 2; ++c) {
+        Mesh small = texturedSquare(1, 0, true);
+        for (Vec3& p : small.positions) p = {p.x * Real(0.3) + Real(c) * Real(0.7), p.y * Real(0.3) + Real(c) * Real(0.7), 0};
+        small.materials.assign(small.triangleCount(), 1);
+        CHECK(layers.append(small));
+    }
+    {
+        const auto [deep, deepResult] = planesOf(layers, red);
+        const Image picture = combinedImage(deepResult, deepResult.appearance->materials.items[0].find("pbrMetallicRoughness")->find("baseColorTexture"));
+        const CornerAttribute& deepUv = deep.corner[size_t(deep.findAttribute(attr::kUv))];
+        int blue = 0, wrong = 0;
+        for (Index t = 0; t < deep.triangleCount(); t += 2) {
+            if (std::fabs(deep.positions[deep.indices[t * 3]].z) > Real(0.01)) continue;  // the quads of the blue squares
+            Real u0 = 1, u1 = 0, v0 = 1, v1 = 0;
+            for (Index k = 0; k < 2; ++k) for (Index c = 0; c < 3; ++c) u0 = std::min(u0, deepUv.at(t + k, c)[0]), u1 = std::max(u1, deepUv.at(t + k, c)[0]), v0 = std::min(v0, deepUv.at(t + k, c)[1]), v1 = std::max(v1, deepUv.at(t + k, c)[1]);
+            for (int y = int(v0 * Real(picture.height)) + 1; y < int(v1 * Real(picture.height)) - 1; ++y) {
+                for (int x = int(u0 * Real(picture.width)) + 1; x < int(u1 * Real(picture.width)) - 1; ++x) {
+                    Real texel[4];
+                    picture.texelClamped(x, y, texel);
+                    if (texel[3] > Real(0.5)) (texel[2] > Real(0.3) ? blue : wrong)++;
+                }
+            }
+        }
+        CHECK(blue > 0);
+        CHECK_EQ(wrong, 0);
+    }
+    // With one plane, what fits none goes to it and shows on it, however far: a blue square beside and behind a red one.
+    Mesh two = texturedSquare(1, 0, true), far = two;
+    for (Vec3& p : far.positions) p = {p.x + 2, p.y, 1};
+    two.materials.assign(two.triangleCount(), 0);
+    far.materials.assign(far.triangleCount(), 1);
+    CHECK(two.append(far));
+    Mesh one;
+    MeshLoadInfo oneResult;
+    std::string error;
+    BillboardSettings single;
+    single.size = 256;
+    single.cloud = 1;
+    CHECK_MSG(bakeBillboards(two, lookFrom(red, {}), single, one, oneResult, error), error);
+    CHECK_EQ(one.triangleCount(), 4u);
+    const Image both = combinedImage(oneResult, oneResult.appearance->materials.items[0].find("pbrMetallicRoughness")->find("baseColorTexture"));
+    int reds = 0, blues = 0;
+    for (uint32_t y = 0; y < both.height; ++y) {
+        for (uint32_t x = 0; x < both.width; ++x) {
+            Real texel[4];
+            both.texelClamped(int(x), int(y), texel);
+            if (texel[3] > Real(0.5)) (texel[2] > Real(0.5) ? blues : reds)++;
+        }
+    }
+    CHECK(reds > 100 && blues > 100);
 }
 
 // An impostor: the model from frames x frames directions, laid out by octahedral mapping, with what a runtime needs to

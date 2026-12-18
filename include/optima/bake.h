@@ -122,6 +122,11 @@ struct BillboardSettings {
     uint32_t planes = 3;      ///< vertical quads through the middle, at even angles around the up axis (+Y), one per side
     bool top = true;          ///< and one across, for views from above: three vertical planes show little from there
     uint32_t size = 1024;     ///< of the images
+    /// A billboard cloud instead, of up to this many planes (64 at most; 48 is good): planes that the triangles fit
+    /// (Decoret et al. 2003), found by their votes, each showing only its own triangles and all of a closed part it has
+    /// some of, on a quad for each side. `planes` and `top` are not used then.
+    uint32_t cloud = 0;
+    Real tolerance = 0.02;    ///< for a cloud: how far a triangle may lie from its plane, as a share of the diagonal
     BakeSettings bake;
 };
 /// A stand-in for far away: quads that show the model as seen square to each, in colour with its cut-out, roughness,
@@ -130,19 +135,6 @@ struct BillboardSettings {
 /// transparent, so the holes of leaves stay holes. `look` may be empty for files without materials.
 bool bakeBillboards(const Mesh& source, const GltfAppearance& look, const BillboardSettings& settings, Mesh& billboard,
                     MeshLoadInfo& result, std::string& error);
-
-struct CloudSettings {
-    uint32_t planes = 48;   ///< at most this many planes (64 at most), a quad for each side
-    Real tolerance = 0.02;  ///< how far a triangle may lie from its plane, as a share of the bounding box diagonal
-    Real maxAngle = 60;     ///< degrees a triangle may lean against its plane
-    uint32_t size = 1024;   ///< of the images
-    BakeSettings bake;
-};
-/// A billboard cloud (Decoret et al. 2003): planes that the triangles vote for by their area seen square to the plane,
-/// those within the tolerance and angle; the best plane takes its triangles, and so on. What fits no plane goes to the
-/// nearest. Each plane shows only its own triangles, on a quad for each side, in one cut-out material as billboards.
-bool bakeBillboardCloud(const Mesh& source, const GltfAppearance& look, const CloudSettings& settings, Mesh& cloud,
-                        MeshLoadInfo& result, std::string& error);
 
 struct ImpostorSettings {
     uint32_t frames = 12;     ///< views along each side of the grid: frames x frames in all
