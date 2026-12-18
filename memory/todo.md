@@ -94,14 +94,17 @@ None was requested; listed so that the distance to large commercial tools is kno
   below overlaps 30% instead of 55%. A second quad facing down would cost one quad; needs the owner's word, as it
   changes the default output again
 - [ ] Clouds of solid models: a tolerance of 0.005 lifts a solid model from 86% to 95%, above the impostor in all 64
-  views, but costs foliage coverage. Choosing the tolerance by the share of closed parts could give both
+  views, but costs foliage coverage. Not by the share of closed parts: that model is mostly open shells. Untested
+  proposal from the research session: compare how far a plane's slab triangles lie from it with the model's thickness
+  along the plane's normal
 - [x] Billboards get the quad across by default (2026-12-18, owner's approval): worst view from above 14% to 57%
 - [x] Billboard clouds (`billboard --cloud`, 2026-12-18): 80% on the test tree with 48 planes, above the 67% of crossed
   planes, near the 82% of impostors and without a shader
 - [x] Billboard clouds covered too much (2026-12-19). Each plane drew all of a closed part it had any of, flattened; now
-  only a plane with a tenth of the part. Drawn one-sided, as engines do: the finned body 79% to 84%, the trees 79.5% to
-  80.5% and 94.7% to 95%, a ball 90% to 92%, a cube the same, a lone cylinder 91% to 89%. Drawing no whole parts left
-  holes (a cube 99% to 97%, the body missing 9% of its outline): measure clouds one-sided (`build-work/review_cov/t/mask_cull`)
+  only a plane with a tenth of the part, or half its largest share where none has a tenth, and sides that show nothing
+  go. Drawn one-sided, as engines do: the finned body 79% to 84%, the trees 79.5% to 80.5% and 94.7% to 95%, a ball 90%
+  to 91%, a cube the same; a lone cylinder 91% to 89%, with 4 planes 69% to 64% at worst. Drawing no part whole left
+  holes. Measure clouds one-sided: `build-work/ic/mask` culls the backs of files whose name holds `CULL`
 - [x] As-rigid-as-possible parameterization (R6, `src/unwrap.cpp`, 2026-12-17)
 - [x] Displacement and opacity bakes, 16-bit PNG (`bake --displacement`, `--opacity`, 2026-12-17)
 - [x] T-junction removal (`repair --t-junctions`, 2026-12-17)

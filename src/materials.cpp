@@ -891,6 +891,43 @@ bool bakeBillboardCloud(const Mesh& source, const GltfAppearance& look, const Bi
             if (far < best) best = far, owner[t] = int(p);
         }
     }
+    // Parts closed all round, by positions: every edge between two of their triangles.
+    std::map<std::array<Real, 3>, Index> at;
+    std::vector<Index> root(source.vertexCount());
+    for (Index v = 0; v < source.vertexCount(); ++v) root[v] = at.emplace(std::array<Real, 3>{source.positions[v].x, source.positions[v].y, source.positions[v].z}, v).first->second;
+    const std::vector<Index> same = root;
+    auto find = [&](Index v) {
+        while (root[v] != v) v = root[v] = root[root[v]];
+        return v;
+    };
+    std::map<std::pair<Index, Index>, int> edges;
+    for (Index t = 0; t < count; ++t) {
+        for (int i = 0; i < 3; ++i) {
+            const Index a = same[source.indices[size_t(t) * 3 + size_t(i)]], b = same[source.indices[size_t(t) * 3 + size_t((i + 1) % 3)]];
+            ++edges[{std::min(a, b), std::max(a, b)}];
+            root[find(a)] = find(b);
+        }
+    }
+    std::vector<uint8_t> open(source.vertexCount(), 0);
+    for (const auto& [edge, n] : edges) if (n != 2) open[find(edge.first)] = 1;
+    shows.closed.resize(count);
+    shows.part.resize(count);
+    shows.closedParts.resize(planes.size());
+    // A plane shows all of a closed part only if it holds a tenth of its area or more, or half the largest share of it
+    // when no plane holds a tenth: then its back shows the far side, and a cube or a ball has no holes when drawn
+    // one-sided; planes with slivers of a part would draw it flattened where it does not lie, and widen the outline.
+    std::map<std::pair<Index, int>, double> share;
+    std::map<Index, double> whole, biggest;
+    for (Index t = 0; t < count; ++t) {
+        shows.part[t] = find(same[source.indices[size_t(t) * 3]]);
+        shows.closed[t] = !open[shows.part[t]];
+        if (shows.closed[t]) share[{shows.part[t], owner[t]}] += area[t], whole[shows.part[t]] += area[t];
+    }
+    for (const auto& [key, a] : share) biggest[key.first] = std::max(biggest[key.first], a);
+    for (const auto& [key, a] : share) {  // in order of part, so each plane gets its parts sorted
+        if (a >= std::min(0.1 * whole[key.first], 0.5 * biggest[key.first])) shows.closedParts[size_t(key.second)].push_back(key.first);
+    }
+    shows.slab = e;
     // A quad for each side of each plane, around what it shows, +Y up where the plane stands.
     std::vector<Quad> quads;
     for (size_t p = 0; p < planes.size(); ++p) {
@@ -908,8 +945,20 @@ bool bakeBillboardCloud(const Mesh& source, const GltfAppearance& look, const Bi
         Quad front{at + u * u0 + v * v0, u * (u1 - u0), v * (v1 - v0), n};
         Quad back{at + u * u1 + v * v0, u * (u0 - u1), v * (v1 - v0), -n};
         front.plane = back.plane = int(p);
-        quads.push_back(front);
-        quads.push_back(back);
+        // A side is kept only if it can show something: a triangle the plane shows that is open or faces that side.
+        bool shows0 = false, shows1 = false;
+        const std::vector<Index>& drawnWhole = shows.closedParts[p];
+        auto inSlab = [&](Index t) {
+            for (int i = 0; i < 3; ++i) if (std::fabs(dot(source.positions[source.indices[size_t(t) * 3 + size_t(i)]], n) - planes[p].offset) > e) return false;
+            return true;
+        };
+        for (Index t = 0; t < count && !(shows0 && shows1); ++t) {
+            if (owner[t] != int(p) && !(shows.closed[t] && std::binary_search(drawnWhole.begin(), drawnWhole.end(), shows.part[t])) && !inSlab(t)) continue;
+            shows0 |= !shows.closed[t] || dot(normal[t], n) > 0;
+            shows1 |= !shows.closed[t] || dot(normal[t], n) < 0;
+        }
+        if (shows0) quads.push_back(front);
+        if (shows1) quads.push_back(back);
     }
     if (quads.empty()) {
         error = "no plane fits the model";
@@ -941,43 +990,6 @@ bool bakeBillboardCloud(const Mesh& source, const GltfAppearance& look, const Bi
     if (!(lo > 0) || !place(lo, true)) {
         error = "the pictures do not fit the image";
         return false;
-    }
-    // Parts closed all round, by positions: every edge between two of their triangles.
-    std::map<std::array<Real, 3>, Index> at;
-    std::vector<Index> root(source.vertexCount());
-    for (Index v = 0; v < source.vertexCount(); ++v) root[v] = at.emplace(std::array<Real, 3>{source.positions[v].x, source.positions[v].y, source.positions[v].z}, v).first->second;
-    const std::vector<Index> same = root;
-    auto find = [&](Index v) {
-        while (root[v] != v) v = root[v] = root[root[v]];
-        return v;
-    };
-    std::map<std::pair<Index, Index>, int> edges;
-    for (Index t = 0; t < count; ++t) {
-        for (int i = 0; i < 3; ++i) {
-            const Index a = same[source.indices[size_t(t) * 3 + size_t(i)]], b = same[source.indices[size_t(t) * 3 + size_t((i + 1) % 3)]];
-            ++edges[{std::min(a, b), std::max(a, b)}];
-            root[find(a)] = find(b);
-        }
-    }
-    std::vector<uint8_t> open(source.vertexCount(), 0);
-    for (const auto& [edge, n] : edges) if (n != 2) open[find(edge.first)] = 1;
-    shows.closed.resize(count);
-    shows.part.resize(count);
-    shows.closedParts.resize(planes.size());
-    // A plane shows all of a closed part only if it holds a tenth of its area or more: then its back shows the far
-    // side, and a cube or a ball has no holes when drawn one-sided; planes with slivers of a part would draw it
-    // flattened where it does not lie, and widen the outline seen at an angle.
-    std::map<std::pair<Index, int>, double> share;
-    std::map<Index, double> whole;
-    for (Index t = 0; t < count; ++t) {
-        shows.part[t] = find(same[source.indices[size_t(t) * 3]]);
-        shows.closed[t] = !open[shows.part[t]];
-        if (shows.closed[t]) share[{shows.part[t], owner[t]}] += area[t], whole[shows.part[t]] += area[t];
-    }
-    for (const auto& [key, a] : share) if (a >= 0.1 * whole[key.first]) shows.closedParts[size_t(key.second)].push_back(key.first);
-    for (std::vector<Index>& parts : shows.closedParts) {
-        std::sort(parts.begin(), parts.end());
-        parts.erase(std::unique(parts.begin(), parts.end()), parts.end());
     }
     shows.slab = e;
     return bakeViews(source, look, quads, size, settings.bake, cloud, result, error, nullptr, nullptr, {}, 1, &shows);

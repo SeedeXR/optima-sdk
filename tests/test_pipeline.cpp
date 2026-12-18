@@ -3685,6 +3685,37 @@ OPTIMA_TEST(pipeline, billboard_clouds_find_the_planes_and_show_their_own) {
         }
         CHECK_EQ(looked, 2);
     }
+    {  // A stick standing on a card: the card's plane holds only the stick's end, a sliver of it, and must not draw all of
+       // it flattened onto the card, where its far end would show.
+        Mesh scene = texturedSquare(4, 0, true);
+        for (Vec3& p : scene.positions) p = {0, p.x * 2 - 1, p.y * 2 - 1};
+        scene.materials.assign(scene.triangleCount(), 1);
+        Mesh stick = boxMesh(Real(0.5), true);
+        for (Vec3& p : stick.positions) p = {p.x + Real(0.5), p.y * Real(0.1), p.z * Real(0.1)};  // from the card out to x = 1
+        stick.materials.assign(stick.triangleCount(), 0);
+        CHECK(scene.append(stick));
+        const auto [touch, touchResult] = planesOf(scene, red);
+        const Image picture = combinedImage(touchResult, touchResult.appearance->materials.items[0].find("pbrMetallicRoughness")->find("baseColorTexture"));
+        const CornerAttribute& touchUv = touch.corner[size_t(touch.findAttribute(attr::kUv))];
+        int redOnCard = 0, cardTexels = 0;
+        for (Index t = 0; t < touch.triangleCount(); t += 2) {
+            const Vec3 a0 = touch.positions[touch.indices[t * 3]];
+            const Vec3 n = normalize(triangleNormal(a0, touch.positions[touch.indices[t * 3 + 1]], touch.positions[touch.indices[t * 3 + 2]]));
+            if (!(n.x > Real(0.99) && std::fabs(a0.x) < Real(0.05))) continue;  // the card's side toward the stick
+            Real u0 = 1, u1 = 0, v0 = 1, v1 = 0;
+            for (Index k = 0; k < 2; ++k) for (Index c = 0; c < 3; ++c) u0 = std::min(u0, touchUv.at(t + k, c)[0]), u1 = std::max(u1, touchUv.at(t + k, c)[0]), v0 = std::min(v0, touchUv.at(t + k, c)[1]), v1 = std::max(v1, touchUv.at(t + k, c)[1]);
+            for (int y = int(v0 * Real(picture.height)); y < int(v1 * Real(picture.height)); ++y) {
+                for (int x = int(u0 * Real(picture.width)); x < int(u1 * Real(picture.width)); ++x) {
+                    Real texel[4];
+                    picture.texelClamped(x, y, texel);
+                    ++cardTexels;
+                    redOnCard += texel[3] > Real(0.5) && texel[0] > Real(0.5);
+                }
+            }
+        }
+        CHECK(cardTexels > 0);
+        CHECK_EQ(redOnCard, 0);
+    }
     // With one plane, what fits none goes to it and shows on it, however far: a blue square beside and behind a red one.
     Mesh two = texturedSquare(1, 0, true), far = two;
     for (Vec3& p : far.positions) p = {p.x + 2, p.y, 1};
