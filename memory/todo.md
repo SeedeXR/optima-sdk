@@ -70,8 +70,8 @@ None was requested; listed so that the distance to large commercial tools is kno
 - [x] Removal of enclosed triangles (`repair --remove-interior`, 2026-12-17)
 - [x] Hidden-triangle removal from every view (`repair --remove-hidden`, 2026-12-18). Views from a limited range of
   directions, as for buildings seen only from above, would remove more
-  - Small separate parts behind a grille or keyhole depend on the rays alone: 62 of 2,000 cubes behind 1 cm slits lost
-    triangles at 128 rays, none at 512. Spreading between parts that are near each other, not only joined ones, would help
+  - Small separate parts behind a slit lost triangles: 920 of 378,000 rays through a 1 cm slit into a room of 600 small
+    cubes saw something else. Unseen triangles now try the views of nearby parts seen from their side: none (2026-12-18)
 - [x] Occlusion meshes (`occluder`, `makeOccluder`, 2026-12-18)
 - [x] Billboards (`billboard`, `bakeBillboards`, 2026-12-18), the colour darkened by the sky each point sees
 - [x] Hidden removal keeps leaves of which only the tip shows (2026-12-18): their corners are tried last.

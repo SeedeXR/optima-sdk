@@ -656,6 +656,57 @@ OPTIMA_TEST(pipeline, hidden_removal_keeps_what_shows_through_a_slit) {
     CHECK_EQ(changed, 0);
 }
 
+// Small separate parts behind a slit: nothing joins them to what is seen, so they need a viewer of their own.
+OPTIMA_TEST(pipeline, hidden_removal_keeps_small_parts_seen_through_a_slit) {
+    Mesh m;
+    const Real gap = Real(0.01), depth = Real(0.04);  // a tunnel, as through a wall
+    for (const auto& [low, high] : {std::pair<Real, Real>{-1, -gap / 2}, {gap / 2, 1}}) {  // the front wall in two parts, thin boxes
+        Mesh part = boxMesh(Real(0.5), true);
+        for (Vec3& p : part.positions) p = {p.x * 2, -1 + (p.y + Real(0.5)) * depth, low + (p.z + Real(0.5)) * (high - low)};
+        CHECK(m.append(part));
+    }
+    for (int side = 0; side < 5; ++side) {  // the other walls, seen from inside, each 60 x 60 quads
+        Mesh wall = texturedSquare(60, 0, true);
+        wall.corner.clear();
+        for (Vec3& p : wall.positions) {
+            const Vec3 q{p.x * 2 - 1, p.y * 2 - 1, Real(-1)};
+            p = side == 0 ? Vec3{q.x, -q.z, q.y} : side == 1 ? Vec3{q.z, q.x, q.y} : side == 2 ? Vec3{-q.z, -q.x, q.y} : side == 3 ? Vec3{q.x, q.y, q.z} : Vec3{-q.x, q.y, -q.z};
+        }
+        CHECK(m.append(wall));
+    }
+    Random rng(11);
+    for (int i = 0; i < 600; ++i) {  // small separate cubes: nothing joins them to what is seen
+        Mesh thing = boxMesh(Real(0.02), true);
+        const Vec3 at{rng.range(Real(-0.9), Real(0.9)), rng.range(Real(-0.9), Real(0.9)), rng.range(Real(-0.9), Real(0.9))};
+        for (Vec3& p : thing.positions) p = at + p;
+        CHECK(m.append(thing));
+    }
+    m.materials.assign(m.triangleCount(), 0);  // two-sided, as the walls of a room are
+    Mesh less = m;
+    VisibilitySettings settings;
+    settings.twoSided = {1};
+    const Index removed = removeHiddenTriangles(less, settings);
+    CHECK(removed > 0);
+    MeshQuery before, after;
+    before.build(m);
+    after.build(less);
+    int through = 0, changed = 0;
+    for (int e = 0; e < 25; ++e) {
+        const Vec3 eye{Real(e % 5 - 2) * Real(0.4), Real(-1.2), Real(e / 5 - 2) * Real(0.01)};
+        for (int i = 0; i < 200; ++i) {
+            for (int j = 0; j < 200; ++j) {  // toward points on the plane of the slit, and on
+                const Vec3 at{Real(j) / 100 - 1, Real(-1) + depth, (Real(i) / 100 - 1) * gap};
+                SurfaceHit a, b;
+                if (!before.raycast(eye, at - eye, a) || a.t < Real(1.1)) continue;  // not through
+                ++through;
+                changed += !after.raycast(eye, at - eye, b) || a.t != b.t;
+            }
+        }
+    }
+    CHECK(through > 100000);
+    CHECK_EQ(changed, 0);
+}
+
 // Seen only through a window or deep in a pipe: neighbours of what is seen find their way out too.
 OPTIMA_TEST(pipeline, hidden_removal_finds_the_way_through_openings) {
     auto box = [](Mesh& m, Vec3 a, Vec3 b) {

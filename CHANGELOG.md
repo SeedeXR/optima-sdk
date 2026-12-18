@@ -87,6 +87,10 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
 
 ### Fixed
 
+- `repair --remove-hidden` lost triangles of small separate parts seen only through a slit or grille, as spreading went
+  only to joined triangles: of 378,000 rays through a 1 cm slit into a room of 600 small cubes, 920 met something else
+  afterwards. Unseen triangles now try lines through the openings that nearby parts are seen through, from the side
+  they are on; none is lost. A model of a million triangles comes out the same, in the same time.
 - `repair --remove-hidden` removed a leaf that crosses a trunk with only its tip outside, as all the points it was tried
   from lay inside. The corners of what is still unseen are tried last, with up to 16 rays each way, and nothing spreads
   from them: a model of a million triangles comes out the same. Where most is hidden the sampling takes up to an eighth

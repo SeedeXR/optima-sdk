@@ -868,6 +868,20 @@ Index removeHiddenTriangles(Mesh& mesh, const VisibilitySettings& settings) {
     // From the triangles just found visible to their neighbours, until no more are: seen from the same viewer, or from
     // one a little beside it, so that the way follows a pipe or the edge of a window.
     platform::ThreadPool pool(platform::hardwareThreads());
+    // Whether `t` reaches a viewer at `to` or a little beside it, from up to eight of its points; where, in viewer[t].
+    auto towards = [&](Index t, Vec3 to) {
+        const Vec3 n = normalize(triangleNormal(corner(t, 0), corner(t, 1), corner(t, 2)));
+        for (uint32_t i = 0, points = std::min<uint32_t>(pointCount(t), 8); i < points; ++i) {
+            double turn;
+            const Vec3 p = pointOf(t, i, turn), d = normalize(to - p), x = normalize(cross(std::fabs(d.z) < Real(0.9) ? Vec3{0, 0, 1} : Vec3{1, 0, 0}, d)), y = cross(d, x);
+            for (int j = 0; j < 9; ++j) {
+                const Real tilt = j == 0 ? Real(0) : j < 5 ? Real(0.02) : Real(0.1), angle = Real(1.5707963267948966) * Real(j) + Real(6.28318530717958647692 * turn);
+                const Vec3 at = j == 0 ? to : p + (d + (x * fp::cos(angle) + y * fp::sin(angle)) * tilt) * (4 * radius);
+                if (reaches(p, n, at)) return viewer[t] = at, true;
+            }
+        }
+        return false;
+    };
     auto spread = [&](std::vector<Index> found) {
         while (!found.empty()) {
             std::vector<Index> next;
@@ -883,26 +897,13 @@ Index removeHiddenTriangles(Mesh& mesh, const VisibilitySettings& settings) {
             pool.parallelFor(next.size(), 16, [&](uint64_t begin, uint64_t end) {
                 for (uint64_t c = begin; c < end; ++c) {
                     const Index t = next[c];
-                    const Vec3 n = normalize(triangleNormal(corner(t, 0), corner(t, 1), corner(t, 2)));
                     int tried = 0;  // a fan of thousands around one point would take thousands each
                     for (int k = 0; k < 3 && !now[c]; ++k) {
                         const Index v = place[mesh.indices[size_t(t) * 3 + size_t(k)]];
                         for (Index a = start[v]; a < start[v + 1] && !now[c] && tried < 16; ++a) {
                             if (!visible[around[a]]) continue;
                             ++tried;
-                            const Vec3 to = viewer[around[a]];
-                            for (uint32_t i = 0, points = std::min<uint32_t>(pointCount(t), 8); i < points && !now[c]; ++i) {
-                                double turn;
-                                const Vec3 p = pointOf(t, i, turn), d = normalize(to - p), x = normalize(cross(std::fabs(d.z) < Real(0.9) ? Vec3{0, 0, 1} : Vec3{1, 0, 0}, d)), y = cross(d, x);
-                                for (int j = 0; j < 9 && !now[c]; ++j) {
-                                    const Real tilt = j == 0 ? Real(0) : j < 5 ? Real(0.02) : Real(0.1), angle = Real(1.5707963267948966) * Real(j) + Real(6.28318530717958647692 * turn);
-                                    const Vec3 at = j == 0 ? to : p + (d + (x * fp::cos(angle) + y * fp::sin(angle)) * tilt) * (4 * radius);
-                                    if (reaches(p, n, at)) {
-                                        now[c] = 1;
-                                        viewer[t] = at;
-                                    }
-                                }
-                            }
+                            now[c] = towards(t, viewer[around[a]]);
                         }
                     }
                 }
@@ -959,6 +960,91 @@ Index removeHiddenTriangles(Mesh& mesh, const VisibilitySettings& settings) {
         }
     }
     spread(found);
+    // What spreading cannot reach, as small things behind a slit or the far faces of one: up to 64 unseen triangles of
+    // each part try the viewers of the four nearest visible triangles of other parts that were seen from the side they
+    // are on, and what they find spreads; again while that finds more.
+    std::vector<Index> part(place.size());
+    std::iota(part.begin(), part.end(), Index(0));
+    auto root = [&](Index v) {
+        while (part[v] != v) v = part[v] = part[part[v]];
+        return v;
+    };
+    for (Index t = 0; t < count; ++t) {
+        const Index a = root(place[mesh.indices[size_t(t) * 3]]);
+        part[root(place[mesh.indices[size_t(t) * 3 + 1]])] = a;
+        part[root(place[mesh.indices[size_t(t) * 3 + 2]])] = root(a);
+    }
+    std::vector<Index> partOf(count);
+    for (Index t = 0; t < count; ++t) partOf[t] = root(place[mesh.indices[size_t(t) * 3]]);
+    const AABB box = mesh.bounds();
+    const Real cellSize = std::max(box.diagonal() / Real(64), Real(1e-9));
+    auto cellOf = [&](Vec3 p, int d) { return int64_t(std::floor(double(((&p.x)[d] - (&box.mn.x)[d]) / cellSize))); };
+    auto keyOf = [](int64_t x, int64_t y, int64_t z) { return (x + 1048576) * 4398046511104LL + (y + 1048576) * 2097152 + (z + 1048576); };
+    auto middleOf = [&](Index t) { return (corner(t, 0) + corner(t, 1) + corner(t, 2)) * Real(1.0 / 3.0); };
+    // Whether `t` sees out through where the way from `q` to its viewer `to` passes: through points along that way, as one
+    // of them lies in the opening that `q` is seen through; where, in viewer[t].
+    auto through = [&](Index t, Vec3 q, Vec3 to) {
+        const Vec3 n = normalize(triangleNormal(corner(t, 0), corner(t, 1), corner(t, 2)));
+        for (uint32_t i = 0, points = std::min<uint32_t>(pointCount(t), 8); i < points; ++i) {
+            double turn;
+            const Vec3 p = pointOf(t, i, turn);
+            for (Real f : {Real(0), Real(0.05), Real(0.1), Real(0.2), Real(0.35), Real(0.5)}) {
+                const Vec3 via = q + (to - q) * f, at = f == Real(0) ? to : p + normalize(via - p) * (4 * radius);
+                if (length(via - p) > Real(0) && reaches(p, n, at)) return viewer[t] = at, true;
+            }
+        }
+        return false;
+    };
+    for (int round = 0; round < 4; ++round) {
+        std::vector<std::pair<int64_t, Index>> cells;  // visible triangles by the cell of their middle
+        for (Index t = 0; t < count; ++t) {
+            if (!visible[t]) continue;
+            const Vec3 m = middleOf(t);
+            cells.push_back({keyOf(cellOf(m, 0), cellOf(m, 1), cellOf(m, 2)), t});
+        }
+        if (cells.empty()) break;
+        std::sort(cells.begin(), cells.end());
+        std::vector<Index> tries, rank(place.size(), 0), unseen(place.size(), 0);
+        for (Index t = 0; t < count; ++t) unseen[partOf[t]] += !visible[t];
+        for (Index t = 0; t < count; ++t) {
+            if (!visible[t] && rank[partOf[t]]++ % ((unseen[partOf[t]] + 63) / 64) == 0) tries.push_back(t);
+        }
+        std::fill(now.begin(), now.end(), 0);
+        pool.parallelFor(tries.size(), 16, [&](uint64_t begin, uint64_t end) {
+            for (uint64_t c = begin; c < end; ++c) {
+                const Index t = tries[c];
+                const Vec3 m = middleOf(t);
+                const int64_t x = cellOf(m, 0), y = cellOf(m, 1), z = cellOf(m, 2);
+                std::vector<std::pair<Real, Index>> near;  // visible triangles of other parts, by distance
+                for (int64_t r = 0; r <= 8 && near.size() < 4; ++r) {  // shells of cells, out to an eighth of the model
+                    for (int64_t i = x - r; i <= x + r; ++i) {
+                        for (int64_t j = y - r; j <= y + r; ++j) {
+                            for (int64_t k = z - r; k <= z + r; ++k) {
+                                if (std::max({std::llabs(i - x), std::llabs(j - y), std::llabs(k - z)}) != r) continue;
+                                const int64_t key = keyOf(i, j, k);
+                                for (auto it = std::lower_bound(cells.begin(), cells.end(), std::pair<int64_t, Index>{key, 0}); it != cells.end() && it->first == key; ++it) {
+                                    const Index q = it->second;  // of another part, and seen from the side that t is on
+                                    const Vec3 nq = triangleNormal(corner(q, 0), corner(q, 1), corner(q, 2)), mq = middleOf(q);
+                                    if (partOf[q] != partOf[t] && (dot(viewer[q] - mq, nq) > 0) == (dot(m - mq, nq) > 0)) near.push_back({length(mq - m), q});
+                                }
+                            }
+                        }
+                    }
+                }
+                std::sort(near.begin(), near.end());
+                for (size_t k = 0; k < near.size() && k < 4 && !now[t]; ++k) now[t] = through(t, middleOf(near[k].second), viewer[near[k].second]);
+            }
+        });
+        found.clear();
+        for (Index t : tries) {
+            if (now[t]) {
+                visible[t] = 1;
+                found.push_back(t);
+            }
+        }
+        if (found.empty()) break;
+        spread(found);
+    }
 
     // And the ring around them, for what the rays still missed.
     std::vector<uint8_t> touched(place.size(), 0);
