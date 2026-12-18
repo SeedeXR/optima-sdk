@@ -63,7 +63,9 @@ Channel** in the texture's settings.
 
 For real relief, add `--displacement height.png --projection raycast`. The command prints the scale: the distance at full
 white. Import the map with **Compression Settings** **Grayscale** or **Displacementmap** and **sRGB** off, and use
-`(value - 0.5) * 2 * scale` as the displacement along the normal.
+`(value - 0.5) * 2 * scale` as the displacement along the normal. With `--displacement height.exr` the map holds the
+distances themselves, in centimetres if the model is in centimetres: Unreal imports it as HDR, and the value is the
+displacement.
 
 ## Good to know
 

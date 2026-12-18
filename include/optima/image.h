@@ -43,7 +43,7 @@ public:
     void makeRGBA();
 };
 
-enum class ImageFormat { Unknown, PNG, TGA, BMP, JPEG };  ///< JPEG can be read only
+enum class ImageFormat { Unknown, PNG, TGA, BMP, JPEG, EXR };  ///< JPEG can be read only; EXR: single-part scanline
 
 struct ImageLoadOptions {
     /// Force a channel count (1, 3 or 4) after loading; 0 keeps the file's layout.
@@ -54,13 +54,14 @@ struct ImageSaveOptions {
     ImageFormat format = ImageFormat::PNG;
     uint32_t forceChannels = 4;
     bool compress = true;  ///< PNG: use deflate (false writes stored, uncompressed blocks)
+    bool halfFloats = true;  ///< EXR: 16-bit floats; false writes 32-bit ones
 };
 
 /// Detects the format from the file signature; Unknown for anything else.
 ImageFormat detectImageFormat(const uint8_t* data, size_t size);
 const char* imageFormatName(ImageFormat f);
 
-/// Decodes an in-memory image (PNG, TGA, BMP, JPEG). Returns false and fills `error` on failure.
+/// Decodes an in-memory image (PNG, TGA, BMP, JPEG, EXR: uncompressed, ZIPS or ZIP). EXR gives floats, linear. Returns false and fills `error` on failure.
 bool loadImage(const uint8_t* data, size_t size, Image& out, const ImageLoadOptions& options, std::string* error);
 bool loadImageFile(const std::string& path, Image& out, const ImageLoadOptions& options, std::string* error);
 
@@ -80,5 +81,8 @@ bool zlibInflate(const uint8_t* data, size_t size, std::vector<uint8_t>& out, si
 void zlibDeflate(const uint8_t* data, size_t size, std::vector<uint8_t>& out, bool compress = true);
 uint32_t adler32(const uint8_t* data, size_t size, uint32_t seed = 1);
 uint32_t crc32(const uint8_t* data, size_t size, uint32_t seed = 0);
+/// 16-bit floats of EXR: rounded to the nearest, ties to even, and back.
+uint16_t floatToHalf(float value);
+float halfToFloat(uint16_t half);
 
 }  // namespace optima

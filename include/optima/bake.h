@@ -97,6 +97,7 @@ struct BakeSettings {
     FillMode fill = FillMode::Interpolate;
     bool outputSRGB = true;          ///< colour outputs are gamma encoded
     bool flipGreen = false;          ///< normal maps: false = green points up (OpenGL, glTF), true = down (DirectX)
+    bool distances = false;          ///< displacement: the distances themselves, 32-bit floats, as for EXR; no scale
 };
 
 /// Samples a source texture through the source mesh's "uv" attribute.
@@ -113,7 +114,8 @@ bool bakeNormals(const Mesh& source, const Mesh& processed, const MappingImage& 
 bool bakeMaterials(const Mesh& source, const GltfAppearance& look, const MeshQuery& sourceQuery, const MappingImage& mapping,
                    const BakeSettings& settings, Mesh& processed, MeshLoadInfo& result, std::string& error);
 /// Distance from the processed surface to the source along the processed normal, outwards positive, as a
-/// 16-bit grey image: 0.5 + 0.5 * distance / scale. A `scale` of 0 is set to the largest distance found.
+/// 16-bit grey image: 0.5 + 0.5 * distance / scale. A `scale` of 0 is set to the largest distance found. With
+/// `settings.distances` the image holds the distances in the units of the model as 32-bit floats, and `scale` is 1.
 /// The image means nothing without its scale. Project with ProjectionMode::Raycast for exact results.
 bool bakeDisplacement(const Mesh& source, const Mesh& processed, const MappingImage& mapping, const BakeSettings& settings,
                       Real& scale, Image& out);

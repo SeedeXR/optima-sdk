@@ -13,6 +13,8 @@
 namespace optima {
 
 bool decodeJpeg(const uint8_t* data, size_t size, Image& out, std::string* error);  // src/jpeg.cpp
+bool decodeExr(const uint8_t* data, size_t size, Image& out, std::string* error);   // src/exr.cpp
+bool encodeExr(const Image& image, bool halfFloats, std::vector<uint8_t>& out, std::string* error);
 
 // ---------------------------------------------------------------- Image
 
@@ -609,6 +611,7 @@ ImageFormat detectImageFormat(const uint8_t* data, size_t size) {
     if (size >= 8 && std::memcmp(data, kPngSig, 8) == 0) return ImageFormat::PNG;
     if (data[0] == 'B' && data[1] == 'M' && size >= 54) return ImageFormat::BMP;
     if (data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF) return ImageFormat::JPEG;
+    if (data[0] == 0x76 && data[1] == 0x2f && data[2] == 0x31 && data[3] == 0x01) return ImageFormat::EXR;
     if (size >= 18) {
         uint8_t imgType = data[2];
         uint8_t bpp = data[16];
@@ -626,6 +629,7 @@ const char* imageFormatName(ImageFormat f) {
         case ImageFormat::TGA: return "TGA";
         case ImageFormat::BMP: return "BMP";
         case ImageFormat::JPEG: return "JPEG";
+        case ImageFormat::EXR: return "EXR";
         default: return "Unknown";
     }
 }
@@ -1172,6 +1176,7 @@ bool loadImage(const uint8_t* data, size_t size, Image& out, const ImageLoadOpti
         case ImageFormat::TGA: ok = decodeTga(data, size, out, error); break;
         case ImageFormat::BMP: ok = decodeBmp(data, size, out, error); break;
         case ImageFormat::JPEG: ok = decodeJpeg(data, size, out, error); break;
+        case ImageFormat::EXR: ok = decodeExr(data, size, out, error); break;
         default:
             if (error) *error = "unknown image format";
             return false;
@@ -1204,6 +1209,7 @@ bool saveImage(const Image& image, ImageFormat format, const ImageSaveOptions& o
         case ImageFormat::PNG: return encodePng(work, options.compress, out, error);
         case ImageFormat::TGA: return encodeTga(work, out, error);
         case ImageFormat::BMP: return encodeBmp(work, out, error);
+        case ImageFormat::EXR: return encodeExr(work, options.halfFloats, out, error);
         default:
             if (error) *error = "unsupported image save format";
             return false;
@@ -1224,6 +1230,7 @@ bool saveImageFile(const std::string& path, const Image& image, const ImageSaveO
     if (endsWithCI(".tga")) fmt = ImageFormat::TGA;
     else if (endsWithCI(".bmp")) fmt = ImageFormat::BMP;
     else if (endsWithCI(".png")) fmt = ImageFormat::PNG;
+    else if (endsWithCI(".exr")) fmt = ImageFormat::EXR;
 
     std::vector<uint8_t> buf;
     if (!saveImage(image, fmt, options, buf, error)) return false;

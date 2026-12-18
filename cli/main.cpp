@@ -14,6 +14,13 @@
 
 namespace {
 
+/// The extension of a path in small letters, with its dot.
+std::string extensionOf(const std::string& path) {
+    std::string ext = std::filesystem::path(path).extension().string();
+    for (char& c : ext) c = char(std::tolower(static_cast<unsigned char>(c)));
+    return ext;
+}
+
 void printHelp() {
     std::cout
         << "optima " << optima::versionString() << " (queue: " << optima_pq_implementation() << ")\n"
@@ -50,7 +57,7 @@ void printHelp() {
         << "             -o <out>                 Write <low> with all materials of <high> combined into one set of textures\n"
         << "             --normal <out.png>       Bake tangent-space normal map\n"
         << "             --flip-green             Green points down (DirectX, Unreal Engine)\n"
-        << "             --displacement <out.png> Bake the distance to the high mesh, 16-bit grey\n"
+        << "             --displacement <out.png> Bake the distance to the high mesh, 16-bit grey; .exr: the distances, 32-bit\n"
         << "             --displacement-scale <f> Distance at full black and white (default: measured)\n"
         << "             --opacity <out.png>      Bake opacity through all layers (alpha of --color-in, or solid)\n"
         << "             --projection <mode>      closest or raycast (default closest)\n"
@@ -112,12 +119,11 @@ std::string expectation(char kind, const std::string& value) {
             return optima::meshFormatFromPath(value) != optima::MeshFormat::Unknown
                        ? "" : "a .obj, .ply, .stl, .glb, .gltf or .fbx file";
         case 'p': return value == "closest" || value == "raycast" ? "" : "closest or raycast";
-        case 'g':  // only PNG holds 16 bits
-            return expectation('i', value).empty() && std::tolower(static_cast<unsigned char>(value.back())) == 'g' ? "" : "a .png file";
+        case 'g':  // 16 bits or more
+            return extensionOf(value) == ".png" || extensionOf(value) == ".exr" ? "" : "a .png or .exr file";
         case 'i': {
-            std::string ext = std::filesystem::path(value).extension().string();
-            for (char& c : ext) c = char(std::tolower(static_cast<unsigned char>(c)));
-            return ext == ".png" || ext == ".tga" || ext == ".bmp" ? "" : "a .png, .tga or .bmp file";
+            const std::string ext = extensionOf(value);
+            return ext == ".png" || ext == ".tga" || ext == ".bmp" || ext == ".exr" ? "" : "a .png, .tga, .bmp or .exr file";
         }
         case 'R': {
             size_t pos = 0;
@@ -481,11 +487,17 @@ int run(int argc, char** argv) {
         }
         if (!displacementOut.empty()) {
             Image img;
-            if (!bakeDisplacement(high, low, map, bs, displacementScale, img) || !saveImageFile(displacementOut, img, grey, &err)) {
+            BakeSettings distances = bs;
+            ImageSaveOptions exact = grey;
+            const bool exr = extensionOf(displacementOut) == ".exr";
+            distances.distances = exr;  // the distances themselves
+            exact.halfFloats = false;
+            if (!bakeDisplacement(high, low, map, distances, displacementScale, img) || !saveImageFile(displacementOut, img, exact, &err)) {
                 std::cerr << "displacement bake failed: " << err << "\n"; return 1;
             }
-            std::cout << "displacement: scale=" << displacementScale << " (black " << -displacementScale << ", white "
-                      << displacementScale << ")\n";
+            if (exr) std::cout << "displacement: distances in the units of the model\n";
+            else std::cout << "displacement: scale=" << displacementScale << " (black " << -displacementScale << ", white "
+                           << displacementScale << ")\n";
         }
         if (!opacityOut.empty()) {
             Image img, mask;  // as stored: a grey image is the opacity itself

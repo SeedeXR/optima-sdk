@@ -18,6 +18,11 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
   is seen try the same viewer. A detailed machine of 381,000 triangles lost 16% in 10 s with 128 rays, and renders
   through a window, a grille and a slit of 1 cm were the same to the pixel. It samples: a part seen only through a very
   small opening can still lose triangles (`removeHiddenTriangles`, pipelines: `hiddenRays`).
+- OpenEXR images, read and written: 16- and 32-bit floats, uncompressed or ZIP, single-part scanline. `bake
+  --displacement height.exr` holds the distances themselves, in the units of the model, as 32-bit floats, instead of
+  16-bit steps of a scale; the other bakes can be written to `.exr` as well. Blender, Maya, Unity and Unreal read them,
+  Unity and Unreal as HDR textures. A head reduced to 3% and displaced in Blender came as close to the original as with
+  the PNG (mean distance 0.0063 down to 0.00048), without a scale to carry over.
 
 ### Changed
 

@@ -46,6 +46,8 @@ Unity expects green pointing up, which is the default. Do not use `--flip-green`
 For real relief, add `--displacement height.png --projection raycast`. The command prints the scale: the distance at full
 white. Import the map with **sRGB** cleared and a 16-bit format (**R 16 bit**). In a Lit material with vertex or pixel
 displacement, the height of a texel is `(value - 0.5) * 2 * scale`: use an amplitude of twice the scale and a base of 0.5.
+With `--displacement height.exr` the map holds the distances themselves, in the units of the model: an amplitude of 1 and
+a base of 0. Unity imports it as an HDR texture.
 
 ## Check an installation
 

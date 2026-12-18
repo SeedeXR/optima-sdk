@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -247,15 +248,21 @@ PipelineRunResult runPipeline(const Json& spec, const std::string& baseDir) {
                 }
                 const std::string displacementOut = resolvePath(baseDir, st.getString("displacementOutput", empty));
                 if (!displacementOut.empty()) {
-                    if (!displacementOut.ends_with(".png") && !displacementOut.ends_with(".PNG")) {
-                        res.error = "bake: displacementOutput must be a .png file, the only format with 16 bits here";
+                    std::string ext = std::filesystem::path(displacementOut).extension().string();
+                    for (char& c : ext) c = char(std::tolower(static_cast<unsigned char>(c)));
+                    const bool exr = ext == ".exr";
+                    if (!exr && ext != ".png") {
+                        res.error = "bake: displacementOutput must be a .png or .exr file, the formats with 16 bits or more here";
                         return res;
                     }
                     Image img;
                     ImageSaveOptions iso;
                     iso.forceChannels = 1;
+                    iso.halfFloats = false;
+                    BakeSettings distances = bs;
+                    distances.distances = exr;  // EXR holds the distances themselves
                     Real scale = Real(st.getNumber("displacementScale", 0.0));
-                    if (!bakeDisplacement(original, current, map, bs, scale, img)) {
+                    if (!bakeDisplacement(original, current, map, distances, scale, img)) {
                         res.error = "bake: the displacement needs a mesh with UVs; add an atlas stage";
                         return res;
                     }

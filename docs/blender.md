@@ -65,6 +65,8 @@ Subdivide the low mesh (**Subdivision Surface**, **Simple**), add a **Displace**
 texture in **Non-Color**, coordinates **UV**, **Midlevel** 0.5 and **Strength** twice the printed scale. On a head of
 251,904 triangles reduced to 3%, this brought the mean distance to the original from 0.00088 to 0.00004.
 
+With `--displacement height.exr` the map holds the distances themselves: **Midlevel** 0 and **Strength** 1, no scale.
+
 ## Batch processing
 
 ```bash

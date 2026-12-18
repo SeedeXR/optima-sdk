@@ -242,9 +242,11 @@ to textures for
 which must have UVs.
 Image formats follow the extension:
 .Pa .png ,
-.Pa .tga
+.Pa .tga ,
+.Pa .bmp
 or
-.Pa .bmp .
+.Pa .exr ,
+which holds 16-bit floats.
 .Bl -tag -width Ds
 .It Fl -size Ar n
 Texture width and height.
@@ -264,6 +266,10 @@ along the normal as a 16-bit grey
 middle grey is no distance, white is outwards.
 The distance at full white, the scale, is printed; give it to the tool that uses
 the map.
+An
+.Pa .exr
+holds the distances themselves instead, in the units of the model, as 32-bit
+floats: no scale, no steps, outwards positive.
 Use
 .Fl -projection Cm raycast
 for exact results.
@@ -354,6 +360,7 @@ Accepted after the command.
 .It glTF 2.0 Ta .gltf .glb Ta read, write Ta triangles only, node transforms applied
 .It FBX Ta .fbx Ta read, write Ta only in builds with the Autodesk FBX SDK
 .It Images Ta .png .tga .bmp Ta read, write Ta
+.It OpenEXR Ta .exr Ta read, write Ta floats; scanline, uncompressed or ZIP; written as ZIP
 .It JPEG Ta .jpg .jpeg Ta read Ta 8 bits, grey or RGB; not CMYK
 .El
 .Pp
@@ -481,7 +488,8 @@ true,
 32,
 .Cm aoDistance
 0 (unlimited),
-.Cm displacementOutput ,
+.Cm displacementOutput
+(.png, or .exr for the distances themselves),
 .Cm displacementScale
 0 (measured and reported),
 .Cm opacityOutput ,

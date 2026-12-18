@@ -3,7 +3,7 @@
 //
 // Headless Unity import verification for optima outputs. See examples/dcc/README.md:
 //   1. Copy this file into <unity_project>/Assets/Editor/.
-//   2. Copy suzanne_25.obj, suzanne_normal.png, suzanne_ao.png and suzanne_height.png into
+//   2. Copy suzanne_25.obj, suzanne_normal.png, suzanne_ao.png, suzanne_height.png and suzanne_height.exr into
 //      <unity_project>/Assets/Optima/.
 //   3. Unity -batchmode -nographics -projectPath <unity_project>
 //          -executeMethod OptimaVerify.Run -logFile <log>
@@ -28,12 +28,16 @@ public static class OptimaVerify {
             importer.SaveAndReimport();
         }
         var height = AssetDatabase.LoadAssetAtPath<Texture2D>(heightPath);
+        // The distances themselves, as floats.
+        var distances = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Optima/suzanne_height.exr");
+        bool floats = distances != null && (distances.format == TextureFormat.RGBAHalf || distances.format == TextureFormat.RGBAFloat
+            || distances.format == TextureFormat.RHalf || distances.format == TextureFormat.RFloat || distances.format == TextureFormat.BC6H);
         if (mesh == null) {
             Debug.LogError("OPTIMA_UNITY_FAIL: mesh not imported");
             EditorApplication.Exit(2);
             return;
         }
-        if (normal == null || ao == null || height == null || height.format != TextureFormat.R16) {
+        if (normal == null || ao == null || height == null || height.format != TextureFormat.R16 || !floats) {
             Debug.LogError("OPTIMA_UNITY_FAIL: texture not imported");
             EditorApplication.Exit(3);
             return;
@@ -42,7 +46,7 @@ public static class OptimaVerify {
                   + $"mesh_tris={mesh.triangles.Length / 3} uvs={mesh.uv.Length} "
                   + $"bounds_center={mesh.bounds.center} bounds_extents={mesh.bounds.extents} "
                   + $"normal={normal.width}x{normal.height} ao={ao.width}x{ao.height} "
-                  + $"height={height.width}x{height.height} {height.format}");
+                  + $"height={height.width}x{height.height} {height.format} distances={distances.width}x{distances.height} {distances.format}");
         EditorApplication.Exit(0);
     }
 }

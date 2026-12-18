@@ -517,15 +517,17 @@ bool bakeDisplacement(const Mesh& source, const Mesh& processed, const MappingIm
         measured.triangle[texel] = t;
         distance[texel] = dot(mapping.sourcePoint(source, x, y) - p, n);
     });
+    if (settings.distances) scale = Real(1);
     if (!(scale > Real(0))) {
         scale = Real(0);
         for (Real d : distance) scale = std::max(scale, std::fabs(d));
         if (scale == Real(0)) scale = Real(1);  // the surfaces coincide: a map of zeros at any scale
     }
-    out = Image(mapping.width, mapping.height, 1, Image::SampleType::UInt16);
+    out = Image(mapping.width, mapping.height, 1, settings.distances ? Image::SampleType::Float32 : Image::SampleType::UInt16);
     for (uint32_t y = 0; y < mapping.height; ++y) {
         for (uint32_t x = 0; x < mapping.width; ++x) {
-            const Real value = std::clamp(Real(0.5) + Real(0.5) * distance[size_t(y) * mapping.width + x] / scale, Real(0), Real(1));
+            const Real d = distance[size_t(y) * mapping.width + x];
+            const Real value = settings.distances ? d : std::clamp(Real(0.5) + Real(0.5) * d / scale, Real(0), Real(1));
             out.setTexel(int(x), int(y), &value);
         }
     }

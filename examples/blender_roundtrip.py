@@ -50,6 +50,8 @@ def main():
                            "--ao", os.path.join(work, "suzanne_ao.png"),
                            "--ao-rays", "32",
                            "--displacement", os.path.join(work, "suzanne_height.png"), "--projection", "raycast"])
+    subprocess.check_call([optima_bin, "bake", high_glb, os.path.join(work, "suzanne_lod1_atlas.glb"), "--size", "512",
+                           "--displacement", os.path.join(work, "suzanne_height.exr"), "--projection", "raycast"])
 
     # 3. Re-import and validate every output inside Blender
     for fn in ["suzanne_lod0.glb", "suzanne_lod1.glb", "suzanne_lod2.glb",
@@ -92,6 +94,12 @@ def main():
         img = bpy.data.images.load(os.path.join(work, png))
         assert tuple(img.size) == (512, 512), f"Unexpected size for {png}: {img.size}"
         print(f"OK {png}: {img.size[0]}x{img.size[1]}x{img.channels}")
+    # The distances themselves, in the units of the model: inward and outward, and smaller than the model.
+    img = bpy.data.images.load(os.path.join(work, "suzanne_height.exr"))
+    values = img.pixels[0::4]
+    low, high = min(values), max(values)
+    assert img.is_float and tuple(img.size) == (512, 512) and low < 0 < high and max(-low, high) < 0.5, (low, high)
+    print(f"OK suzanne_height.exr: {img.size[0]}x{img.size[1]} float, distances {low:.5f} to {high:.5f}")
 
 
 if __name__ == "__main__":

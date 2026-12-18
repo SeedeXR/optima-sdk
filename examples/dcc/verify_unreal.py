@@ -21,13 +21,14 @@ import unreal
 
 WORK = os.environ.get("OPTIMA_DCC_WORK", os.getcwd())
 MESHES = ["suzanne_25.obj", "suzanne_lod1.glb", "suzanne_remesh.glb", "suzanne_lod1_atlas.glb"]
-TEXTURES = ["suzanne_normal.png", "suzanne_ao.png", "suzanne_height.png"]
+TEXTURES = ["suzanne_normal.png", "suzanne_ao.png", "suzanne_height.png", "suzanne_height.exr"]
 
 
 def import_first(tools, path):
     task = unreal.AssetImportTask()
     task.filename = path
     task.destination_path = "/Game/Optima"
+    task.destination_name = os.path.basename(path).replace(".", "_")  # a.png and a.exr are two assets
     task.automated = True
     task.replace_existing = True
     task.save = False
@@ -62,8 +63,13 @@ def main():
             obj = import_first(tools, os.path.join(WORK, name))
             if not isinstance(obj, unreal.Texture2D):
                 raise RuntimeError(f"expected a Texture2D, got {type(obj).__name__}")
+            if name.endswith(".exr"):  # distances in the units of the model, inward and outward
+                low, high = obj.compute_texture_source_channel_min_max()
+                if not low.r < 0 < high.r:
+                    raise RuntimeError(f"expected distances of both signs, got {low.r} to {high.r}")
             unreal.log(f"OPTIMA_UE OK texture {name}: "
-                       f"{obj.blueprint_get_size_x()}x{obj.blueprint_get_size_y()}")
+                       f"{obj.blueprint_get_size_x()}x{obj.blueprint_get_size_y()} "
+                       f"{obj.get_editor_property('compression_settings')}")
         except Exception as e:
             failures += 1
             unreal.log_error(f"OPTIMA_UE FAIL texture {name}: {type(e).__name__}: {e}")

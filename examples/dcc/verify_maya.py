@@ -13,6 +13,7 @@ import sys
 import maya.standalone
 
 FILES = ["suzanne_high.obj", "suzanne_25.obj"]
+TEXTURES = ["suzanne_height.exr"]
 
 
 def main():
@@ -38,6 +39,15 @@ def main():
             print(f"OPTIMA_MAYA OK {name}: verts={verts} faces={faces} tris={tris} "
                   f"bbox=({bb[0]:.2f}..{bb[3]:.2f}, {bb[1]:.2f}..{bb[4]:.2f}, "
                   f"{bb[2]:.2f}..{bb[5]:.2f})")
+        for name in TEXTURES:
+            node = cmds.shadingNode("file", asTexture=True)
+            cmds.setAttr(node + ".fileTextureName", os.path.join(work, name), type="string")
+            size = cmds.getAttr(node + ".outSize")[0]
+            if size[0] < 1:
+                failed = True
+                print(f"OPTIMA_MAYA FAIL {name}: not read")
+                continue
+            print(f"OPTIMA_MAYA OK {name}: {int(size[0])}x{int(size[1])}")
     finally:
         maya.standalone.uninitialize()
     sys.exit(1 if failed else 0)

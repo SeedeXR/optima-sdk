@@ -95,6 +95,7 @@ set(OPTIMA_SOURCES
     src/mesh.cpp
     src/spatial.cpp
     src/image.cpp
+    src/exr.cpp
     src/jpeg.cpp
     src/materials.cpp
     src/io.cpp
