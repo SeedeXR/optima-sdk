@@ -378,7 +378,6 @@ if(OPTIMA_BUILD_TESTS)
     # The bindings against the shared library, where Python or the .NET SDK is installed. Not with sanitizers: a library
     # built with them cannot be loaded into a program built without (the C interface is tested in optima_tests then).
     if(OPTIMA_BUILD_C_LIBRARY AND OPTIMA_SANITIZERS STREQUAL "OFF")
-        find_package(Python3 COMPONENTS Interpreter QUIET)
         if(Python3_Interpreter_FOUND)
             add_test(NAME python COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/bindings/python/test_optima.py")
             set_tests_properties(python PROPERTIES ENVIRONMENT "OPTIMA_C_LIBRARY=$<TARGET_FILE:optima_c>")

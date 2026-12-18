@@ -78,13 +78,16 @@ def cell(x, y, n, hemisphere):
 
 def nearest_frames(d, layout):
     """The three frames nearest to direction d by angle, nearest first, as (index, weight). Candidates are the distinct
-    frames of the 5 x 5 cells around the cell that holds d (folded or clamped by cell()); fewer miss the fourth nearest
-    in the upper-half layout, whose grid the mapping stretches most. Each weighs the square of how much nearer it is than
+    frames of the 5 x 5 cells around the cell that holds d (folded or clamped by cell()), which always hold the four
+    nearest; 3 x 3 miss the fourth in the upper-half layout. A view from below the upper half counts as one from the
+    horizon. Each weighs the square of how much nearer it is than
     the fourth, normalised, so a frame comes and goes with weight 0 as the view turns, except where frames are equally
     near, as straight above. A shader can rebuild each candidate's direction from its cell with the mapping in the
     description, or read the listed directions."""
     n, hemisphere = layout['frames'], layout['layout'] == 'hemi-octahedral'
     d = np.asarray(d, float) / np.linalg.norm(d)
+    if hemisphere and d[1] < 0:
+        d = np.array([d[0], 0, d[2]]) / np.hypot(d[0], d[2]) if np.hypot(d[0], d[2]) > 0 else np.array([0.0, 0, 1])  # straight below: +Z
     x, y = (min(int((t + 1) / 2 * n), n - 1) for t in to_square(d, hemisphere))
     frames = {cell(x + i, y + j, n, hemisphere) for i in range(-2, 3) for j in range(-2, 3)}
     near = sorted(((float(np.dot(layout['views'][k]['direction'], d)), k) for k in frames), reverse=True)[:4]

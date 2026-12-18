@@ -30,10 +30,10 @@ for n in (2, 5, 8, 12):
         D = np.array([f['direction'] for f in L['views']])
         for k in range(2000 + len(axes)):
             d = axes[k - 2000] if k >= 2000 else rng.normal(size=3)
-            if hemisphere and d[1] < 0:
-                d = d * np.array([1, -1, 1])
             d = d / np.linalg.norm(d)
             chosen = view.nearest_frames(d, L)
+            if hemisphere and d[1] < 0:  # from below, as from the horizon
+                d = np.array([d[0], 0, d[2]]) / np.hypot(d[0], d[2]) if np.hypot(d[0], d[2]) > 0 else np.array([0.0, 0, 1])
             best = np.sort(D @ d)[::-1][:4]  # the four nearest of all frames
             got = [float(D[f] @ d) for f, _ in chosen]
             assert np.allclose(got, best[:3], atol=1e-12), (n, hemisphere, d, got, best)
