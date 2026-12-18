@@ -1556,8 +1556,9 @@ static SimplifyResult simplifyInParts(const Mesh& input, Mesh& output, const Sim
         Part& p = work[k];
         p.mesh = emptyLike(input);
         std::vector<Index> number(input.vertexCount(), kInvalidIndex);
-        for (size_t i = parts[k].first; i < parts[k].second; ++i) {
-            const Index t = order[i];
+        // In the order of the input: within a part, std::nth_element leaves another order in each standard library.
+        for (Index t = 0; t < count; ++t) {
+            if (partOf[t] != k) continue;
             Index vertices[3];
             for (size_t c = 0; c < 3; ++c) {
                 const Index v = input.indices[size_t(t) * 3 + c];

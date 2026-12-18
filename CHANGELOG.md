@@ -44,7 +44,8 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
 - **bytes** Models of 400,000 triangles or more, reduced to a number or share of triangles, go in eight parts at once
   first, borders locked, to twice the target, and then as a whole (`SimplifySettings::inParts`). Three to four times
   faster on an Apple M4 (a terrain of 2 million triangles to 2%: 12.0 s to 2.8 s), with the same or a smaller distance to
-  the original, and about 30% more memory. The parts depend on the model alone, so the bytes are the same everywhere.
+  the original, and about 30% more memory. The parts depend on the model alone, and their triangles keep the order of
+  the input, so the bytes are the same everywhere.
   Small targets, where the locked borders would take most of the target, go the whole way at once. Thousands of small
   separate parts reduced to a few triangles each (2%) come out about 10% further from the original; at 10% they come out
   closer.

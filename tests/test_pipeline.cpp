@@ -3403,7 +3403,7 @@ OPTIMA_TEST(pipeline, large_models_reduce_in_parts_without_more_error) {
     uint64_t hash = 1469598103934665603ull;
     for (const Vec3& p : outputs[1].positions) for (Real x : {p.x, p.y, p.z}) { uint32_t b; std::memcpy(&b, &x, 4); hash = (hash ^ b) * 1099511628211ull; }
     for (Index i : outputs[1].indices) hash = (hash ^ i) * 1099511628211ull;
-    CHECK_MSG(hash == 950812466283357863ull, "hash " + std::to_string(hash));
+    CHECK_MSG(hash == 161049962434027810ull, "hash " + std::to_string(hash));
     // A small target goes the whole way at once: the locked borders would take most of it. And locks that are not to be
     // respected are not, also in parts.
     auto same = [&](const SimplifySettings& a, const SimplifySettings& b, const VertexInfluence* withA) {
