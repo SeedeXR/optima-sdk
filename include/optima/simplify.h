@@ -68,7 +68,8 @@ struct SimplifySettings {
     /// without a deviation limit and without symmetry.
     bool keepCardArea = true;
     /// Models of 400,000 triangles or more, with a number or ratio of triangles as the target: eight parts at once first,
-    /// borders locked, to twice the target; then the whole. Three to four times faster on eight cores, with no more error.
+    /// borders locked, to twice the target; then the whole. Three to six times faster on eight to ten cores, with the same
+    /// or a smaller mean error; the single largest error can differ by about 45% either way, from the order of collapses.
     /// The parts depend on the model alone, so the result is the same on every machine.
     bool inParts = true;
     SymmetrySettings symmetry;

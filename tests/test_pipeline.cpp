@@ -752,6 +752,21 @@ OPTIMA_TEST(pipeline, hidden_removal_looks_through_glass_and_backs) {
     CHECK_EQ(left(R"({"doubleSided": true})", true), 12u);
 }
 
+// A leaf that crosses a trunk, all but its tip inside: the tip shows, so the leaf stays, though every point it is tried
+// from lies inside. In a large scene a small triangle is tried from three points only.
+OPTIMA_TEST(pipeline, hidden_removal_keeps_leaves_whose_tip_shows) {
+    Mesh m = boxMesh(Real(0.5), true);  // the trunk, -0.5 to 0.5
+    Mesh far = boxMesh(Real(0.5), true);
+    for (Vec3& p : far.positions) p = p + Vec3{50, 0, 0};
+    CHECK(m.append(far));
+    m.materials.assign(m.triangleCount(), 0);
+    const Index leaf = m.addTriangle(m.addVertex({Real(-0.3), Real(-0.3), Real(0.1)}), m.addVertex({Real(0.3), Real(-0.3), Real(0.1)}), m.addVertex({0, Real(0.52), Real(0.1)}));
+    m.materials.push_back(1);
+    CHECK_EQ(leaf, 24u);
+    removeHiddenTriangles(m, visibilityOf(lookFrom(R"({"materials": [{}, {"alphaMode": "MASK", "doubleSided": true}]})", {})));
+    CHECK_EQ(m.triangleCount(), 25u);
+}
+
 // An occluder hides what is behind it in the depth buffer, so no part of it may lie outside the model: there it would
 // hide what can be seen. Checked at many points of every triangle by the winding number, the summed solid angles of the
 // model's triangles seen from the point divided by 4 pi: 1 inside a closed surface, 0 outside, without rays.

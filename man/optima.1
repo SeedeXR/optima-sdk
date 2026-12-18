@@ -131,7 +131,13 @@ That keeps what shows through slits, grilles, windows and deep into pipes.
 It samples: a part seen only through an opening that is very small from where it
 is can lose triangles, fewer with a larger
 .Ar n .
-128 found everything in the tests; 32 takes half as long.
+The corners of what is left are tried last, so that a leaf that crosses a trunk
+stays when its tip shows.
+128 found everything in the tests but a hole of 1% of a wall's side, four times as
+deep as wide, behind which it lost 13 visible triangles; 512 lost one and 2048
+none, in 16 times the time.
+32 takes half as long.
+A closed opaque part hides its inside also when it is two-sided.
 The time grows with
 .Ar n
 and with the hidden surface: a machine of 381,000 triangles took 10 s at 128, one

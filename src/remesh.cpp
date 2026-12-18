@@ -961,6 +961,29 @@ Index removeHiddenTriangles(Mesh& mesh, const VisibilitySettings& settings) {
     std::vector<uint8_t> touched(place.size(), 0);
     for (size_t i = 0; i < mesh.indices.size(); ++i) touched[place[mesh.indices[i]]] |= visible[i / 3];
     for (size_t i = 0; i < mesh.indices.size(); ++i) visible[i / 3] |= touched[place[mesh.indices[i]]];
+    // Last, the corners of what is left, a little inside: a leaf that crosses a trunk may show only its tip, which no spread
+    // point lies on. A tip that shows sees about half the sky, so a quarter of the rays find it. Nothing spreads from
+    // these, so what the rest found stays as it is.
+    const uint32_t tipRays = std::max<uint32_t>(rays / 4, 8);
+    pool.parallelFor(count, 16, [&](uint64_t begin, uint64_t end) {
+        for (uint64_t t = begin; t < end; ++t) {
+            now[t] = 0;
+            if (visible[t]) continue;
+            const Vec3 n = normalize(triangleNormal(corner(Index(t), 0), corner(Index(t), 1), corner(Index(t), 2)));
+            const Vec3 side = normalize(corner(Index(t), 1) - corner(Index(t), 0)), other = cross(n, side);
+            const Vec3 middleOf = (corner(Index(t), 0) + corner(Index(t), 1) + corner(Index(t), 2)) * Real(1.0 / 3.0);
+            for (int k = 0; k < 3 && !now[t]; ++k) {
+                const Vec3 p = corner(Index(t), k) + (middleOf - corner(Index(t), k)) * Real(1e-2);
+                const double turn = double(k) / 3;
+                for (uint32_t j = 0; j < tipRays && !now[t]; ++j) {
+                    const Real up = Real((j + turn) / tipRays), out = std::sqrt(1 - up * up), angle = Real(j) * Real(2.39996322972865332223) + Real(6.28318530717958647692 * turn);
+                    const Vec3 along = side * (out * fp::cos(angle)) + other * (out * fp::sin(angle));
+                    for (Real way : {Real(1), Real(-1)}) now[t] |= reaches(p, n * way, p + (along + n * (way * up)) * (4 * radius));
+                }
+            }
+        }
+    });
+    for (Index t = 0; t < count; ++t) visible[t] |= now[t];
     for (Index t = 0; t < count; ++t) {
         if (!visible[t]) mesh.indices[size_t(t) * 3 + 1] = mesh.indices[size_t(t) * 3 + 2] = mesh.indices[size_t(t) * 3];  // marks it for removal below
     }

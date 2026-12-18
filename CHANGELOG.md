@@ -17,7 +17,10 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
   the insides of housings go; what shows through slits, grilles and windows and deep in pipes stays, as neighbours of what
   is seen try the same viewer. A detailed machine of 381,000 triangles lost 16% in 10 s with 128 rays, and renders
   through a window, a grille and a slit of 1 cm were the same to the pixel. It samples: a part seen only through a very
-  small opening can still lose triangles (`removeHiddenTriangles`, pipelines: `hiddenRays`).
+  small opening can still lose triangles (`removeHiddenTriangles`, pipelines: `hiddenRays`). Measured against 2,000
+  renders: behind a hole of 1% of a wall's side, four times as deep as wide, 128 rays lose 13 visible triangles, 512 one
+  and 2,048 none (in 16 times the time); kit-bashed parts, a room behind a window, housings with holes down to 3% and a
+  tree with cut-out leaves lose none.
 - OpenEXR images, read and written: 16- and 32-bit floats, uncompressed or ZIP, single-part scanline. `bake
   --displacement height.exr` holds the distances themselves, in the units of the model, as 32-bit floats, instead of
   16-bit steps of a scale; the other bakes can be written to `.exr` as well. Blender, Maya, Unity and Unreal read them,
@@ -50,8 +53,10 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
 
 - **bytes** Models of 400,000 triangles or more, reduced to a number or share of triangles, go in eight parts at once
   first, borders locked, to twice the target, and then as a whole (`SimplifySettings::inParts`). Three to four times
-  faster on an Apple M4 (a terrain of 2 million triangles to 2%: 12.0 s to 2.8 s), with the same or a smaller distance to
-  the original, and about 30% more memory. The parts depend on the model alone, and their triangles keep the order of
+  faster on an Apple M4 (a terrain of 2 million triangles to 2%: 12.0 s to 2.8 s; scans, CAD and a relief of 1 to 10
+  million triangles 3.2 to 5.7 times on ten cores), with the same or a smaller mean distance to the original, and 10 to
+  30% more memory. The single largest distance can come out up to about 45% larger or smaller, from the other order of
+  collapses, not at the borders. Models that leaf cards take, foliage, go the usual way and gain nothing. The parts depend on the model alone, and their triangles keep the order of
   the input, so the bytes are the same everywhere.
   Small targets, where the locked borders would take most of the target, go the whole way at once. Thousands of small
   separate parts reduced to a few triangles each (2%) come out about 10% further from the original; at 10% they come out
@@ -72,6 +77,9 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
   (`OcclusionQuery`).
 
 ### Fixed
+
+- `repair --remove-hidden` removed a leaf that crosses a trunk with only its tip outside, as all the points it was tried
+  from lay inside. The corners of what is left are tried last, with a quarter of the rays; nothing else changes.
 
 - glTF primitives that share their vertices, as those that optima writes, each took all of them: a file with ten
   materials was read with ten times its vertices (3,315,100 for 331,510) until welded. Now each takes those it uses.
