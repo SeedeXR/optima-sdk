@@ -593,6 +593,36 @@ OPTIMA_TEST(io, models_join_with_their_materials) {
     CHECK(again.appearance->materials.items[1].getString("alphaMode", "") == "BLEND");
 }
 
+// Primitives may share their vertices, as ours do: each takes only those it uses, not all of them.
+OPTIMA_TEST(io, gltf_primitives_take_only_their_vertices) {
+    Mesh m;
+    for (int y = 0; y <= 10; ++y) for (int x = 0; x <= 10; ++x) m.addVertex({Real(x), Real(y), 0});
+    for (Index y = 0; y < 10; ++y) {
+        for (Index x = 0; x < 10; ++x) {
+            const Index a = y * 11 + x;
+            m.addTriangle(a, a + 1, a + 12);
+            m.addTriangle(a, a + 12, a + 11);
+        }
+    }
+    m.materials.resize(m.triangleCount());
+    for (Index t = 0; t < m.triangleCount(); ++t) m.materials[t] = t / 40;  // five bands of two rows
+    MeshSaveOptions save;
+    save.format = MeshFormat::Glb;
+    save.materials = {"a", "b", "c", "d", "e"};
+    std::vector<uint8_t> bytes;
+    std::string error;
+    CHECK_MSG(saveMesh(m, save, bytes, error), error);
+    Mesh back;
+    MeshLoadInfo info;
+    MeshLoadOptions load;
+    load.pathHint = "a.glb";
+    CHECK_MSG(loadMesh(bytes.data(), bytes.size(), load, back, info, error), error);
+    CHECK_EQ(back.triangleCount(), m.triangleCount());
+    CHECK_EQ(back.vertexCount(), m.vertexCount() + 4 * 11);  // the rows between bands twice
+    CHECK_NEAR(back.surfaceArea(), m.surfaceArea(), 1e-9);
+    CHECK(back.bounds().mn == m.bounds().mn && back.bounds().mx == m.bounds().mx);
+}
+
 // FBX through the SDK, in builds that have it. Others say what is missing.
 OPTIMA_TEST(io, fbx_there_and_back) {
     const uint8_t head[] = "Kaydara FBX Binary  \0\x1a\0 and nothing more";

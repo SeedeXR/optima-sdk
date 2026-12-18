@@ -44,6 +44,11 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
 - Ambient-occlusion bakes take a third to almost half less time, without the files, and give the same images
   (`OcclusionQuery`).
 
+### Fixed
+
+- glTF primitives that share their vertices, as those that optima writes, each took all of them: a file with ten
+  materials was read with ten times its vertices (3,315,100 for 331,510) until welded. Now each takes those it uses.
+
 ## 0.2.0 (2026-12-17)
 
 The first version to use: 0.1.0 tears the textures of reduced models. Most outputs differ from it.

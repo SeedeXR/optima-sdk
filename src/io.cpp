@@ -1681,6 +1681,20 @@ bool loadGltfCommon(const Json& root, std::vector<uint8_t>* glbBin, const std::s
                     dst[3] = (colC == 4) ? Real(colVals[v * colC + 3]) : Real(1);
                 }
             }
+            // Primitives may share vertices with others: only those this one uses, in their order.
+            std::vector<Index> renumber(vCount, kInvalidIndex);
+            for (Index v : sub.indices) renumber[v] = 0;
+            Index used = 0;
+            for (Index& r : renumber) {
+                if (r == 0) r = used++;
+            }
+            if (used < vCount) {
+                for (Index v = 0; v < vCount; ++v) {
+                    if (renumber[v] != kInvalidIndex) sub.positions[renumber[v]] = sub.positions[v];
+                }
+                sub.positions.resize(used);
+                for (Index& v : sub.indices) v = renumber[v];
+            }
             if (!appendPart(out, sub)) {
                 error = "incompatible attribute dimensions across glTF primitives";
                 return false;
