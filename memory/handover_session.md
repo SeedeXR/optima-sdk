@@ -5,6 +5,35 @@ decisions with reasons, findings, open, next.
 
 ---
 
+## Session 2026-12-18 to 2026-12-19 (the same session, continued)
+
+**Resume here (2026-12-19).** Scratch lives in `build-work/` (ignored): `fin.sh` (build, record hashes, gate),
+`rec.py`, `gcc13.sh` (Docker, warnings as errors), `linux_tests.sh` (Ubuntu with GCC, all tests: run before any push
+that can change bytes), `includes.py`, `tools.sh` (Blender, Maya, Unity, Unreal), quick builds `bapp` (Lean) and `bnat`
+(no Lean), models `big.obj`, `rock.obj`, `terrain.obj` and `bb/tree.glb` (make them again from the commands in the
+session record if `build-work/` is cleared, as the owner did once). Python and its packages go through uv. The research
+session (find it with ListAgents; it works on `../simplygon_research`) answers questions on behaviour and measures
+independently; its mask test for impostors and billboards is `build-work/ic/` (`cmp.py`, `mask`). CI runs on `main`;
+a newer push cancels the older run; macOS "cancelled" means no runner: rerun the failed jobs.
+
+**Done today, each reviewed (code and ponytail), gated, run on Linux and pushed with CI green**
+
+| What | Note |
+|---|---|
+| Parts of large models in input order | `nth_element` left another order on libstdc++ and MSVC and broke `main` for an hour |
+| Billboards darkened by the sky they see; a quad across by default | owner approved the default |
+| Octahedral impostors (`impostor`), frames nearest by angle in `examples/impostor/view.py` | independent check: worst view of a solid model 0.55 to 0.83 |
+| Hidden removal: leaves whose tip only shows; small parts seen through a slit | both found by the research session's renders |
+| Billboard clouds (`billboard --cloud 48`) | tree 80% silhouette overlap against 67% crossed and 82% impostor |
+| numpy through uv in CI and CMake | owner: all Python through uv |
+
+**Open.** In `todo.md`: small parts close to a dense wall still lose some (1,149 of 679,000 rays); reduction in parts on
+foliage; cluster LOD (last: no engine reads one); distributed runs; R7; V9, V10 and D6 need other machines or the owner.
+Asked the research session to check billboard clouds and whether Decoret's refinement matters. The 0.2.0 draft release
+waits for the owner; the 0.1.0 draft must not be published.
+
+---
+
 ## Session 2026-12-17, 09:57:20 to open
 
 **Resume here (2026-12-18).** Helper scripts live in the session scratchpad and vanish with it: the gate is
