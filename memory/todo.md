@@ -72,7 +72,8 @@ None was requested; listed so that the distance to large commercial tools is kno
   directions, as for buildings seen only from above, would remove more
   - Small separate parts behind a grille or keyhole depend on the rays alone: 62 of 2,000 cubes behind 1 cm slits lost
     triangles at 128 rays, none at 512. Spreading between parts that are near each other, not only joined ones, would help
-- [ ] Occlusion meshes, billboards, impostors
+- [x] Occlusion meshes (`occluder`, `makeOccluder`, 2026-12-18)
+- [ ] Billboards, impostors
 - [x] As-rigid-as-possible parameterization (R6, `src/unwrap.cpp`, 2026-12-17)
 - [x] Displacement and opacity bakes, 16-bit PNG (`bake --displacement`, `--opacity`, 2026-12-17)
 - [x] T-junction removal (`repair --t-junctions`, 2026-12-17)

@@ -148,6 +148,21 @@ RemeshResult remesh(const Mesh& input, Mesh& output, const RemeshSettings& setti
 /// Degenerate triangles go too. Returns the number removed.
 Index removeInteriorTriangles(Mesh& mesh, uint32_t resolution = 256);
 
+struct OccluderSettings {
+    uint32_t resolution = 128;  ///< voxels along the diagonal of the bounding box; more cover more, also of thin parts
+    uint32_t triangles = 256;   ///< the goal; met by giving up volume first, more triangles only after that
+};
+struct OccluderResult {
+    double volumeShare = 0;     ///< of the volume inside the model, counted in voxels; 0 when it encloses none
+};
+/// A closed mesh for occlusion culling that lies entirely inside the model, so that it never hides what can be seen:
+/// made from the voxels that are inside and touch no triangle, less one layer, reduced, and checked triangle by triangle
+/// against the model. Where the goal does not fit, it shrinks by further layers. A model with holes encloses nothing and
+/// gets none: a hole that were closed could show what the occluder hides. Gaps narrower than a voxel count as closed,
+/// such as those around eyes in their sockets. Parts thinner than a few voxels get none, and so do models so far from
+/// the origin that their coordinates are about a voxel apart.
+OccluderResult makeOccluder(const Mesh& input, Mesh& output, const OccluderSettings& settings = {});
+
 /// By material id; materials beyond the end are opaque and one-sided.
 struct VisibilitySettings {
     uint32_t rays = 128;              ///< for each point and side; points are a 256th of the diagonal apart, three or more

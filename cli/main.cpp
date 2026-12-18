@@ -6,6 +6,7 @@
 #include <cstring>
 #include <exception>
 #include <filesystem>
+#include <iomanip>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -66,6 +67,9 @@ void printHelp() {
         << "             --color-in <in.png> --color-out <out.png>\n"
         << "  lod      <in> --ratios r1,r2,... --prefix <out_prefix> [--ext .glb]\n"
         << "  merge    <in> <in> ... -o <out>     Join several files into one, each with its materials\n"
+        << "  occluder <in> -o <out>              A closed mesh inside the model, for occlusion culling\n"
+        << "             --triangles <n>          Goal (default 256)\n"
+        << "             --resolution <n>         Voxels along the diagonal (default 128)\n"
         << "  pipeline <spec.json>                Run declarative JSON pipeline\n"
         << "  platform                            Print host platform & SIMD info JSON\n\n"
         << "Global option: --queue default|native   Heap used for simplification\n"
@@ -91,6 +95,7 @@ const Command kCommands[] = {
     {"bake", 2, "-o:m --output:m --size:n --normal:i --flip-green:- --displacement:g --displacement-scale:f --opacity:i --projection:p --ao:i --ao-rays:n --color-in:s --color-out:i"},
     {"lod", 1, "--ratios:R --prefix:s --ext:m"},
     {"merge", -2, "-o:m --output:m"},
+    {"occluder", 1, "-o:m --output:m --triangles:n --resolution:n"},
     {"pipeline", 1, ""},
 };
 
@@ -309,6 +314,31 @@ int run(int argc, char** argv) {
         }
         std::cout << "\n";
         return 2;
+    }
+
+    if (cmd == "occluder") {
+        OccluderSettings os;
+        for (int i = 3; i < argc; ++i) {
+            std::string a = argv[i];
+            if (a == "-o" || a == "--output") outPath = getArg(i);
+            else if (a == "--triangles") os.triangles = uint32_t(std::atoi(getArg(i).c_str()));
+            else if (a == "--resolution") os.resolution = uint32_t(std::atoi(getArg(i).c_str()));
+        }
+        if (outPath.empty()) { std::cerr << "missing -o <out>\n"; return 1; }
+        Mesh m; MeshLoadInfo info; std::string err;
+        if (!loadMeshFile(inPath, {}, m, info, err)) { std::cerr << err << "\n"; return 1; }
+        noteWarnings(info);
+        weldVertices(m);
+        Mesh occluder;
+        const OccluderResult r = makeOccluder(m, occluder, os);
+        if (occluder.empty()) {
+            std::cerr << "occluder: the model encloses no volume thick enough: it has holes, or its parts are thinner than a few voxels (try a larger --resolution)\n";
+            return 1;
+        }
+        computeNormals(occluder);
+        if (!saveResult(outPath, occluder, {})) return 1;
+        std::cout << "occluder: tris=" << occluder.triangleCount() << " volume=" << std::fixed << std::setprecision(2) << r.volumeShare << "\n";
+        return 0;
     }
 
     if (cmd == "repair") {

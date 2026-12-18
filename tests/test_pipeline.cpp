@@ -751,6 +751,80 @@ OPTIMA_TEST(pipeline, hidden_removal_looks_through_glass_and_backs) {
     CHECK_EQ(left(R"({"doubleSided": true})", true), 12u);
 }
 
+// An occluder hides what is behind it in the depth buffer, so no part of it may lie outside the model: there it would
+// hide what can be seen. Checked at many points of every triangle by the winding number, the summed solid angles of the
+// model's triangles seen from the point divided by 4 pi: 1 inside a closed surface, 0 outside, without rays.
+OPTIMA_TEST(pipeline, occluders_stay_inside) {
+    auto inside = [](const Mesh& model, Vec3 p) {
+        double sum = 0;
+        for (Index t = 0; t < model.triangleCount(); ++t) {
+            double v[3][3];
+            for (int k = 0; k < 3; ++k) {
+                const Vec3 q = model.positions[model.indices[t * 3 + Index(k)]];
+                v[k][0] = double(q.x) - double(p.x);
+                v[k][1] = double(q.y) - double(p.y);
+                v[k][2] = double(q.z) - double(p.z);
+            }
+            auto len = [](const double* a) { return std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]); };
+            auto dotOf = [](const double* a, const double* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+            const double triple = v[0][0] * (v[1][1] * v[2][2] - v[1][2] * v[2][1]) - v[0][1] * (v[1][0] * v[2][2] - v[1][2] * v[2][0]) +
+                                  v[0][2] * (v[1][0] * v[2][1] - v[1][1] * v[2][0]);
+            const double a = len(v[0]), b = len(v[1]), c = len(v[2]);
+            sum += 2 * std::atan2(triple, a * b * c + dotOf(v[0], v[1]) * c + dotOf(v[1], v[2]) * a + dotOf(v[2], v[0]) * b);
+        }
+        return sum / (4 * 3.141592653589793) > 0.5;
+    };
+    Mesh notched = boxMesh(1, true);  // a box with a box cut out of one corner, made of an L of three boxes
+    {
+        notched.clear();
+        auto add = [&](Vec3 lo, Vec3 hi) {
+            Mesh b = boxMesh(Real(0.5), true);
+            for (Vec3& p : b.positions) p = lo + Vec3{(p.x + Real(0.5)) * (hi.x - lo.x), (p.y + Real(0.5)) * (hi.y - lo.y), (p.z + Real(0.5)) * (hi.z - lo.z)};
+            CHECK(notched.append(b));
+        };
+        add({-1, -1, -1}, {1, 0, 1});
+        add({-1, 0, -1}, {0, 1, 1});
+    }
+    Mesh far = detailedSphere(40), farther = boxMesh(1, true);  // where floats are a voxel apart
+    for (Vec3& p : far.positions) p = p + Vec3{100000, -50000, 30000};
+    for (Vec3& p : farther.positions) p = p + Vec3{3000000, 0, 0};
+    const Mesh ball = detailedSphere(40), box = boxMesh(1, true);
+    for (const Mesh* each : std::initializer_list<const Mesh*>{&ball, &box, &far, &farther}) {
+        const Mesh& model = *each;
+        Mesh occluder;
+        const OccluderResult r = makeOccluder(model, occluder, {});
+        if (&model != &farther) CHECK(!occluder.empty() && occluder.triangleCount() <= 256);
+        if (&model != &farther) CHECK_MSG(r.volumeShare > (&model == &far ? 0.5 : 0.6), std::to_string(r.volumeShare));  // far, rounding costs some
+        int outside = 0;
+        for (Index t = 0; t < occluder.triangleCount(); ++t) {
+            const Vec3 a = occluder.positions[occluder.indices[t * 3]], b = occluder.positions[occluder.indices[t * 3 + 1]], c = occluder.positions[occluder.indices[t * 3 + 2]];
+            for (int i = 0; i <= 4; ++i) {
+                for (int j = 0; i + j <= 4; ++j) outside += !inside(model, a + (b - a) * (Real(i) / 4) + (c - a) * (Real(j) / 4));
+            }
+        }
+        CHECK_MSG(outside == 0, std::to_string(outside) + " outside, of a model at " + std::to_string(model.bounds().center().x));
+        CHECK(Topology::enclosedVolume(occluder) > 0);  // faces point out
+    }
+    // The L, also with a goal of 8 triangles, which would span its notch: every part covered, nothing outside.
+    for (uint32_t goal : {256u, 8u}) {
+    Mesh occluder;
+    OccluderSettings fewest;
+    fewest.triangles = goal;
+    makeOccluder(notched, occluder, fewest);
+    int outside = 0;
+    for (Index t = 0; t < occluder.triangleCount(); ++t) {
+        const Vec3 a = occluder.positions[occluder.indices[t * 3]], b = occluder.positions[occluder.indices[t * 3 + 1]], c = occluder.positions[occluder.indices[t * 3 + 2]];
+        for (int i = 0; i <= 8; ++i) for (int j = 0; i + j <= 8; ++j) outside += !inside(notched, a + (b - a) * (Real(i) / 8) + (c - a) * (Real(j) / 8));
+    }
+    CHECK_MSG(outside == 0, std::to_string(outside) + " points outside with a goal of " + std::to_string(goal));
+    CHECK(occluder.bounds().mx.y > Real(0.5) && occluder.bounds().mx.x > Real(0.5));  // both arms of the L
+    }
+    // An open box encloses nothing, and a hole cannot be closed: an occluder there would hide what is inside.
+    Mesh open = boxMesh(1, false), none;
+    const OccluderResult r = makeOccluder(open, none, {});
+    CHECK(none.empty() && r.volumeShare == 0);
+}
+
 // Flat faces may fall exactly on a voxel plane, and far from the origin the voxels approach the spacing
 // of floats. Neither may cost a visible triangle or let the flood in.
 OPTIMA_TEST(pipeline, interior_removal_never_takes_a_visible_side) {

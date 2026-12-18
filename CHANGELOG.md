@@ -29,6 +29,10 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
 - `liboptima_c`, a shared library with a C interface (`optima_c.h`), and bindings for Python (`optima.py`, ctypes only)
   and C# (`Optima.cs`, .NET and Unity): meshes from arrays or files, pipeline stages on them, arrays or files back. Tested
   in the Python of Blender, Maya and Unreal Engine and in Unity.
+- `occluder <in> -o <out>` makes a closed mesh of few triangles (256 by default) for occlusion culling that lies
+  entirely inside the model, so it never hides what can be seen: from the voxels inside the model that touch none of
+  its triangles, reduced, and checked triangle by triangle against the model as it is stored (`makeOccluder`). Suzanne
+  gets one of 256 triangles that fills 47% of her inside in under a second; a box gets 12.
 
 ### Changed
 

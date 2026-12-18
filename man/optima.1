@@ -343,6 +343,27 @@ Vertex colours that a file lacks are white, normals that it lacks are computed.
 Reduce, unwrap and bake the result like any other mesh; with
 .Cm bake Fl o
 all its materials become one set of textures.
+.It Cm occluder Ar mesh Fl o Ar out
+Write a closed mesh of few triangles that lies entirely inside the model, for
+engines that cull with occluder meshes: drawn only into the depth buffer, it hides
+what is behind the model and, being inside, never what can be seen.
+It is made from the voxels inside the model that touch none of its triangles, less
+a layer, reduced and checked triangle by triangle against the model.
+A model with holes encloses nothing and gets none; gaps narrower than a voxel count
+as closed.
+Parts thinner than a few voxels get none, and so do models so far from the origin
+that their coordinates are about a voxel apart; the share of the volume covered is
+printed.
+.Bl -tag -width Ds
+.It Fl -triangles Ar n
+The goal.
+Where it does not fit, the occluder shrinks by further layers; only after that
+does it take more triangles.
+The default is 256.
+.It Fl -resolution Ar n
+Voxels along the bounding-box diagonal; more cover more, also of thinner parts.
+The default is 128.
+.El
 .It Cm pipeline Ar spec.json
 Run several stages on one mesh; see
 .Sx PIPELINE FILES .

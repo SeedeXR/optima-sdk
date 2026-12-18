@@ -55,6 +55,39 @@ struct PositionHash {
 
 constexpr Real kVoxelMargin = Real(0.01);
 
+/// Whether two triangles come closer than `gap`, by separating axes in double precision: the two normals, the nine
+/// cross products of edges and, for triangles in one plane, the six edge normals within it.
+bool trianglesMeet(Vec3 a0, Vec3 a1, Vec3 a2, Vec3 b0, Vec3 b1, Vec3 b2, double gap) {
+    using D = std::array<double, 3>;
+    auto d = [](Vec3 p) { return D{double(p.x), double(p.y), double(p.z)}; };
+    auto sub = [](D p, D q) { return D{p[0] - q[0], p[1] - q[1], p[2] - q[2]}; };
+    auto cross = [](D p, D q) { return D{p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]}; };
+    auto dot = [](D p, D q) { return p[0] * q[0] + p[1] * q[1] + p[2] * q[2]; };
+    const D A[3] = {d(a0), d(a1), d(a2)}, Bv[3] = {d(b0), d(b1), d(b2)};
+    const D ea[3] = {sub(A[1], A[0]), sub(A[2], A[1]), sub(A[0], A[2])}, eb[3] = {sub(Bv[1], Bv[0]), sub(Bv[2], Bv[1]), sub(Bv[0], Bv[2])};
+    const D na = cross(ea[0], ea[1]), nb = cross(eb[0], eb[1]);
+    auto separates = [&](D axis) {
+        const double length = std::sqrt(dot(axis, axis));
+        if (!(length > 1e-300)) return false;
+        double loA = 1e300, hiA = -1e300, loB = 1e300, hiB = -1e300;
+        for (int k = 0; k < 3; ++k) {
+            const double pa = dot(A[k], axis) / length, pb = dot(Bv[k], axis) / length;
+            loA = std::min(loA, pa), hiA = std::max(hiA, pa), loB = std::min(loB, pb), hiB = std::max(hiB, pb);
+        }
+        return loA > hiB + gap || loB > hiA + gap;
+    };
+    if (separates(na) || separates(nb)) return false;
+    for (const D& p : ea) {
+        for (const D& q : eb) {
+            if (separates(cross(p, q))) return false;
+        }
+    }
+    for (int k = 0; k < 3; ++k) {
+        if (separates(cross(na, ea[k])) || separates(cross(nb, eb[k]))) return false;
+    }
+    return true;
+}
+
 /// The voxels touched by a surface, in a grid with `pad` free voxels on every side.
 struct VoxelShell {
     uint32_t nx = 0, ny = 0, nz = 0;
@@ -934,6 +967,174 @@ Index removeHiddenTriangles(Mesh& mesh, const VisibilitySettings& settings) {
     const Index removed = mesh.removeDegenerateTriangles();
     if (removed > 0) mesh.compact();
     return degenerate + removed;
+}
+
+OccluderResult makeOccluder(const Mesh& input, Mesh& output, const OccluderSettings& settings) {
+    OccluderResult result;
+    output.clear();
+    if (input.empty()) return result;
+    // Relative to the corner of the bounding box: far from the origin, floats are too coarse for voxels.
+    const AABB bounds = input.bounds();
+    Mesh local;
+    local.indices = input.indices;
+    local.positions.reserve(input.vertexCount());
+    for (const Vec3& p : input.positions) local.positions.push_back(p - bounds.mn);
+    const Real diag = std::max(bounds.diagonal(), Real(1e-6));
+    const VoxelShell shell = voxelizeSurface(local, diag / Real(std::max<uint32_t>(settings.resolution, 8)), 2, kVoxelMargin);
+    const uint32_t nx = shell.nx, ny = shell.ny, nz = shell.nz;
+    const std::vector<uint8_t> outside = floodOutside(shell.surface, nx, ny, nz);
+    std::vector<uint8_t> inner(outside.size());  // inside and touching no triangle
+    for (size_t i = 0; i < inner.size(); ++i) inner[i] = !outside[i] && !shell.surface[i];
+    // Less a layer: voxels whose 26 neighbours are all in, so that no corner of their faces reaches a voxel outside.
+    auto shrink = [&](const std::vector<uint8_t>& from) {
+        std::vector<uint8_t> to(from.size(), 0);
+        for (uint32_t z = 1; z + 1 < nz; ++z) {
+            for (uint32_t y = 1; y + 1 < ny; ++y) {
+                for (uint32_t x = 1; x + 1 < nx; ++x) {
+                    bool all = true;
+                    for (uint32_t k = z - 1; k <= z + 1 && all; ++k)
+                        for (uint32_t j = y - 1; j <= y + 1 && all; ++j)
+                            for (uint32_t i = x - 1; i <= x + 1 && all; ++i) all = from[gridIdx(i, j, k, nx, ny)];
+                    to[gridIdx(x, y, z, nx, ny)] = all;
+                }
+            }
+        }
+        return to;
+    };
+    // The faces of a core, corners shared, pointing out.
+    auto facesOf = [&](const std::vector<uint8_t>& core) {
+    Mesh faces;
+    std::unordered_map<size_t, Index> cornerAt;
+    auto corner = [&](uint32_t x, uint32_t y, uint32_t z) {
+        const auto [at, added] = cornerAt.try_emplace(gridIdx(x, y, z, nx + 1, ny + 1), faces.vertexCount());
+        if (added) faces.addVertex(shell.origin + Vec3{Real(x) * shell.h, Real(y) * shell.h, Real(z) * shell.h});
+        return at->second;
+    };
+    for (uint32_t z = 1; z + 1 < nz; ++z) {
+        for (uint32_t y = 1; y + 1 < ny; ++y) {
+            for (uint32_t x = 1; x + 1 < nx; ++x) {
+                if (!core[gridIdx(x, y, z, nx, ny)]) continue;
+                for (int axis = 0; axis < 3; ++axis) {
+                    for (int side : {0, 1}) {
+                        uint32_t n[3] = {x, y, z};
+                        n[axis] = side ? n[axis] + 1 : n[axis] - 1;
+                        if (core[gridIdx(n[0], n[1], n[2], nx, ny)]) continue;
+                        // The square at x[axis] + side, spanned by the two other axes, turned so that it faces away.
+                        const int u = (axis + 1) % 3, v = (axis + 2) % 3;
+                        Index q[4];
+                        for (int k = 0; k < 4; ++k) {
+                            uint32_t c[3] = {x, y, z};
+                            c[axis] += uint32_t(side);
+                            c[u] += uint32_t(k == 1 || k == 2);
+                            c[v] += uint32_t(k >= 2);
+                            q[k] = corner(c[0], c[1], c[2]);
+                        }
+                        if (side) {
+                            faces.addTriangle(q[0], q[1], q[2]);
+                            faces.addTriangle(q[0], q[2], q[3]);
+                        } else {
+                            faces.addTriangle(q[0], q[2], q[1]);
+                            faces.addTriangle(q[0], q[3], q[2]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return faces;
+    };
+    std::vector<uint8_t> core = shrink(inner);
+    const Mesh first = facesOf(core);
+    if (first.empty()) return result;
+    // The triangles of the model in each voxel they touch, for the exact test below.
+    std::unordered_map<size_t, std::vector<Index>> near;
+    for (Index t = 0; t < local.triangleCount(); ++t) {
+        forEachOverlappedVoxel(
+            shell, local.positions[local.indices[size_t(t) * 3]], local.positions[local.indices[size_t(t) * 3 + 1]], local.positions[local.indices[size_t(t) * 3 + 2]],
+            [](size_t) { return false; }, [&](uint32_t x, uint32_t y, uint32_t z) { near[gridIdx(x, y, z, nx, ny)].push_back(t); return true; });
+    }
+    const double touching = 1e-6 * double(diag);
+    // Inside when no triangle reaches a voxel outside or crosses a triangle of the model, closer than `touching` counting
+    // as crossing, and each piece has a vertex in a voxel that is wholly inside: a closed piece that crosses no surface
+    // and has one point inside is inside.
+    auto inside = [&](const Mesh& m) {
+        for (Index t = 0; t < m.triangleCount(); ++t) {
+            const Vec3 a = m.positions[m.indices[size_t(t) * 3]], b = m.positions[m.indices[size_t(t) * 3 + 1]], c = m.positions[m.indices[size_t(t) * 3 + 2]];
+            bool ok = true;
+            forEachOverlappedVoxel(shell, a, b, c, [](size_t) { return false; }, [&](uint32_t x, uint32_t y, uint32_t z) {
+                const size_t id = gridIdx(x, y, z, nx, ny);
+                if (outside[id]) return ok = false;
+                if (inner[id]) return true;
+                for (Index u : near[id]) {
+                    const Index* v = &local.indices[size_t(u) * 3];
+                    if (trianglesMeet(a, b, c, local.positions[v[0]], local.positions[v[1]], local.positions[v[2]], touching)) return ok = false;
+                }
+                return true;
+            });
+            if (!ok) return false;
+        }
+        std::vector<Index> piece(m.vertexCount());
+        std::iota(piece.begin(), piece.end(), Index(0));
+        auto root = [&](Index v) {
+            while (piece[v] != v) v = piece[v] = piece[piece[v]];
+            return v;
+        };
+        for (size_t i = 0; i < m.indices.size(); i += 3) {
+            piece[root(m.indices[i + 1])] = root(m.indices[i]);
+            piece[root(m.indices[i + 2])] = root(m.indices[i]);
+        }
+        std::vector<uint8_t> anchored(m.vertexCount(), 0);
+        for (Index v = 0; v < m.vertexCount(); ++v) {
+            const std::array<uint32_t, 3> at = voxelAt(shell, m.positions[v]);
+            if (inner[gridIdx(at[0], at[1], at[2], nx, ny)]) anchored[root(v)] = 1;
+        }
+        for (Index v : m.indices) {
+            if (!anchored[root(v)]) return false;
+        }
+        return true;
+    };
+    auto reduce = [&](const Mesh& faces, Real budget, bool toGoal = true) {
+        SimplifySettings ss;
+        ss.useTriangleRatio = false;
+        ss.useTriangleCount = toGoal;
+        ss.triangleCount = std::max<uint32_t>(settings.triangles, 4);
+        ss.useMaxDeviation = budget > 0;
+        ss.maxDeviation = budget * shell.h;
+        Mesh reduced;
+        simplify(faces, reduced, ss);
+        return reduced;
+    };
+    // As it will be stored: far from the origin, adding the corner back rounds by up to a voxel. The check is of that.
+    auto stored = [&](Mesh m) {
+        for (Vec3& p : m.positions) p = (p + bounds.mn) - bounds.mn;
+        return m;
+    };
+    auto accept = [&](const Mesh& candidate) {
+        if (candidate.empty()) return false;
+        Mesh m = stored(candidate);
+        if (!inside(m)) return false;
+        output = std::move(m);
+        return true;
+    };
+    // What loses nothing, if it is within the goal: a box needs 12 triangles, not 256.
+    const Mesh exact = reduce(first, Real(1e-4), false);
+    bool done = exact.triangleCount() <= settings.triangles && accept(exact);
+    // The goal: where it does not fit, a layer less gives room, up to four.
+    Mesh faces = first;
+    for (int extra = 0; extra < 4 && !faces.empty() && !done; ++extra) {
+        done = accept(reduce(faces, -1));
+        if (!done) faces = facesOf(core = shrink(core));
+    }
+    // Then more triangles: as few as stay inside, down to the faces themselves; none if not even those do, after rounding.
+    for (const Real budget : {Real(0.9), Real(0.45), Real(0.2)}) {
+        if (!done) done = accept(reduce(first, budget));
+    }
+    if (!done && !accept(first)) return result;
+    for (Vec3& p : output.positions) p += bounds.mn;
+    // Of the voxels not outside: also for models whose parts are open where they meet, as eyes in their sockets.
+    const double volume = double(std::count(outside.begin(), outside.end(), uint8_t(0))) * double(shell.h) * double(shell.h) * double(shell.h);
+    result.volumeShare = volume > 0 ? double(Topology::enclosedVolume(output)) / volume : 0;
+    return result;
 }
 
 }  // namespace optima
