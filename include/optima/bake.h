@@ -111,10 +111,11 @@ bool bakeNormals(const Mesh& source, const Mesh& processed, const MappingImage& 
 /// normals and glow. `processed` gets new material numbers: one material, or one each for opaque, cut-out and transparent,
 /// one-sided and two-sided parts, which share the images. Its vertex colours go, those of the source are in the images. `result` gets the materials, and warnings about what they cannot
 /// show. Needs images that `loadImage` reads.
-/// With `coverage`, one grey value per texel, the result is one cut-out material whose alpha is that.
+/// With `coverage`, one grey value per texel, the result is one cut-out material whose alpha is that. `occlusion`, one
+/// grey value per texel, darkens its colour.
 bool bakeMaterials(const Mesh& source, const GltfAppearance& look, const MeshQuery& sourceQuery, const MappingImage& mapping,
                    const BakeSettings& settings, Mesh& processed, MeshLoadInfo& result, std::string& error,
-                   const Image* coverage = nullptr);
+                   const Image* coverage = nullptr, const Image* occlusion = nullptr);
 
 struct BillboardSettings {
     uint32_t planes = 3;      ///< vertical quads through the middle, at even angles around the up axis (+Y), one per side
@@ -123,7 +124,8 @@ struct BillboardSettings {
     BakeSettings bake;
 };
 /// A stand-in for far away: quads that show the model as seen square to each, in colour with its cut-out, roughness,
-/// metal and normals, in one cut-out material. Each side of a plane is a quad of its own, with the view from that side. Rays pass through what the materials cut out or make
+/// metal and normals, in one cut-out material. Each side of a plane is a quad of its own, with the view from that side.
+/// The colour is darkened by how little sky each point sees, as a crown is within from the shadows of its leaves. Rays pass through what the materials cut out or make
 /// transparent, so the holes of leaves stay holes. `look` may be empty for files without materials.
 bool bakeBillboards(const Mesh& source, const GltfAppearance& look, const BillboardSettings& settings, Mesh& billboard,
                     MeshLoadInfo& result, std::string& error);

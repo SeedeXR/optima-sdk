@@ -344,7 +344,7 @@ Json numbers(std::initializer_list<Real> values) {
 }  // namespace
 
 bool bakeMaterials(const Mesh& source, const GltfAppearance& look, const MeshQuery& sourceQuery, const MappingImage& mapping, const BakeSettings& settings,
-                   Mesh& processed, MeshLoadInfo& result, std::string& error, const Image* coverage) {
+                   Mesh& processed, MeshLoadInfo& result, std::string& error, const Image* coverage, const Image* occlusion) {
     result = {};
     const int newUv = processed.findAttribute(attr::kUv);
     if (source.empty() || processed.empty() || newUv < 0 || processed.corner[size_t(newUv)].dim != 2 || mapping.mappedCount() == 0) {
@@ -457,6 +457,7 @@ bool bakeMaterials(const Mesh& source, const GltfAppearance& look, const MeshQue
                         mapping.sampleSource(source, colours, x, y, tint);
                         for (size_t k = 0; k < 4; ++k) c[k] *= tint[k];
                     }
+                    if (occlusion) for (size_t k = 0; k < 3; ++k) c[k] *= Real(occlusion->bytes[size_t(y) * mapping.width + x]) / Real(255);
                     if (m.mode == "OPAQUE") c[3] = 1;
                     if (m.mode == "MASK") c[3] = m.cutoff > Real(0) ? std::min(Real(1), c[3] * Real(0.5) / m.cutoff) : Real(1);  // all cut at a half
                     for (size_t k = 0; k < 3; ++k) c[k] = linearToSRGB(c[k]);
@@ -672,20 +673,20 @@ bool bakeBillboards(const Mesh& source, const GltfAppearance& look, const Billbo
     };
     MeshQuery query;
     query.build(source);
-    const Real step = Real(1e-5) * reach;
-    auto firstSolid = [&](Vec3 at, Vec3 normal, SurfaceHit& found) {
-        Vec3 from = at + normal * reach;
-        Real left = 2 * reach;
-        for (int layer = 0; layer < 256 && left > 0; ++layer) {
+    // Past a surface, also where floats are coarse far from the origin.
+    const Real step = std::max(Real(1e-5) * reach, Real(1e-6) * std::max(length(bounds.mn), length(bounds.mx)));
+    // The first surface along a ray, within `distance`, that the materials do not cut out. After 256 the last counts.
+    auto firstSolid = [&](Vec3 from, Vec3 dir, Real distance, SurfaceHit& found) {
+        for (int layer = 0; layer < 256 && distance > 0; ++layer) {
             SurfaceHit hit;
-            hit.t = left;
-            if (!query.raycast(from, -normal, hit)) return false;
-            if (solid(hit) || layer == 255) {  // the last one counts, rather than nothing
+            hit.t = distance;
+            if (!query.raycast(from, dir, hit)) return false;
+            if (solid(hit) || layer == 255) {
                 found = hit;
                 return true;
             }
-            from = from - normal * (hit.t + step);
-            left -= hit.t + step;
+            from = from + dir * (hit.t + step);
+            distance -= hit.t + step;
         }
         return false;
     };
@@ -699,7 +700,8 @@ bool bakeBillboards(const Mesh& source, const GltfAppearance& look, const Billbo
             const Real su = (Real(x) + (sample < 0 ? Real(0.5) : Real(0.25) + Real(0.5) * Real(sample % 2))) / Real(size);
             const Real sv = (Real(y) + (sample < 0 ? Real(0.5) : Real(0.25) + Real(0.5) * Real(sample / 2))) / Real(size);
             SurfaceHit hit;
-            if (!firstSolid(q.corner + q.across * ((su - q.u0) / q.w) + q.up * ((q.v0 + q.h - sv) / q.h), q.normal, hit)) continue;
+            const Vec3 at = q.corner + q.across * ((su - q.u0) / q.w) + q.up * ((q.v0 + q.h - sv) / q.h);
+            if (!firstSolid(at + q.normal * reach, -q.normal, 2 * reach, hit)) continue;
             covered += sample >= 0;
             if (!mapped) {
                 mapping.triangle[size_t(y) * size + x] = hit.triangle;
@@ -714,7 +716,32 @@ bool bakeBillboards(const Mesh& source, const GltfAppearance& look, const Billbo
         error = "the billboard shows nothing";
         return false;
     }
-    return bakeMaterials(source, look, query, mapping, settings.bake, billboard, result, error, &coverage);
+    // How much of the sky each shown point sees, in the colour: a crown is darker within, from the shadows of its own
+    // leaves, which nothing can cast on a quad. Not in the occlusion channel too, or engines would darken twice. Rays pass
+    // through what is cut out, as above.
+    Image ambient(size, size, 1);
+    const Real far = Real(0.3) * reach;
+    forEachAtlasTexel(billboard, size, size, [&](uint32_t x, uint32_t y, Index t, Real, Real) {
+        const size_t texel = size_t(y) * size + x;
+        const Index st = mapping.triangle[texel];
+        if (st == kInvalidIndex) return;
+        const Vec3 a = source.positions[source.indices[size_t(st) * 3]], b = source.positions[source.indices[size_t(st) * 3 + 1]], c = source.positions[source.indices[size_t(st) * 3 + 2]];
+        const Real u = mapping.bary[texel * 2], v = mapping.bary[texel * 2 + 1];
+        Vec3 n = normalize(triangleNormal(a, b, c));
+        if (dot(n, quads[t / 2].normal) < Real(0)) n = -n;  // the side that is seen
+        const Vec3 p = a * (Real(1) - u - v) + b * u + c * v + n * step;
+        const Vec3 side = normalize(cross(std::fabs(n.x) < Real(0.9) ? Vec3{1, 0, 0} : Vec3{0, 1, 0}, n)), other = cross(n, side);
+        constexpr int rays = 16;
+        int open = 0;
+        for (int i = 0; i < rays; ++i) {
+            const Real r2 = (Real(i) + Real(0.5)) / Real(rays), r = std::sqrt(r2), angle = Real(i) * Real(2.39996322972865332223) + Real((x * 7 + y * 13) % 64) * Real(0.0981747704);
+            const Vec3 dir = side * (r * fp::cos(angle)) + other * (r * fp::sin(angle)) + n * std::sqrt(std::max(Real(0), Real(1) - r2));
+            SurfaceHit hit;
+            open += !firstSolid(p, dir, far, hit);
+        }
+        ambient.bytes[texel] = uint8_t((open * 255 + rays / 2) / rays);
+    });
+    return bakeMaterials(source, look, query, mapping, settings.bake, billboard, result, error, &coverage, &ambient);
 }
 
 }  // namespace optima

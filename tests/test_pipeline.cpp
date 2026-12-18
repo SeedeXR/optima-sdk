@@ -3340,7 +3340,7 @@ OPTIMA_TEST(pipeline, billboards_show_the_model_and_see_through_cut_outs) {
     for (Index quad = 0; quad < 6; ++quad) {
         const std::array<Real, 4> r = rectOf(billboard, quad);
         const std::array<Real, 4> middle = texel(colour, (r[0] + r[2]) / 2, (r[1] + r[3]) / 2), corner = texel(colour, r[0] + Real(0.01), r[1] + Real(0.01));
-        CHECK(middle[0] > Real(0.95) && middle[1] < Real(0.05) && middle[3] > Real(0.99));
+        CHECK(middle[0] > Real(0.3) && middle[1] < Real(0.05) && middle[2] < Real(0.05) && middle[3] > Real(0.99));  // red, in the shade of its steep bumps
         CHECK_EQ(corner[3], Real(0));
         double covered = 0, all = 0;
         for (int j = 0; j < 40; ++j) {
@@ -3365,13 +3365,45 @@ OPTIMA_TEST(pipeline, billboards_show_the_model_and_see_through_cut_outs) {
     const std::array<Real, 4> r = rectOf(billboard, 0);
     const std::array<Real, 4> left = texel(seen, r[0] + (r[2] - r[0]) * Real(0.45), (r[1] + r[3]) / 2), right = texel(seen, r[0] + (r[2] - r[0]) * Real(0.8), (r[1] + r[3]) / 2);
     const std::array<Real, 4> beside = texel(seen, r[0] + (r[2] - r[0]) * Real(0.15), (r[1] + r[3]) / 2);
-    CHECK(left[2] > Real(0.95) && left[3] > Real(0.99));    // the box, through the leaf
+    CHECK(left[2] > Real(0.5) && left[0] < Real(0.05) && left[3] > Real(0.99));  // the box, through the leaf
     CHECK(right[1] > Real(0.95) && right[3] > Real(0.99));  // the leaf
     CHECK_EQ(beside[3], Real(0));                           // nothing: cut out, and no box behind
     // From behind: the box, nothing of the leaf in front of it, and the picture square to that side.
     const std::array<Real, 4> back = rectOf(billboard, 1);
     const std::array<Real, 4> behind = texel(seen, (back[0] + back[2]) / 2, (back[1] + back[3]) / 2);
     CHECK(behind[2] > Real(0.95) && behind[1] < Real(0.05) && behind[3] > Real(0.99));
+    CHECK(left[2] < behind[2] - Real(0.05));  // in front, the leaf takes some of its sky
+    // Far from the origin, where floats are coarse, a convex model sees all its sky as at the origin: no black patches.
+    Mesh smooth;  // a ball of 32 rings without bumps
+    for (int r = 0; r <= 32; ++r) {
+        for (int k = 0; k < 64; ++k) {
+            const Real th = Real(3.14159265) * Real(r) / 32, ph = Real(6.2831853) * Real(k) / 64;
+            smooth.addVertex({fp::sin(th) * fp::cos(ph), fp::cos(th), fp::sin(th) * fp::sin(ph)});
+        }
+    }
+    for (Index r = 0; r < 32; ++r) {
+        for (Index k = 0; k < 64; ++k) {
+            const Index a = r * 64 + k, b = r * 64 + (k + 1) % 64, c = a + 64, d = b + 64;
+            smooth.addTriangle(a, b, d);
+            smooth.addTriangle(a, d, c);
+        }
+    }
+    Mesh far = smooth;
+    for (Vec3& p : far.positions) p = p + Vec3{1000, 0, 0};
+    settings.planes = 1;
+    for (const Mesh* m : std::initializer_list<const Mesh*>{&smooth, &far}) {
+        CHECK_MSG(bakeBillboards(*m, GltfAppearance{}, settings, billboard, result, error), error);
+        const Image plain = combinedImage(result, result.appearance->materials.items[0].find("pbrMetallicRoughness")->find("baseColorTexture"));
+        const std::array<Real, 4> front = rectOf(billboard, 0);
+        int dark = 0;
+        for (int j = 0; j < 40; ++j) {  // wherever the ball covers the picture
+            for (int i = 0; i < 40; ++i) {
+                const std::array<Real, 4> c = texel(plain, front[0] + (front[2] - front[0]) * (Real(i) + Real(0.5)) / 40, front[1] + (front[3] - front[1]) * (Real(j) + Real(0.5)) / 40);
+                dark += c[3] > Real(0.99) && c[0] < Real(0.9);
+            }
+        }
+        CHECK_EQ(dark, 0);
+    }
     // Each quad faces the side it shows.
     for (Index quad = 0; quad < 2; ++quad) {
         const Vec3 n = triangleNormal(billboard.positions[billboard.indices[quad * 6]], billboard.positions[billboard.indices[quad * 6 + 1]], billboard.positions[billboard.indices[quad * 6 + 2]]);

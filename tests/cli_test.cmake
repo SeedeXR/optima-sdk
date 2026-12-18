@@ -138,7 +138,7 @@ run(0 "occluder: tris=[0-9]+ volume=0\\.[0-9]+" occluder boxes.obj -o occluder.o
 same_bytes(occluder.obj 9618eedbb91cd988)
 run(1 "encloses no volume" occluder in.obj -o nothing.obj --resolution 8)
 run(0 "billboard: quads=6 size=64" billboard in.obj -o board.glb --size 64)
-same_bytes(board.glb 8e12e960fd3806aa)
+same_bytes(board.glb e1812b3b2c4a7f33)
 run(1 "no place for textures" billboard in.obj -o board.obj)
 run(0 "tris=4 splitEdges=1 skippedEdges=0" repair crack.obj -o closed.obj --t-junctions 0)
 run(0 "1152 -> 28[78] tris" simplify in.obj -o low.glb --ratio 0.25)

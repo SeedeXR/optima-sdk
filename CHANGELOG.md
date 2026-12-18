@@ -36,8 +36,9 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
 - `billboard <in> -o <out>` makes a stand-in for far away: crossed planes whose sides show the model as seen square to
   each, in colour with its cut-out, roughness, metal and normals, in one cut-out material (`bakeBillboards`). Each side
   is a quad of its own, so a back shows the back and is lit the right way. Rays pass through what materials cut out, so
-  leaves keep their holes. A tree of 600 leaf cards seen from 25 m in Blender: the
-  silhouettes overlap by 70 to 84% from five directions; the crown is a little brighter, as it is not shaded within.
+  leaves keep their holes. The colour is darkened by how little sky each point sees, as a crown is within from the
+  shadows of its leaves. A tree of 600 leaf cards seen from 25 m in Blender: the silhouettes overlap by 70 to 84% from
+  five directions, and the colours differ by 6 to 9% (7 to 10% without the darkening).
 
 ### Changed
 
