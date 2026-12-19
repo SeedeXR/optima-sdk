@@ -1,0 +1,20 @@
+# optima - open-source geometry optimisation (reduction, remeshing, baking, LODs).
+# Copyright (c) 2026 Seede XR & Contributors. Licensed under the MIT license (see LICENSE).
+schema_version = "1.0.0"
+
+id = "optima"
+version = "0.3.0"
+name = "optima"
+tagline = "Reduce meshes, make LODs and remesh with the optima tool"
+maintainer = "Seede XR & Contributors"
+type = "add-on"
+tags = ["Mesh", "Object"]
+
+blender_version_min = "5.3.0"
+blender_version_max = "5.4.0"
+
+license = ["SPDX:MIT"]
+copyright = ["2026 Seede XR & Contributors"]
+
+[permissions]
+files = "Pass meshes to the optima executable in a temporary folder"
