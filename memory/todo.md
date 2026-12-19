@@ -121,8 +121,9 @@ None was requested; listed so that the distance to large commercial tools is kno
 - [x] FBX through the SDK of Autodesk, in builds that have it (`src/fbx.cpp`, 2026-12-17). CI cannot test it
 - [x] OpenEXR: read and written, floats, uncompressed or ZIP (`src/exr.cpp`, 2026-12-18). Not PIZ, DWA, tiles or several parts
 - [x] C, .NET and Python bindings (`liboptima_c`, `bindings/`, 2026-12-18)
-- [ ] Distributed runs. ~~Plug-ins for content tools.~~ Small helpers for Blender, Unity and Unreal exist (`examples/`);
-  full plug-ins do not
+- [x] Distributed runs (2026-12-19): no service of our own. Output is the same on every machine and with any number of
+  threads, so any job runner spreads the work; the manual shows files shared out over machines with `awk` and `xargs`.
+  ~~Plug-ins for content tools.~~ Small helpers for Blender, Unity and Unreal exist (`examples/`); full plug-ins do not
 
 ## 5. Research
 

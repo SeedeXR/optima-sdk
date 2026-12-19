@@ -690,6 +690,17 @@ $ for f in *.obj; do
       optima lod "$f" --prefix "${f%.obj}" || break
   done
 .Ed
+.Pp
+Many files on several machines: each takes every third file, here the
+first machine of three, and four at a time.
+As output does not depend on the machine (see
+.Sx REPRODUCIBILITY ) ,
+the files are the same as from one machine.
+One large model already uses every core.
+.Bd -literal -offset indent
+$ ls *.glb | awk 'NR % 3 == 1' |
+      xargs -P 4 -I{} optima simplify {} -o low/{} --ratio 0.25
+.Ed
 .Sh DIAGNOSTICS
 Issues reported by
 .Cm validate :
