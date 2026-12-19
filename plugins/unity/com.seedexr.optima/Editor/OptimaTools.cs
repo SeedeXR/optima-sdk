@@ -223,10 +223,13 @@ public static class OptimaTools {
             if (Application.platform == RuntimePlatform.WindowsEditor) {
                 Tool("taskkill", $"/T /F /PID {process.Id}");
             } else {
-                var all = string.Join(" ", Descendants(process.Id).Prepend(process.Id));  // before they lose their parent
-                Tool("/bin/kill", "-TERM " + all);
+                var all = Descendants(process.Id).Prepend(process.Id).ToArray();  // before they lose their parent
+                Tool("/bin/kill", "-TERM " + string.Join(" ", all));
                 process.WaitForExit(1000);
-                Tool("/bin/kill", "-KILL " + all);
+                // KILL what still runs, with children started in the meantime; not pids that ended and may be reused
+                var left = Pids(Tool("/bin/ps", "-o pid= -p " + string.Join(",", all)))
+                    .SelectMany(p => Descendants(p).Prepend(p)).Distinct().ToArray();
+                if (left.Length > 0) Tool("/bin/kill", "-KILL " + string.Join(" ", left));
             }
             if (!process.HasExited) process.Kill();
             process.WaitForExit(5000);  // Windows keeps the files open until it has ended
@@ -237,8 +240,9 @@ public static class OptimaTools {
     }
 
     static IEnumerable<int> Descendants(int pid) =>
-        Tool("/usr/bin/pgrep", $"-P {pid}").Split((char[])null, StringSplitOptions.RemoveEmptyEntries)
-            .Select(int.Parse).SelectMany(child => Descendants(child).Prepend(child)).ToArray();
+        Pids(Tool("/usr/bin/pgrep", $"-P {pid}")).SelectMany(child => Descendants(child).Prepend(child)).ToArray();
+
+    static IEnumerable<int> Pids(string text) => text.Split((char[])null, StringSplitOptions.RemoveEmptyEntries).Select(int.Parse);
 
     // Runs a system tool and returns what it printed.
     static string Tool(string exe, string arguments) {

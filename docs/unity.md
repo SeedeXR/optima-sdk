@@ -117,14 +117,16 @@ PASSED
 
 `--window` opens the editor once with its window. It copies `plugins/unity/tests/Screenshot.cs` into the project,
 runs **Create LODs** from the menu on a sphere, saves a picture of the editor to `build-plugin/unity/screenshot.png`,
-and quits. `UNITY` sets the editor, `PACKAGE` where the manifest gets the package (for example a `git+file://` URL),
-and `TIMEOUT` the seconds the editor may take (600); after that the editor is killed. Results and logs are in
-`build-plugin/unity`.
+and quits. It needs an unlocked screen: with the screen locked the editor cannot read its window and crashes, so
+the runner refuses. `UNITY` sets the editor, `PACKAGE` where the manifest gets the package (for example a
+`git+file://` URL), and `TIMEOUT` the seconds the editor may take (600); after that the editor is killed. Results and
+logs are in `build-plugin/unity`.
 
 The editor saves global preferences and layouts, so the runner keeps a copy in `build-plugin/unity/prefs-backup` and
 puts it back when it ends, also after Ctrl-C or a timeout, then deletes the copy. It also removes the files the editor
-made for the temporary project. It does not start while any Unity editor runs, as putting the copy back would undo
-what that editor saved. If the copy cannot be put back, it stays, and the next run prints the commands to restore it.
+made for the temporary project. Only one run goes at a time (the lock is `~/Library/Caches/optima-unity-test.lock`),
+and none starts while any Unity editor runs, as putting the copy back would undo what that editor saved. If the copy
+cannot be put back, it stays, and the next run prints the commands to restore it.
 
 ## Other formats and the C# binding
 
