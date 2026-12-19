@@ -47,7 +47,7 @@ UVs and normals come through; optima also keeps a second UV set and vertex colou
 Unreal).
 
 Result for the test mesh of [`plugins/unreal/tests`](../plugins/unreal/tests), a bumpy ball of 9,024
-triangles with two material slots: LODs of 9,024, 4,512, 2,256 and 902 triangles. In every LOD each
+triangles with two material slots, each section showing the other's slot: LODs of 9,024, 4,512, 2,256 and 902 triangles. In every LOD each
 slot covers the same part of the surface as in LOD 0, with the same UV range. All normals point
 outward, and all triangles face the way of their normals. In the editor the four LODs look the same
 except for the density of their triangles.

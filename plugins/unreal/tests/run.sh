@@ -37,7 +37,7 @@ export OPTIMA OPTIMA_TEST_WORK="$work" OPTIMA_TEST_DIR="$tests"
 
 # Prints the OPTIMA_TEST lines of a log and fails unless it ends with the OK marker.
 verdict() {
-    grep -E "OPTIMA_TEST|Error: .*optima|Traceback" "$1" | sed 's/^\[[^]]*\]\[[^]]*\]//' || true
+    grep -E "OPTIMA_TEST|Traceback" "$1" | sed 's/^\[[^]]*\]\[[^]]*\]//' || true
     tail -n 400 "$1" | grep -q "OPTIMA_TEST OK" && ! grep -q "OPTIMA_TEST FAILED" "$1"
 }
 

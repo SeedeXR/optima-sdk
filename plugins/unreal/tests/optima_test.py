@@ -67,14 +67,22 @@ def write_test_obj(path, rings=48, segments=96):
 
 
 def import_test_mesh(name):
-    """Imports the test ball as /Game/OptimaTest/<name>, saved, with Nanite on as the importer sets it."""
+    """Imports the test ball as /Game/OptimaTest/<name>, saved, with Nanite on as the importer sets it.
+
+    Its two sections show each other's slot, an edit users make, so slots must follow the sections, not the order.
+    """
     path = os.path.join(WORK, name + ".obj")
     write_test_obj(path)
     task = unreal.AssetImportTask()
     task.filename, task.destination_path = path, FOLDER
-    task.automated, task.replace_existing, task.save = True, True, True
+    task.automated, task.replace_existing, task.save = True, True, False
     unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([task])
-    return next(a for a in map(unreal.load_asset, task.imported_object_paths) if isinstance(a, unreal.StaticMesh))
+    mesh = next(a for a in map(unreal.load_asset, task.imported_object_paths) if isinstance(a, unreal.StaticMesh))
+    editor = optima_unreal._editor()
+    editor.set_lod_material_slot(mesh, 1, 0, 0)
+    editor.set_lod_material_slot(mesh, 0, 0, 1)
+    unreal.EditorAssetLibrary.save_loaded_asset(mesh, only_if_is_dirty=False)
+    return mesh
 
 
 def sections(mesh, lod):

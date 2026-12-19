@@ -167,12 +167,15 @@ def _import(path, folder):
     return meshes[0]
 
 
-def _slot_of(mesh, section):
-    """The source slot of a section of an imported optima mesh, from its slot name optima_slot_<index>."""
-    name = str(mesh.static_materials[_editor().get_lod_material_slot(mesh, 0, section)].material_slot_name)
-    if not name.startswith(SLOT):
-        raise OptimaError(f"unexpected material slot {name} in the mesh from optima")
-    return int(name[len(SLOT):])
+def _source_slots(mesh):
+    """For each section of an imported optima mesh, the slot of the original, from slot names optima_slot_<index>."""
+    editor, result = _editor(), []
+    for section in range(mesh.get_num_sections(0)):
+        name = str(mesh.static_materials[editor.get_lod_material_slot(mesh, 0, section)].material_slot_name)
+        if not name.startswith(SLOT):
+            raise OptimaError(f"unexpected material slot {name} in the mesh from optima")
+        result.append(int(name[len(SLOT):]))
+    return result
 
 
 class _Work:
@@ -231,8 +234,8 @@ def generate_lods(mesh, ratios=None, screen_sizes=None, optima=None):
             if editor.set_lod_from_static_mesh(mesh, lod, level, 0, True) != lod:
                 raise OptimaError(f"could not set LOD {lod} of {mesh.get_name()}")
             editor.set_lod_build_settings(mesh, lod, build)  # built like LOD 0: normals, scale, lightmap UVs
-            for section in range(level.get_num_sections(0)):
-                editor.set_lod_material_slot(mesh, _slot_of(level, section), lod, section)
+            for section, slot in enumerate(_source_slots(level)):
+                editor.set_lod_material_slot(mesh, slot, lod, section)
         mesh.set_editor_property("static_materials", materials)  # drop the slots the levels brought
         editor.set_lod_screen_sizes(mesh, [1.0] + screen_sizes)
     counts = ", ".join(str(mesh.get_num_triangles(i)) for i in range(editor.get_lod_count(mesh)))
@@ -257,9 +260,10 @@ def reduce_to_new_asset(mesh, ratio=None, optima=None):
         _run([optima, "simplify", source, "-o", reduced, "--ratio", str(ratio)], task)
         task.enter_progress_frame(1, "Importing")
         result = _import(reduced, work.assets)
-        slots = [_slot_of(result, s) for s in range(len(result.static_materials))]
-        result.set_editor_property("static_materials", [mesh.static_materials[k] for k in slots])
-        editor = _editor()
+        editor, slots = _editor(), _source_slots(result)
+        result.set_editor_property("static_materials", list(mesh.static_materials))  # the same slots, in order
+        for section, slot in enumerate(slots):
+            editor.set_lod_material_slot(result, slot, 0, section)
         editor.set_lod_build_settings(result, 0, editor.get_lod_build_settings(mesh, 0))  # built like the original
         nanite = editor.get_nanite_settings(result)
         nanite.enabled = editor.get_nanite_settings(mesh).enabled
