@@ -99,8 +99,8 @@
 ## Surprising Connections (you probably didn't know these)
 - `Edge-collapse validity` --conceptually_related_to--> `simplify()`  [INFERRED]
   docs/verification.md → src/simplify.cpp
-- `reduce_object()` --implements--> `Simplify, atlas, bake workflow`  [INFERRED]
-  examples/blender/optima_addon.py → docs/blender.md
+- `Job` --implements--> `Simplify, atlas, bake workflow`  [INFERRED]
+  plugins/blender/optima/__init__.py → docs/blender.md
 - `One projection per bake (MappingImage)` --rationale_for--> `MappingImage`  [EXTRACTED]
   memory/architecture.md → include/optima/bake.h
 - `Release 0.1.0 (unreleased)` --references--> `weldPositions`  [EXTRACTED]

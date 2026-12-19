@@ -27,7 +27,7 @@ PLACES = [
     ("include/optima/optima.h", r"OPTIMA_VERSION_PATCH ", r"\d+", patch),
     ("core/lakefile.lean", r'version := v!"', FULL, version),
     ("proofs/lakefile.lean", r'version := v!"', FULL, version),
-    ("examples/blender/optima_addon.py", r'"version": \(', r"\d+, \d+, \d+", f"{major}, {minor}, {patch}"),
+    ("plugins/blender/optima/blender_manifest.toml", r'\nversion = "', FULL, version),
     ("plugins/unity/com.seedexr.optima/package.json", r'"version": "', FULL, version),
     ("docs/installation.md", r"dist[/\\]optima-", FULL, version),
     ("docs/installation.md", r"find_package\(optima ", r"\d+\.\d+", f"{major}.{minor}"),

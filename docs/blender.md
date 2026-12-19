@@ -1,37 +1,95 @@
 # optima with Blender
 
-Tested with Blender 5.3 on macOS. The add-on uses only Blender's Python interface and the `optima`
-executable, so the steps are the same on Windows and Linux; only the path of the executable differs.
-[Install optima](installation.md) first.
+The optima extension adds **Reduce**, **LODs** and **Remesh** to Blender. It runs the `optima` executable
+in the background and adds the results as new objects. It is tested with Blender 5.3 on macOS and needs
+Blender 5.3. It uses only Blender's Python interface and the executable, so the steps are the same on
+Windows and Linux. [Install optima](installation.md) first.
 
-## Add-on
+## Install
 
-1. **Edit > Preferences > Add-ons**, the arrow menu at the top right, **Install from Disk**. Choose
-   [`examples/blender/optima_addon.py`](../examples/blender/optima_addon.py) and enable **optima**.
-2. Expand the add-on and set **optima executable**. Leave it empty if `optima` is on the `PATH` that
-   Blender sees.
+Build the extension package from the repository root:
 
-| Platform | Typical path |
-|---|---|
-| Windows | `C:\optima\bin\optima.exe` |
-| macOS | `/usr/local/bin/optima` |
-| Linux | `/usr/local/bin/optima` |
+```bash
+blender --command extension build --source-dir plugins/blender/optima --output-dir .
+# created: "./optima-0.3.0.zip"
+```
 
-On macOS, Blender started from the Finder does not see your shell's `PATH`: set the path.
+In Blender, open **Edit > Preferences > Get Extensions**, the arrow menu at the top right, **Install from
+Disk**, and choose `optima-0.3.0.zip`. Or install it from the command line:
 
-3. Select a mesh in Object Mode and choose **Object > Reduce with optima**.
+```bash
+blender --command extension install-file -r user_default -e optima-0.3.0.zip
+```
+
+The extension finds `optima` on the `PATH` and in the usual install locations: `/usr/local/bin`,
+`/opt/homebrew/bin`, `~/.local/bin` and `C:\optima\bin`. If it is somewhere else, open **Edit >
+Preferences > Add-ons > optima** and set **optima executable**. The preferences show which executable is
+used.
+
+On macOS, Blender started from the Finder does not see your shell's `PATH`. Set the path if `optima` is
+not in one of the locations above.
+
+## Use
+
+1. Select one or more meshes in Object Mode.
+2. Open the sidebar of the 3D View (**N**) and its **optima** tab.
+3. Choose the settings and click **Reduce**, **Make LODs** or **Remesh**.
+
+The same commands are in **Object > optima**. They use the settings of the sidebar tab.
+
+Each command works on every selected mesh. It uses the mesh with its modifiers, as you see it. It never
+changes the selected objects: it adds new ones with the same transform.
+
+| Command | Adds | Keeps |
+|---|---|---|
+| Reduce | `<name>_reduced` | Materials, UVs, smooth shading |
+| Make LODs | `<name>_LOD0`, `<name>_LOD1`, ... | Materials, UVs, smooth shading |
+| Remesh | `<name>_remeshed` | Materials, smooth shading. A remesh has no UVs unless you bake |
+
+While optima runs, Blender keeps working. The status bar shows the step, for example
+`optima: Suzanne: reduce (step 1 of 1). Esc to cancel`. Press **Esc** to stop the run. Nothing is added
+until every step has finished, so a cancelled or failed run leaves the scene as it was. The temporary
+files are removed in every case. The output of optima goes to the system console.
+
+From a Python script the commands wait for the result:
+
+```python
+bpy.context.scene.optima.ratio = 0.1
+bpy.ops.object.optima_reduce()  # also optima_lods, optima_remesh
+```
+
+## Settings
 
 | Setting | Meaning |
 |---|---|
-| Triangle ratio | Fraction of the triangles to keep |
-| New UVs and normal map | Unwrap the result and bake the original's detail into a normal map |
-| Texture size | Size of that map |
+| Target | Reduce to a **Ratio** of the triangles, or to a number of **Triangles** for each object |
+| Bake Normal Map | Unwrap the result, then bake the source's detail into a normal map |
+| Texture Size | Size of the baked textures, 512 to 4096 pixels |
+| Levels | Number of LOD objects. `LOD0` is the full mesh |
+| Step | Each LOD keeps this share of the triangles of the one before. 0.5 gives 100%, 50%, 25%, ... |
+| Screen Size | Remesh: height in pixels at which the result must look the same as the source |
 
-The result is a new object named `<name>_optima`; the original is untouched. Modifiers are applied to
-the copy. Without baking, the original materials and UVs are kept. With baking, the UVs are new, so the
-result gets a new material that holds the normal map; textures made for the old UVs do not fit it.
+**Bake Normal Map** gives the result new UVs. The textures of the source do not fit them, so all its
+materials become one new material named after the result. It holds the baked textures and the normal map,
+packed into the `.blend` file. Only what Blender's glTF exporter writes is baked, so procedural shader
+nodes are not.
 
-## Without the add-on
+## Test the extension
+
+```bash
+plugins/blender/tests/run.sh               # headless, then with the window open
+plugins/blender/tests/run.sh --headless    # without a display
+```
+
+The script builds and validates the package and installs it into a temporary Blender user folder in
+`build-plugin/tests/`. Your own Blender settings are not read or changed. Set `BLENDER` and `OPTIMA` to
+choose the executables. The headless test runs every command on generated meshes, one with a modifier and
+two materials, and checks triangle counts, materials, UVs, smooth normals, names, transforms and the
+untouched sources. It also checks a cancelled run, a missing executable and a failing command, and that
+disabling the extension removes it. The window test starts Reduce as a click would, cancels one run with
+Esc, finishes another and saves screenshots to `build-plugin/tests/`.
+
+## Without the extension
 
 1. **File > Export > glTF 2.0**, format **glTF Binary (.glb)**, with **Selected Objects**.
 2. Run optima:
@@ -80,7 +138,10 @@ it and checks each result. Use it to confirm an installation or as a start for y
 
 | Problem | Cause and solution |
 |---|---|
-| `optima executable not found` | Set the path in the add-on preferences |
+| `optima executable not found ...` | Install optima, or set its path in **Preferences > Add-ons > optima** |
+| `optima failed at <object>: <step>: ...` | The last line of optima's output. The system console has all of it |
+| Reduce, LODs and Remesh are greyed out | Select a mesh and switch to Object Mode |
+| A long run | Watch the status bar. **Esc** cancels it and leaves the scene as it was |
 | Bumps look like dents | The map's colour space is sRGB: set **Non-Color** |
-| `stopped at ... above the target` in the console | Remaining edges cannot be removed safely: use a higher ratio, or `optima remesh` |
-| Object origin moved to the world origin | optima writes world coordinates: **Object > Set Origin** |
+| `stopped at ... above the target` in the console | Remaining edges cannot be removed safely: use a higher ratio, or Remesh |
+| Without the extension, the object origin moved to the world origin | optima writes world coordinates: **Object > Set Origin**. The extension moves the result back itself |
