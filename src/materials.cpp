@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstdio>
 #include <cstdlib>
 #include <limits>
 #include <map>
@@ -810,6 +809,7 @@ bool bakeBillboardCloud(const Mesh& source, const GltfAppearance& look, const Bi
         Vec3 n;
         Real offset;
     };
+    platform::ThreadPool pool(platform::hardwareThreads());
     // The planes for tolerance e: the best plane takes the triangles that fit it, and so on; what fits none goes to the
     // nearest. Returns how much is flattened.
     auto search = [&](Real e, std::vector<Plane>& planes, std::vector<int>& owner) -> double {
@@ -839,7 +839,6 @@ bool bakeBillboardCloud(const Mesh& source, const GltfAppearance& look, const Bi
         };
         // The votes of `tris`, added or taken away: each direction its own, in triangle order, so any number of threads
         // gives the same sums.
-        platform::ThreadPool pool(platform::hardwareThreads());
         auto addVotes = [&](const std::vector<Index>& tris, double sign) {
             pool.parallelFor(K, 4, [&](uint64_t begin, uint64_t end) {
                 for (uint64_t k = begin; k < end; ++k) {
@@ -875,6 +874,15 @@ bool bakeBillboardCloud(const Mesh& source, const GltfAppearance& look, const Bi
                 }
             }
             addVotes(taken, -1);
+            double weight = 0, sum = 0;  // then through the middle of what it took, not at the edge of the bin
+            for (Index t : taken) {
+                const Index* c = &source.indices[size_t(t) * 3];
+                double middle = 0;
+                for (int i = 0; i < 3; ++i) middle += double(dot(source.positions[c[i]], dirs[k])) / 3;
+                weight += area[t];
+                sum += area[t] * middle;
+            }
+            if (weight > 0) planes.back().offset = Real(sum / weight);
         }
         if (planes.empty()) return std::numeric_limits<double>::max();
         // What fits no plane goes to the one whose plane its corners are nearest, so nothing is lost.
@@ -913,7 +921,7 @@ bool bakeBillboardCloud(const Mesh& source, const GltfAppearance& look, const Bi
             flattened[i] = search(shares[i] * std::max(bounds.diagonal(), Real(1e-6)), tried[i], owners[i]);
             least = std::min(least, flattened[i]);
         }
-        int pick = 0;  // the loosest that flattens no more than a sixth above the least: fuller planes cover foliage better
+        int pick = 0;  // the loosest that flattens no more than 15% above the least: fuller planes cover foliage better
         for (int i = 0; i < 4; ++i) if (flattened[i] <= least * 1.15) pick = i;
         e = shares[pick] * std::max(bounds.diagonal(), Real(1e-6));
         planes.swap(tried[pick]);
@@ -961,7 +969,7 @@ bool bakeBillboardCloud(const Mesh& source, const GltfAppearance& look, const Bi
     for (const auto& [key, a] : share) {  // in order of part, so each plane gets its parts sorted
         if (a >= std::min(0.1 * whole[key.first], 0.5 * biggest[key.first])) shows.closedParts[size_t(key.second)].push_back(key.first);
     }
-    shows.slab = std::getenv("CLOUD_SLAB") ? e * Real(std::atof(std::getenv("CLOUD_SLAB"))) : e;
+    shows.slab = e;
     // A quad for each side of each plane, around what it shows, +Y up where the plane stands.
     std::vector<Quad> quads;
     for (size_t p = 0; p < planes.size(); ++p) {
@@ -996,7 +1004,7 @@ bool bakeBillboardCloud(const Mesh& source, const GltfAppearance& look, const Bi
     // Rows of pictures, tallest first, as large as fits.
     const uint32_t size = std::max<uint32_t>(settings.size, 16);
     // Four texels around each picture, fewer where so many pictures would not fit otherwise.
-    const Real gutter = std::min(Real(4) / Real(size), Real(0.25) / std::ceil(std::sqrt(Real(quads.size()))));
+    Real gutter = Real(4) / Real(size);
     std::vector<size_t> order(quads.size());
     std::iota(order.begin(), order.end(), size_t(0));
     std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return sizeOf(a).y > sizeOf(b).y; });
@@ -1013,6 +1021,7 @@ bool bakeBillboardCloud(const Mesh& source, const GltfAppearance& look, const Bi
         }
         return true;
     };
+    if (!place(0, false)) gutter = std::min(gutter, Real(0.25) / std::ceil(std::sqrt(Real(quads.size()))));
     Real lo = 0, hi = 1;
     while (place(hi, false)) hi *= 2;
     for (int i = 0; i < 40; ++i) (place((lo + hi) / 2, false) ? lo : hi) = (lo + hi) / 2;

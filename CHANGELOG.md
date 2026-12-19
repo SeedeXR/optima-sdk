@@ -51,13 +51,15 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
   tenth of, or half the largest share if that is less, on a quad for each side that can show something
   (`BillboardSettings::cloud`). The tolerance is chosen for the model unless given (`--tolerance`): of 0.5, 1, 2 and 4%
   of the diagonal the loosest whose triangles lie, by area, at most 15% further from their planes than at the best, so
-  that solids get tight planes and foliage loose ones. With images of 1536 pixels, over 64 directions in masks of 128
-  pixels, drawn one-sided as engines draw them: a tree of 600 leaf cards overlaps its silhouette by 80% on average and
-  74% at worst with 48 planes (192 triangles), against 67% and 57% for crossed planes with the quad across and 82% for
-  an impostor; a tree of 8,000 leaf cards 95%; a long body with thin fins 95% against 73% (84% at a fixed 2%); a cube
-  99.8%, a ball 94%, a single upright cylinder 98% (89% at 2%). It needs no shader; the tree takes about 2.5 times as
-  long to bake as crossed planes, and a terrain of 2 million triangles 19 s with images of 64 pixels, as the search runs
-  for four tolerances.
+  that solids get tight planes and foliage loose ones. Each plane goes through the middle of the triangles it takes, so
+  flat faces lie on their planes. Gutters shrink only where the pictures would not fit otherwise. With images of 1536
+  pixels, over 64 directions in masks of 128 pixels, drawn one-sided as engines draw them: a tree of 600 leaf cards
+  overlaps its silhouette by 81% on average and 75% at worst with 48 planes (192 triangles), against 67% and 57% for
+  crossed planes with the quad across and 82% for an impostor; a tree of 8,000 leaf cards 95%; a long body with thin
+  fins 95% against 73% (83% at a fixed 2%); a cube 100%, a ball 94%, a single upright cylinder 99% (85% at 2%); a
+  model of open shells 95% against 86% at 2%, above its impostor. It needs no shader; the tree takes about 2.5 times
+  as long to bake as crossed planes, and a terrain of 2 million triangles 19 s with images of 64 pixels, as the search
+  runs for four tolerances.
 - `impostor <in> -o <out.glb>` makes an octahedral impostor: the model from 12 x 12 directions over the upper half of the
   sphere (`--sphere` for all of it), one frame each, laid out by octahedral mapping (`bakeImpostor`). Beside the quad and
   its colour go the normals in the model's own space, a 16-bit depth for parallax and a JSON file with the layout and

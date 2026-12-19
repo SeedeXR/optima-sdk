@@ -3881,10 +3881,10 @@ OPTIMA_TEST(pipeline, billboard_clouds_find_the_planes_and_show_their_own) {
             CHECK_MSG(bakeBillboards(m, lookFrom(red, {}), choose, automatic, info, error), error);
             for (Real share : {Real(0.005), Real(0.01), Real(0.02), Real(0.04)}) {
                 Mesh fixed;
-                choose.tolerance = share;
-                CHECK_MSG(bakeBillboards(m, lookFrom(red, {}), choose, fixed, info, error), error);
+                BillboardSettings explicitly = choose;
+                explicitly.tolerance = share;
+                CHECK_MSG(bakeBillboards(m, lookFrom(red, {}), explicitly, fixed, info, error), error);
                 if (fixed.positions == automatic.positions && fixed.indices == automatic.indices) return share;
-                choose.tolerance = 0;
             }
             return Real(0);
         };
