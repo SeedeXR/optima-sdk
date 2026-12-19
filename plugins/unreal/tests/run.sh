@@ -34,6 +34,7 @@ cat > "$project/OptimaTest.uproject" <<'EOF'
 }
 EOF
 export OPTIMA OPTIMA_TEST_WORK="$work" OPTIMA_TEST_DIR="$tests"
+# A derived data cache of its own (-ddc=Warm, kept between runs): results do not depend on what other projects cached.
 
 # Prints the OPTIMA_TEST lines of a log and fails unless it ends with the OK marker.
 verdict() {
@@ -43,7 +44,7 @@ verdict() {
 
 echo "== headless: UnrealEditor-Cmd -run=pythonscript"
 "$UE_ROOT/Engine/Binaries/Mac/UnrealEditor-Cmd" "$project/OptimaTest.uproject" -run=pythonscript \
-    -script="$tests/test_headless.py" -nullrhi -unattended -nop4 -nosplash -nosound -stdout -FullStdOutLogOutput \
+    -script="$tests/test_headless.py" -nullrhi -unattended -nop4 -nosplash -nosound -ddc=Warm -stdout -FullStdOutLogOutput \
     > "$work/headless.log" 2>&1 || true
 verdict "$work/headless.log" || { echo "headless: FAILED, log in $work/headless.log"; exit 1; }
 echo "headless: OK"
@@ -51,7 +52,7 @@ echo "headless: OK"
 
 echo "== editor window: UnrealEditor -ExecutePythonScript"
 "$UE_ROOT/Engine/Binaries/Mac/UnrealEditor.app/Contents/MacOS/UnrealEditor" "$project/OptimaTest.uproject" \
-    -ExecutePythonScript="$tests/test_editor.py" -unattended -nop4 -nosplash -nosound -abslog="$work/editor.log" \
+    -ExecutePythonScript="$tests/test_editor.py" -unattended -nop4 -nosplash -nosound -ddc=Warm -abslog="$work/editor.log" \
     > /dev/null 2>&1 &
 editor=$!
 waited=0

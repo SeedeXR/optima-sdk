@@ -10,13 +10,13 @@
 	"DocsURL": "https://github.com/SeedeXR/optima-sdk/blob/main/docs/unreal.md",
 	"MarketplaceURL": "",
 	"SupportURL": "https://github.com/SeedeXR/optima-sdk/issues",
-	"EngineVersion": "5.9.0",
 	"CanContainContent": true,
 	"IsBetaVersion": false,
 	"Installed": false,
 	"Plugins": [
 		{ "Name": "PythonScriptPlugin", "Enabled": true },
 		{ "Name": "EditorScriptingUtilities", "Enabled": true },
-		{ "Name": "GLTFExporter", "Enabled": true }
+		{ "Name": "GLTFExporter", "Enabled": true },
+		{ "Name": "Interchange", "Enabled": true }
 	]
 }

@@ -66,10 +66,11 @@ def write_test_obj(path, rings=48, segments=96):
             f.writelines("f " + " ".join(f"{k}/{k}/{k}" for k in t) + "\n" for t in part)
 
 
-def import_test_mesh(name):
-    """Imports the test ball as /Game/OptimaTest/<name>, saved, with Nanite on as the importer sets it.
+def import_test_mesh(name, nanite=True, edit=None):
+    """Imports the test ball as /Game/OptimaTest/<name>, saved, with Nanite on as the importer sets it, or off.
 
     Its two sections show each other's slot, an edit users make, so slots must follow the sections, not the order.
+    `edit(mesh)` changes it further before it is saved.
     """
     path = os.path.join(WORK, name + ".obj")
     write_test_obj(path)
@@ -81,6 +82,11 @@ def import_test_mesh(name):
     editor = optima_unreal._editor()
     editor.set_lod_material_slot(mesh, 1, 0, 0)
     editor.set_lod_material_slot(mesh, 0, 0, 1)
+    settings = editor.get_nanite_settings(mesh)
+    settings.enabled = nanite
+    editor.set_nanite_settings(mesh, settings, apply_changes=True)
+    if edit:
+        edit(mesh)
     unreal.EditorAssetLibrary.save_loaded_asset(mesh, only_if_is_dirty=False)
     return mesh
 
@@ -122,3 +128,12 @@ def check_like(name, mesh, lod, reference, reference_lod=0, size=108.0):
 def slots(mesh):
     return [(str(m.material_slot_name), m.material_interface.get_path_name() if m.material_interface else None)
             for m in mesh.static_materials]
+
+
+def saved_file(mesh):
+    return os.path.join(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_content_dir()),
+                        mesh.get_path_name()[len("/Game/"):].split(".")[0] + ".uasset")
+
+
+def build_settings(mesh, lod):
+    return optima_unreal._editor().get_lod_build_settings(mesh, lod).to_tuple()

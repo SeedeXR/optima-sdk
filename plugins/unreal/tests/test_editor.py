@@ -48,7 +48,7 @@ def steps():
     unreal.EditorAssetLibrary.sync_browser_to_objects([mesh.get_path_name()])  # select it in the Content Browser
     yield from frames(10)
     t.check("asset selected", [a.get_path_name() for a in ou._selected_meshes()] == [mesh.get_path_name()])
-    ou.menu_generate_lods()  # what the menu entry runs; -unattended answers its Nanite dialog
+    exec(dict((n, c) for n, _, _, c in ou.ENTRIES)["GenerateLODs"], {})  # the entry's Python; -unattended answers its dialog
     editor = ou._editor()
     counts = [mesh.get_num_triangles(i) for i in range(editor.get_lod_count(mesh))]
     unreal.log(f"OPTIMA_TEST info LOD triangles {counts}")

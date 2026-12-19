@@ -5,29 +5,32 @@
 Content Browser: right-click a Static Mesh > optima. From Python:
 
     import optima_unreal
-    optima_unreal.generate_lods(unreal.load_asset("/Game/Props/Statue"))
-    optima_unreal.reduce_to_new_asset(unreal.load_asset("/Game/Props/Statue"), ratio=0.25)
+    notes = optima_unreal.generate_lods(unreal.load_asset("/Game/Props/Statue"))
+    asset, notes = optima_unreal.reduce_to_new_asset(unreal.load_asset("/Game/Props/Statue"), ratio=0.25)
 
 Settings: <Project>/Config/Optima.ini (Content Browser > optima > Settings). Guide: docs/unreal.md.
 
 The mesh goes out as glTF (the full source mesh, also under Nanite) and comes back as glTF. Each material slot
 travels as a glTF material named optima_slot_<index>, so every reduced triangle lands in the slot it came from.
+Ratios count from what LOD 0 renders, so a Percent Triangles of LOD 0 applies too.
 """
 import configparser
+import contextlib
 import json
 import os
+import pathlib
 import shutil
 import subprocess
 import tempfile
-import uuid
-import warnings
 
 import unreal
 
 MENU = "ContentBrowser.AssetContextMenu.StaticMesh"
 SLOT = "optima_slot_"
+LIGHTMAP = "light_map_coordinate_index"
 SETTINGS_TEXT = """\
 ; optima for Unreal Engine: the defaults. Guide: docs/unreal.md in the optima repository.
+; This file belongs to the project. For a path on your machine only, set the OPTIMA environment variable.
 [optima]
 ; Path of the optima executable. Empty: the OPTIMA environment variable, then PATH, then the usual
 ; install folders. The OPTIMA environment variable wins over this line.
@@ -40,7 +43,15 @@ lod_screen_sizes = 0.7, 0.5, 0.3
 reduce_ratio = 0.25
 """
 USUAL_PLACES = ["/usr/local/bin/optima", "/opt/homebrew/bin/optima", "~/.local/bin/optima",
-                "C:/optima/bin/optima.exe", "C:/Program Files/optima/bin/optima.exe"]
+                "C:/optima/bin/optima", "C:/Program Files/optima/bin/optima"]
+ENTRIES = (  # name, label, tool tip, the Python the entry runs
+    ("GenerateLODs", "Generate LODs", "Replace LOD 1 and up with optima reductions of LOD 0",
+     "import optima_unreal; optima_unreal.menu_generate_lods()"),
+    ("Reduce", "Reduce into new asset", "Make a reduced copy next to this mesh",
+     "import optima_unreal; optima_unreal.menu_reduce()"),
+    ("Settings", "Settings", "Open Config/Optima.ini: executable, ratios, screen sizes",
+     "import optima_unreal; optima_unreal.menu_settings()"),
+)
 
 
 class OptimaError(RuntimeError):
@@ -48,10 +59,7 @@ class OptimaError(RuntimeError):
 
 
 def _editor():
-    # Under -run=pythonscript there are no editor subsystems (and a warning says so); the class works without one.
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        return unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem) or unreal.StaticMeshEditorSubsystem()
+    return unreal.StaticMeshEditorSubsystem()  # keeps no state; also works in a commandlet, which has no subsystems
 
 
 def settings_path():
@@ -60,7 +68,7 @@ def settings_path():
 
 def load_settings():
     """The settings of Optima.ini over the defaults: executable, lod_ratios, lod_screen_sizes, reduce_ratio."""
-    parser = configparser.ConfigParser(inline_comment_prefixes=(";", "#"))
+    parser = configparser.ConfigParser(inline_comment_prefixes=(";", "#"), interpolation=None)
     try:
         parser.read_string(SETTINGS_TEXT)
         parser.read(settings_path())
@@ -78,16 +86,24 @@ def load_settings():
     return result
 
 
+def _runnable(path):
+    """`path`, or on Windows `path`.exe, if it is a file that can run."""
+    path = os.path.expanduser(path)
+    for p in (path, path + ".exe") if os.name == "nt" else (path,):
+        if os.path.isfile(p) and os.access(p, os.X_OK):
+            return p
+    return None
+
+
 def find_optima(configured=""):
     """Path of the optima executable: $OPTIMA, else the setting, else PATH, else the usual install folders."""
     for source, path in (("the OPTIMA environment variable", os.environ.get("OPTIMA", "")), (settings_path(), configured)):
         if path:
-            path = os.path.expanduser(path)
-            if os.path.isfile(path) and os.access(path, os.X_OK):
-                return path
-            raise OptimaError(f"optima not found at {path}, the path given by {source}. Fix or remove that path.")
-    found = shutil.which("optima") or next(
-        (p for p in map(os.path.expanduser, USUAL_PLACES) if os.path.isfile(p) and os.access(p, os.X_OK)), None)
+            found = _runnable(path)
+            if not found:
+                raise OptimaError(f"optima not found at {path}, the path given by {source}. Fix or remove that path.")
+            return found
+    found = shutil.which("optima") or next(filter(None, map(_runnable, USUAL_PLACES)), None)
     if not found:
         raise OptimaError("optima not found on PATH or in " + ", ".join(USUAL_PLACES) + ". Install it, or set "
                           f"'executable' in {settings_path()} or the OPTIMA environment variable to its path.")
@@ -96,7 +112,7 @@ def find_optima(configured=""):
 
 def _run(args, task):
     """Runs optima; the Cancel button of the progress dialog stops it."""
-    unreal.log("optima: " + " ".join(f'"{a}"' if " " in a else a for a in args))
+    unreal.log("optima: " + subprocess.list2cmdline(args))
     process = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     while True:
@@ -178,24 +194,75 @@ def _source_slots(mesh):
     return result
 
 
-class _Work:
+@contextlib.contextmanager
+def _scratch():
     """A scratch folder on disk and one in the project, both removed at the end."""
+    with tempfile.TemporaryDirectory(prefix="optima_") as disk:
+        assets = "/Game/__" + os.path.basename(disk)
+        try:
+            yield disk, assets
+        finally:
+            if unreal.EditorAssetLibrary.does_directory_exist(assets):
+                unreal.EditorAssetLibrary.delete_directory(assets)
 
-    def __enter__(self):
-        self.disk = tempfile.mkdtemp(prefix="optima_")
-        self.assets = f"/Game/__optima_scratch_{uuid.uuid4().hex[:8]}"
-        return self
 
-    def __exit__(self, *exc):
-        if unreal.EditorAssetLibrary.does_directory_exist(self.assets):
-            unreal.EditorAssetLibrary.delete_directory(self.assets)
-        shutil.rmtree(self.disk, ignore_errors=True)
+def _check(mesh, editor):
+    """Refuses what optima cannot do without a silent loss. Returns notes on what the result leaves out."""
+    if not mesh.get_path_name().startswith("/Game/"):
+        raise OptimaError(f"{mesh.get_path_name()} is not in the Content folder of the project, and optima changes "
+                          "only project assets. Copy it into the project first.")
+    build, lightmap = editor.get_lod_build_settings(mesh, 0), mesh.get_editor_property(LIGHTMAP)
+    if lightmap >= 2 and not (build.generate_lightmap_u_vs and build.dst_lightmap_index == lightmap):
+        raise OptimaError(f"{mesh.get_name()} has its lightmap UVs in UV channel {lightmap}, and optima keeps only "
+                          "channels 0 and 1. Turn on Generate Lightmap UVs for LOD 0, or use channel 1.")
+    if editor.get_num_uv_channels(mesh, 0) > 2:
+        return [f"{mesh.get_name()}: UV channels 2 and up are left out; optima keeps channels 0 and 1."]
+    return []
+
+
+def _levels(mesh, ratios, optima, task, disk, assets):
+    """optima reductions of LOD 0, imported into the scratch folder, each with the source slot of its sections.
+
+    The ratios count from what LOD 0 renders. Nothing outside the scratch folders changes here.
+    """
+    ratios = [r * _editor().get_lod_reduction_settings(mesh, 0).percent_triangles for r in ratios]
+    task.enter_progress_frame(1, "Exporting the mesh")
+    source = _export(mesh, disk)
+    task.enter_progress_frame(1, f"Reducing to {', '.join(f'{r:g}' for r in ratios)}")
+    prefix = os.path.join(disk, "level")
+    _run([optima, "lod", source, "--ratios", ",".join(map(str, ratios)), "--prefix", prefix, "--ext", ".glb"], task)
+    levels = []
+    for i in range(len(ratios)):
+        task.enter_progress_frame(1, f"Importing level {i + 1}")
+        if task.should_cancel():
+            raise OptimaError("cancelled")
+        level = _import(f"{prefix}_lod{i}.glb", assets)
+        levels.append((level, _source_slots(level)))
+    return levels
+
+
+def _put(editor, mesh, lod, level, slots, build):
+    """Makes `level` the LOD `lod` of `mesh`, built like LOD 0 was (normals, scale, lightmap UVs), slot by slot."""
+    if editor.set_lod_from_static_mesh(mesh, lod, level, 0, True) != lod:
+        raise OptimaError(f"could not set LOD {lod} of {mesh.get_name()}")
+    editor.set_lod_build_settings(mesh, lod, build)
+    for section, slot in enumerate(slots):
+        editor.set_lod_material_slot(mesh, slot, lod, section)
+
+
+def _stale(mesh, editor):
+    """Unreal's derived data cache can hand a mesh without Nanite the Nanite build of the same geometry, made by an
+    earlier editor session; then only its coarse fallback renders. Seen on a machine that ran an older plugin."""
+    if editor.get_nanite_settings(mesh).enabled or not mesh.has_valid_nanite_data():
+        return []
+    return [f"{mesh.get_name()} has Nanite off but got Nanite data from Unreal's derived data cache, so it renders "
+            f"only {mesh.get_num_triangles(0)} triangles. Clear the local derived data cache and run optima again."]
 
 
 def generate_lods(mesh, ratios=None, screen_sizes=None, optima=None):
-    """Replaces LOD 1 and up of `mesh` with optima reductions of LOD 0, which stays as it is.
+    """Replaces LOD 1 and up of `mesh` with optima reductions of LOD 0, which stays as it is. Returns the messages.
 
-    Nanite ignores LODs, so it is switched off for this mesh; the log says so. Returns the messages for the user.
+    Nanite ignores LODs, so it is switched off for this mesh, and the messages say so. The asset is left unsaved.
     """
     config = load_settings()
     ratios = list(ratios or config["lod_ratios"])
@@ -203,22 +270,13 @@ def generate_lods(mesh, ratios=None, screen_sizes=None, optima=None):
     optima = optima or find_optima(config["executable"])
     if len(screen_sizes) != len(ratios):
         raise OptimaError("give one screen size for each ratio")
-    editor, notes = _editor(), []
-    with unreal.ScopedSlowTask(len(ratios) + 3, f"optima: LODs for {mesh.get_name()}") as task, _Work() as work:
+    editor = _editor()
+    notes = _check(mesh, editor)
+    with unreal.ScopedSlowTask(len(ratios) + 3, f"optima: LODs for {mesh.get_name()}") as task, _scratch() as work:
         task.make_dialog(True)
-        task.enter_progress_frame(1, "Exporting the mesh")
-        source = _export(mesh, work.disk)
-        task.enter_progress_frame(1, f"Reducing to {', '.join(map(str, ratios))}")
-        prefix = os.path.join(work.disk, "level")
-        _run([optima, "lod", source, "--ratios", ",".join(map(str, ratios)), "--prefix", prefix, "--ext", ".glb"], task)
-        levels = []
-        for i in range(len(ratios)):
-            task.enter_progress_frame(1, f"Importing LOD {i + 1}")
-            if task.should_cancel():
-                raise OptimaError("cancelled")
-            levels.append(_import(f"{prefix}_lod{i}.glb", work.assets))
+        levels = _levels(mesh, ratios, optima, task, *work)
         task.enter_progress_frame(1, "Setting the LODs")
-        # Nothing has changed until here, so an error or Cancel leaves the mesh as it was. Undo does not cover what
+        # The mesh changes only from here, so an error or Cancel before leaves it as it was. Undo does not cover what
         # follows (tried: the engine restores nothing), so the asset is left unsaved; the saved file is the old mesh.
         nanite = editor.get_nanite_settings(mesh)
         if nanite.enabled:
@@ -229,105 +287,124 @@ def generate_lods(mesh, ratios=None, screen_sizes=None, optima=None):
         if editor.get_lod_count(mesh) > 1:
             notes.append(f"The {editor.get_lod_count(mesh) - 1} LODs {mesh.get_name()} had before were replaced.")
             editor.remove_lods(mesh)
-        materials, build = list(mesh.static_materials), editor.get_lod_build_settings(mesh, 0)
-        for lod, level in enumerate(levels, 1):
-            if editor.set_lod_from_static_mesh(mesh, lod, level, 0, True) != lod:
-                raise OptimaError(f"could not set LOD {lod} of {mesh.get_name()}")
-            editor.set_lod_build_settings(mesh, lod, build)  # built like LOD 0: normals, scale, lightmap UVs
-            for section, slot in enumerate(_source_slots(level)):
-                editor.set_lod_material_slot(mesh, slot, lod, section)
+        materials, build, lightmap = list(mesh.static_materials), editor.get_lod_build_settings(mesh, 0), \
+            mesh.get_editor_property(LIGHTMAP)
+        for lod, (level, slots) in enumerate(levels, 1):
+            _put(editor, mesh, lod, level, slots, build)
         mesh.set_editor_property("static_materials", materials)  # drop the slots the levels brought
+        mesh.set_editor_property(LIGHTMAP, lightmap)  # the engine lowers it to the fewest UV channels of any LOD
         editor.set_lod_screen_sizes(mesh, [1.0] + screen_sizes)
+    notes += _stale(mesh, editor)
     counts = ", ".join(str(mesh.get_num_triangles(i)) for i in range(editor.get_lod_count(mesh)))
-    notes.insert(0, f"{mesh.get_name()}: {editor.get_lod_count(mesh)} LODs, triangles {counts}. Save the asset to keep them.")
+    notes.insert(0, f"{mesh.get_name()}: {editor.get_lod_count(mesh)} LODs, triangles {counts}. "
+                    "Save the asset to keep them.")
     for note in notes:
         unreal.log("optima: " + note)
     return notes
 
 
 def reduce_to_new_asset(mesh, ratio=None, optima=None):
-    """Writes an optima reduction of LOD 0 of `mesh` as a new asset next to it, with the same materials."""
+    """Makes `<name>_optima` next to `mesh`: a copy with an optima reduction of LOD 0 as its only LOD.
+
+    The copy keeps the materials, collision, sockets, lightmap and Nanite settings; the original does not change.
+    Returns the new asset, unsaved, and the messages.
+    """
     config = load_settings()
     ratio = ratio or config["reduce_ratio"]
     optima = optima or find_optima(config["executable"])
-    folder = mesh.get_path_name().rsplit("/", 1)[0]
-    with unreal.ScopedSlowTask(3, f"optima: reducing {mesh.get_name()}") as task, _Work() as work:
+    editor = _editor()
+    notes = _check(mesh, editor)
+    with unreal.ScopedSlowTask(4, f"optima: reducing {mesh.get_name()}") as task, _scratch() as work:
         task.make_dialog(True)
-        task.enter_progress_frame(1, "Exporting the mesh")
-        source = _export(mesh, work.disk)
-        task.enter_progress_frame(1, f"Reducing to {ratio}")
-        reduced = os.path.join(work.disk, "reduced.glb")
-        _run([optima, "simplify", source, "-o", reduced, "--ratio", str(ratio)], task)
-        task.enter_progress_frame(1, "Importing")
-        result = _import(reduced, work.assets)
-        editor, slots = _editor(), _source_slots(result)
-        result.set_editor_property("static_materials", list(mesh.static_materials))  # the same slots, in order
-        for section, slot in enumerate(slots):
-            editor.set_lod_material_slot(result, slot, 0, section)
-        editor.set_lod_build_settings(result, 0, editor.get_lod_build_settings(mesh, 0))  # built like the original
-        nanite = editor.get_nanite_settings(result)
-        nanite.enabled = editor.get_nanite_settings(mesh).enabled
-        editor.set_nanite_settings(result, nanite, apply_changes=True)
-        tools = unreal.AssetToolsHelpers.get_asset_tools()
-        path, _ = tools.create_unique_asset_name(f"{folder}/{mesh.get_name()}_optima", "")
-        if not unreal.EditorAssetLibrary.rename_asset(result.get_path_name(), path):
+        [(level, slots)] = _levels(mesh, [ratio], optima, task, *work)
+        task.enter_progress_frame(1, "Making the new asset")
+        folder = mesh.get_path_name().rsplit("/", 1)[0]
+        path, _ = unreal.AssetToolsHelpers.get_asset_tools().create_unique_asset_name(
+            f"{folder}/{mesh.get_name()}_optima", "")
+        result = unreal.EditorAssetLibrary.duplicate_asset(mesh.get_path_name(), path)
+        if not result:
             raise OptimaError(f"could not create {path}")
-    result = unreal.load_asset(path)
-    unreal.log(f"optima: created {path}")
-    return result
+        try:
+            editor.remove_lods(result)
+            editor.set_lod_reduction_settings(result, 0, unreal.MeshReductionSettings())  # optima did the reduction
+            _put(editor, result, 0, level, slots, editor.get_lod_build_settings(mesh, 0))
+            result.set_editor_property("static_materials", list(mesh.static_materials))
+            result.set_editor_property(LIGHTMAP, mesh.get_editor_property(LIGHTMAP))
+            result.set_editor_property("asset_import_data", None)  # it named the original's file; reimport would undo
+        except Exception:
+            unreal.EditorAssetLibrary.delete_asset(path)
+            raise
+    notes += _stale(result, editor)
+    nanite = editor.get_nanite_settings(result).enabled
+    tris = result.get_num_nanite_triangles() if nanite else result.get_num_triangles(0)
+    notes.insert(0, f"Made {path}: {tris} triangles{' under Nanite' if nanite else ''}. Save it to keep it.")
+    for note in notes:
+        unreal.log("optima: " + note)
+    return result, notes
 
 
 def _selected_meshes():
     return [a for a in unreal.EditorUtilityLibrary.get_selected_assets() if isinstance(a, unreal.StaticMesh)]
 
 
-def _report(error):
-    if str(error) == "cancelled":
-        unreal.log_warning("optima: cancelled")
-        return
-    unreal.log_error(f"optima: {error}")
-    unreal.EditorDialog.show_message("optima", str(error), unreal.AppMsgType.OK)
+def _show(text, assets=()):
+    """What a menu entry ends with: the Content Browser on the new assets, and a dialog."""
+    if assets:
+        unreal.EditorAssetLibrary.sync_browser_to_objects(list(assets))
+    unreal.EditorDialog.show_message("optima", text, unreal.AppMsgType.OK)
+
+
+def _menu(action, made=()):
+    """Runs `action` on each selected mesh until one fails or is cancelled; then one dialog with all messages."""
+    notes = []
+    try:
+        for mesh in _selected_meshes():
+            notes += action(mesh)
+    except Exception as e:  # every failure reaches the user, not only the log
+        cancelled = str(e) == "cancelled"
+        (unreal.log_warning if cancelled else unreal.log_error)(f"optima: {e}")
+        notes.append("Cancelled: that mesh was left as it was." if cancelled else f"Error: {e}")
+    if notes:
+        _show("\n\n".join(notes), made)
 
 
 def menu_generate_lods():
-    try:
-        notes = [generate_lods(mesh) for mesh in _selected_meshes()]
-        if any(len(n) > 1 for n in notes):  # Nanite switched off, or LODs replaced: say it, not only in the log
-            unreal.EditorDialog.show_message("optima", "\n\n".join(sum(notes, [])), unreal.AppMsgType.OK)
-    except Exception as e:  # every failure reaches the user, not only the log
-        _report(e)
+    _menu(generate_lods)
 
 
 def menu_reduce():
-    try:
-        created = [reduce_to_new_asset(mesh).get_path_name() for mesh in _selected_meshes()]
-        unreal.EditorAssetLibrary.sync_browser_to_objects(created)
-    except Exception as e:
-        _report(e)
+    made = []
+
+    def reduce(mesh):
+        asset, notes = reduce_to_new_asset(mesh)
+        made.append(asset.get_path_name())
+        return notes
+
+    _menu(reduce, made)
+
+
+def _open(uri):
+    unreal.SystemLibrary.launch_url(uri)
 
 
 def menu_settings():
     path = settings_path()
     if not os.path.isfile(path):
-        os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w") as f:
             f.write(SETTINGS_TEXT)
     unreal.log(f"optima: settings in {path}")
-    unreal.SystemLibrary.launch_url("file://" + path.replace("\\", "/"))
+    _open(pathlib.Path(path).as_uri())
 
 
 def register_menus():
     """Adds Content Browser > right-click a Static Mesh > optima."""
     menus = unreal.ToolMenus.get()
-    menu = menus.extend_menu(MENU)
-    sub = menu.add_sub_menu("optima", "GetAssetActions", "optima", "optima", "Reduce with the optima executable")
-    for name, label, tip, command in (
-            ("GenerateLODs", "Generate LODs", "Replace LOD 1 and up with optima reductions of LOD 0", "menu_generate_lods()"),
-            ("Reduce", "Reduce into new asset", "Write a reduced copy next to this mesh", "menu_reduce()"),
-            ("Settings", "Settings", "Open Config/Optima.ini: executable, ratios, screen sizes", "menu_settings()")):
+    sub = menus.extend_menu(MENU).add_sub_menu("optima", "GetAssetActions", "optima", "optima",
+                                               "Reduce with the optima executable")
+    for name, label, tip, command in ENTRIES:
         entry = unreal.ToolMenuEntry(name=name, type=unreal.MultiBlockType.MENU_ENTRY)
         entry.set_label(label)
         entry.set_tool_tip(tip)
-        entry.set_string_command(unreal.ToolMenuStringCommandType.PYTHON, "", f"import optima_unreal; optima_unreal.{command}")
+        entry.set_string_command(unreal.ToolMenuStringCommandType.PYTHON, "", command)
         sub.add_menu_entry("optima", entry)
     menus.refresh_all_widgets()
