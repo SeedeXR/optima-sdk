@@ -157,7 +157,6 @@ def _import(path, folder):
     pipeline = unreal.InterchangeGenericAssetsPipeline()
     pipeline.material_pipeline.import_materials = False
     pipeline.mesh_pipeline.build_nanite = False
-    pipeline.common_meshes_properties.recompute_normals = False  # keep the normals optima wrote
     stack = unreal.InterchangePipelineStackOverride()  # a bare pipeline in options is ignored
     stack.add_pipeline(pipeline)
     task.options = stack
@@ -216,25 +215,26 @@ def generate_lods(mesh, ratios=None, screen_sizes=None, optima=None):
                 raise OptimaError("cancelled")
             levels.append(_import(f"{prefix}_lod{i}.glb", work.assets))
         task.enter_progress_frame(1, "Setting the LODs")
-        # Nothing has changed until here, so an error or Cancel leaves the mesh as it was.
-        with unreal.ScopedEditorTransaction(f"optima: LODs for {mesh.get_name()}"):
-            nanite = editor.get_nanite_settings(mesh)
-            if nanite.enabled:
-                nanite.enabled = False
-                editor.set_nanite_settings(mesh, nanite, apply_changes=False)
-                notes.append(f"Nanite was on for {mesh.get_name()}. Nanite ignores LODs, so optima switched it off "
-                             "for this mesh. Switch it on again in the Static Mesh editor to use Nanite instead.")
-            if editor.get_lod_count(mesh) > 1:
-                notes.append(f"The {editor.get_lod_count(mesh) - 1} LODs {mesh.get_name()} had before were replaced.")
-                editor.remove_lods(mesh)
-            materials = list(mesh.static_materials)
-            for lod, level in enumerate(levels, 1):
-                if editor.set_lod_from_static_mesh(mesh, lod, level, 0, True) != lod:
-                    raise OptimaError(f"could not set LOD {lod} of {mesh.get_name()}")
-                for section in range(level.get_num_sections(0)):
-                    editor.set_lod_material_slot(mesh, _slot_of(level, section), lod, section)
-            mesh.set_editor_property("static_materials", materials)  # drop the slots the levels brought
-            editor.set_lod_screen_sizes(mesh, [1.0] + screen_sizes)
+        # Nothing has changed until here, so an error or Cancel leaves the mesh as it was. Undo does not cover what
+        # follows (tried: the engine restores nothing), so the asset is left unsaved; the saved file is the old mesh.
+        nanite = editor.get_nanite_settings(mesh)
+        if nanite.enabled:
+            nanite.enabled = False
+            editor.set_nanite_settings(mesh, nanite, apply_changes=False)
+            notes.append(f"Nanite was on for {mesh.get_name()}. Nanite ignores LODs, so optima switched it off "
+                         "for this mesh. Switch it on again in the Static Mesh editor to use Nanite instead.")
+        if editor.get_lod_count(mesh) > 1:
+            notes.append(f"The {editor.get_lod_count(mesh) - 1} LODs {mesh.get_name()} had before were replaced.")
+            editor.remove_lods(mesh)
+        materials, build = list(mesh.static_materials), editor.get_lod_build_settings(mesh, 0)
+        for lod, level in enumerate(levels, 1):
+            if editor.set_lod_from_static_mesh(mesh, lod, level, 0, True) != lod:
+                raise OptimaError(f"could not set LOD {lod} of {mesh.get_name()}")
+            editor.set_lod_build_settings(mesh, lod, build)  # built like LOD 0: normals, scale, lightmap UVs
+            for section in range(level.get_num_sections(0)):
+                editor.set_lod_material_slot(mesh, _slot_of(level, section), lod, section)
+        mesh.set_editor_property("static_materials", materials)  # drop the slots the levels brought
+        editor.set_lod_screen_sizes(mesh, [1.0] + screen_sizes)
     counts = ", ".join(str(mesh.get_num_triangles(i)) for i in range(editor.get_lod_count(mesh)))
     notes.insert(0, f"{mesh.get_name()}: {editor.get_lod_count(mesh)} LODs, triangles {counts}. Save the asset to keep them.")
     for note in notes:
@@ -260,6 +260,7 @@ def reduce_to_new_asset(mesh, ratio=None, optima=None):
         slots = [_slot_of(result, s) for s in range(len(result.static_materials))]
         result.set_editor_property("static_materials", [mesh.static_materials[k] for k in slots])
         editor = _editor()
+        editor.set_lod_build_settings(result, 0, editor.get_lod_build_settings(mesh, 0))  # built like the original
         nanite = editor.get_nanite_settings(result)
         nanite.enabled = editor.get_nanite_settings(mesh).enabled
         editor.set_nanite_settings(result, nanite, apply_changes=True)

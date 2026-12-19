@@ -39,10 +39,10 @@ def steps():
         yield
     yield from frames(120)
 
-    menus = unreal.ToolMenus.get()
-    t.check("Content Browser Static Mesh menu registered", menus.is_menu_registered(ou.MENU))
-    sub = menus.find_menu(ou.MENU + ".optima")
-    t.check("optima sub-menu in it", sub is not None and str(sub.menu_name) == ou.MENU + ".optima", sub)
+    # The Content Browser registers its asset menus at the first right-click and merges the extensions made under
+    # its names, ContentBrowser.AssetContextMenu.<class>. Python cannot right-click, so this checks the extension.
+    sub = unreal.ToolMenus.get().find_menu(ou.MENU + ".optima")
+    t.check("optima sub-menu under the Static Mesh menu", sub is not None, sub)
 
     mesh = t.import_test_mesh("ball_editor")
     unreal.EditorAssetLibrary.sync_browser_to_objects([mesh.get_path_name()])  # select it in the Content Browser
@@ -77,6 +77,7 @@ def steps():
 
 
 def run():
+    unreal.EditorPythonScripting.set_keep_python_script_alive(True)  # else the editor quits when this file ends
     gen = steps()
 
     def tick(_):

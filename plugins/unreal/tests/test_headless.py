@@ -42,7 +42,7 @@ def test_generate_lods():
     t.check("screen sizes", all(abs(a - b) < 1e-3 for a, b in zip(sizes, (1.0, 0.7, 0.5, 0.3))), sizes)
     t.check("material slots kept", t.slots(mesh) == before, f"{t.slots(mesh)} vs {before}")
     t.check("Nanite off and said so", not editor.get_nanite_settings(mesh).enabled and any("Nanite" in n for n in notes))
-    for lod in range(1, len(counts)):
+    for lod in range(len(counts)):  # LOD 0 too: the test mesh itself must be right
         t.check_like(f"LOD {lod}", mesh, lod, mesh)
     again = ou.generate_lods(mesh, ratios=[0.3, 0.1], screen_sizes=[0.5, 0.2])
     t.check("second run replaces the LODs", editor.get_lod_count(mesh) == 3 and any("replaced" in n for n in again),
@@ -84,6 +84,13 @@ def test_missing_executable():
         except ou.OptimaError as e:
             t.check("OPTIMA pointing nowhere is an error", missing in str(e) and "OPTIMA" in str(e), e)
         t.check("mesh unchanged after the error", editor.get_lod_count(mesh) == 1)
+        selected = ou._selected_meshes
+        ou._selected_meshes = lambda: [mesh]  # a commandlet has no Content Browser selection
+        try:
+            ou.menu_generate_lods()  # logs the error and shows it in a dialog, which -unattended answers
+            t.check("menu entry reports the error, raises nothing", editor.get_lod_count(mesh) == 1)
+        finally:
+            ou._selected_meshes = selected
 
         del os.environ["OPTIMA"]
         os.environ["PATH"] = ""
@@ -93,6 +100,14 @@ def test_missing_executable():
             t.check("no optima anywhere is an error", False, "no error")
         except ou.OptimaError as e:
             t.check("no optima anywhere is an error", "not found on PATH" in str(e) and "Optima.ini" in str(e), e)
+
+        with open(ini, "w") as f:
+            f.write("[optima]\nlod_ratios = 0.4, 0.2\nlod_screen_sizes = 0.6\n")
+        try:
+            ou.load_settings()
+            t.check("settings are checked", False, "no error")
+        except ou.OptimaError as e:
+            t.check("settings are checked", "one lod_screen_sizes value" in str(e), e)
 
         with open(ini, "w") as f:
             f.write(ou.SETTINGS_TEXT.replace("executable =", f"executable = {missing}"))

@@ -49,9 +49,9 @@ def write_test_obj(path, rings=48, segments=96):
             a, b, c, d = at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)
             part = faces["Top" if i < rings // 2 else "Bottom"]
             if i > 0:
-                part.append((a, b, d))
+                part.append((a, d, b))  # counter-clockwise seen from outside, as OBJ wants
             if i < rings - 1:
-                part.append((b, c, d))
+                part.append((b, d, c))
     base = os.path.splitext(path)[0]
     with open(base + ".mtl", "w") as f:
         f.write("newmtl Top\nKd 0.8 0.15 0.1\nnewmtl Bottom\nKd 0.1 0.3 0.8\n")
@@ -60,6 +60,7 @@ def write_test_obj(path, rings=48, segments=96):
         f.writelines(f"v {x:.5f} {y:.5f} {z:.5f}\n" for x, y, z in v)
         f.writelines(f"vt {s:.5f} {t:.5f}\n" for s, t in vt)
         f.writelines(f"vn {x:.5f} {y:.5f} {z:.5f}\n" for x, y, z in vn)
+        f.write("s 1\n")  # smooth: the importer computes normals and makes a hard edge wherever this is missing
         for name, part in faces.items():
             f.write(f"usemtl {name}\n")
             f.writelines("f " + " ".join(f"{k}/{k}/{k}" for k in t) + "\n" for t in part)
@@ -77,30 +78,37 @@ def import_test_mesh(name):
 
 
 def sections(mesh, lod):
-    """For each section of a LOD: (slot, centre, UV box, share of normals that point outward)."""
+    """For each section of a LOD: (slot, centre, UV box, share of normals that point outward, share of triangles
+    that face the way their normals do)."""
     editor, result = optima_unreal._editor(), []
     for s in range(mesh.get_num_sections(lod)):
-        verts, _, normals, uvs, _ = unreal.ProceduralMeshLibrary.get_section_from_static_mesh(mesh, lod, s)
+        verts, tris, normals, uvs, _ = unreal.ProceduralMeshLibrary.get_section_from_static_mesh(mesh, lod, s)
         centre = [sum(getattr(p, a) for p in verts) / len(verts) for a in "xyz"]
         box = (min(u.x for u in uvs), min(u.y for u in uvs), max(u.x for u in uvs), max(u.y for u in uvs))
-        outward = sum(1 for p, n in zip(verts, normals) if p.x * n.x + p.y * n.y + p.z * n.z > 0.7 * math.sqrt(
-            p.x * p.x + p.y * p.y + p.z * p.z)) / len(verts)
-        result.append((editor.get_lod_material_slot(mesh, lod, s), centre, box, outward))
+        dot = lambda p, q: p.x * q.x + p.y * q.y + p.z * q.z
+        outward = sum(1 for p, n in zip(verts, normals) if dot(p, n) > 0) / len(verts)  # the bumps tilt them a lot
+        facing = 0
+        for i in range(0, len(tris), 3):
+            a, b, c = (verts[k] for k in tris[i:i + 3])
+            facing += dot((b - a).cross(c - a), normals[tris[i]]) < 0  # left-handed: this cross points backward
+        result.append((editor.get_lod_material_slot(mesh, lod, s), centre, box, outward, facing / (len(tris) // 3)))
     return result
 
 
 def check_like(name, mesh, lod, reference, reference_lod=0, size=108.0):
-    """Every slot of the LOD covers the same part of the surface, with the same UVs and outward normals."""
-    ref = {slot: (c, b) for slot, c, b, _ in sections(reference, reference_lod)}
+    """Every slot of the LOD covers the same part of the surface, with the same UVs, outward normals and triangles
+    that face the way of their normals (else the renderer culls the front and shows the back)."""
+    ref = {slot: (c, b) for slot, c, b, *_ in sections(reference, reference_lod)}
     got = sections(mesh, lod)
     check(f"{name}: slots of the sections", sorted(s for s, *_ in got) == sorted(ref), f"{[s for s, *_ in got]} vs {sorted(ref)}")
-    for slot, centre, box, outward in got:
+    for slot, centre, box, outward, facing in got:
         if slot not in ref:
             continue
         c, b = ref[slot]
         check(f"{name}: slot {slot} in place", math.dist(centre, c) < 0.05 * size, f"centre {centre} vs {c}")
         check(f"{name}: slot {slot} UVs", max(abs(x - y) for x, y in zip(box, b)) < 0.03, f"UV box {box} vs {b}")
         check(f"{name}: slot {slot} normals", outward > 0.99, f"{outward:.3f} of the normals point outward")
+        check(f"{name}: slot {slot} winding", facing > 0.99, f"{facing:.3f} of the triangles face their normals")
 
 
 def slots(mesh):
