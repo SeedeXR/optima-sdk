@@ -11,8 +11,7 @@ Contents: [Install](#install) · [Use](#use) · [Settings](#settings) · [Nanite
 ## When to use it
 
 Nanite creates its own levels of detail from the imported mesh. optima is useful when Nanite is off or
-unavailable (mobile, VR, some translucent materials), when the source mesh is too heavy for the
-repository, or when you need collision and distance proxies.
+unavailable: mobile, VR, some translucent materials.
 
 ## Install
 
@@ -22,8 +21,8 @@ repository, or when you need collision and distance proxies.
 2. Open the project. A plugin in the project folder is on by default. A plugin in the engine folder is
    off: turn on **optima** in **Edit > Plugins** and restart.
 
-The plugin turns on what it needs: **Python Editor Script Plugin**, **Editor Scripting Utilities** and
-**glTF Exporter**. All three come with the engine.
+The plugin turns on what it needs: **Python Editor Script Plugin**, **Editor Scripting Utilities**,
+**glTF Exporter** and **Interchange**. All of them come with the engine.
 
 ## Use
 
@@ -31,20 +30,29 @@ Right-click one or more Static Mesh assets in the Content Browser and open **opt
 
 | Entry | What it does |
 |---|---|
-| **Generate LODs** | Makes LOD 1, 2 and 3 from LOD 0, with 50%, 25% and 10% of its triangles, and sets their screen sizes. LOD 0 stays as it is. LODs the mesh had before are replaced. Save the asset to keep the result. |
-| **Reduce into new asset** | Writes `<Name>_optima` next to the mesh, with 25% of its triangles. It has the same material slots, materials and Nanite setting. The original is not changed. |
+| **Generate LODs** | Makes LOD 1, 2 and 3 from LOD 0, with 50%, 25% and 10% of the triangles LOD 0 renders, and sets their screen sizes. LOD 0 stays as it is. LODs the mesh had before are replaced. |
+| **Reduce into new asset** | Makes `<Name>_optima` next to the mesh: a copy with 25% of the triangles as its only LOD. The copy keeps the material slots, materials, collision, sockets, lightmap settings and Nanite setting. It has no source file, so **Reimport** does not apply to it. The original is not changed. |
 | **Settings** | Opens `Config/Optima.ini` of the project. The first time, it writes the file with the defaults. |
 
-A progress window shows each step. **Cancel** stops optima, and the mesh stays as it was. Errors appear
-in a dialog and in the Output Log, with lines that start with `optima:`. **Edit > Undo** does not undo
-Generate LODs. The asset is left unsaved, so closing it without saving keeps the old mesh.
+Both leave the asset unsaved: save it to keep the result, or close without saving to drop it.
+**Edit > Undo** does not undo them. A progress window shows each step. **Cancel** stops the mesh being
+worked on, which stays as it was; meshes finished before it keep their result. At the end a dialog lists
+what was done, and the error if there was one. The Output Log has the same lines, starting with
+`optima:`.
+
+Only assets in the project's Content folder (`/Game`) can be changed. For an engine or plugin asset,
+copy it into the project first.
 
 How it works: the plugin exports the full source mesh as glTF, also when Nanite is on. Each material
 slot becomes its own glTF material. optima reduces the file, and the plugin imports the result without
 materials. Then it puts each section back in the slot it came from. Each LOD gets the build settings of
-LOD 0, so normals, scale and lightmap UVs are made the same way. A new asset gets those of the original.
-UVs and normals come through; optima also keeps a second UV set and vertex colours (not tested in
-Unreal).
+LOD 0, so normals, scale and lightmap UVs are made the same way; a new asset gets those of the
+original. If LOD 0 has a **Percent Triangles** below 100%, the ratios count from what it renders.
+
+What comes through: positions, normals, UV channels 0 and 1, and vertex colours (not tested in
+Unreal). UV channels 2 and up are left out, and the dialog says so. Lightmap UVs that Unreal generates
+are generated again for every LOD. Lightmap UVs made by hand in channel 2 or up cannot be kept, so the
+plugin refuses such a mesh: turn on **Generate Lightmap UVs**, or move them to channel 1.
 
 Result for the test mesh of [`plugins/unreal/tests`](../plugins/unreal/tests), a bumpy ball of 9,024
 triangles with two material slots, each section showing the other's slot: LODs of 9,024, 4,512, 2,256 and 902 triangles. In every LOD each
@@ -57,8 +65,9 @@ From Python, for example in a script or the Output Log:
 ```python
 import unreal, optima_unreal
 mesh = unreal.load_asset("/Game/Props/Statue")
-optima_unreal.generate_lods(mesh, ratios=[0.5, 0.2], screen_sizes=[0.6, 0.3])
-optima_unreal.reduce_to_new_asset(mesh, ratio=0.1)
+notes = optima_unreal.generate_lods(mesh, ratios=[0.5, 0.2], screen_sizes=[0.6, 0.3])
+asset, notes = optima_unreal.reduce_to_new_asset(mesh, ratio=0.1)
+unreal.EditorAssetLibrary.save_loaded_asset(asset)
 ```
 
 This works in a commandlet too, so a build machine can run it:
@@ -72,7 +81,7 @@ look for it in the log.
 
 ## Settings
 
-`<Project>/Config/Optima.ini`:
+Each project has its own settings file, `<Project>/Config/Optima.ini`:
 
 ```ini
 [optima]
@@ -96,8 +105,11 @@ The plugin looks for the executable in this order:
 3. `optima` on the `PATH`.
 4. `/usr/local/bin`, `/opt/homebrew/bin`, `~/.local/bin`, `C:\optima\bin` and `C:\Program Files\optima\bin`.
 
-On macOS an editor started from the Dock or Finder has a short `PATH`. Install optima in
-`/usr/local/bin`, as [the installation guide](installation.md) does, or set `executable`.
+The file belongs to the project, so a path in `executable` is committed with it and is the same for
+everyone. For a path on one machine only, set the `OPTIMA` environment variable. On macOS an editor
+started from the Dock or Finder has a short `PATH`: install optima in `/usr/local/bin`, as
+[the installation guide](installation.md) does, or use `OPTIMA`. On Windows a path without `.exe` works
+too.
 
 The default screen sizes keep the triangles about as dense on screen as in LOD 0. The area on screen
 goes with the square of the screen size, so a LOD with a quarter of the triangles fits half the size:
@@ -117,7 +129,10 @@ turn on **Enable Nanite Support** in its Nanite settings. The LODs stay in the a
 |---|---|
 | `optima not found on PATH or in ...` | Install optima, or set `executable` in `Optima.ini` or the `OPTIMA` environment variable. |
 | `optima not found at <path>, the path given by ...` | That path is wrong. Fix it or remove it. |
-| `optima lod failed: ...` | optima could not read or reduce the mesh. Run the command from the log by hand to see why. |
+| `optima lod failed: ...` | optima could not read or reduce the mesh. Run the command from the log by hand to see why. Both entries run `optima lod`. |
+| `... is not in the Content folder of the project` | Engine and plugin assets are not changed. Copy the asset into the project. |
+| `... has its lightmap UVs in UV channel 2` | optima keeps UV channels 0 and 1. Turn on **Generate Lightmap UVs** for LOD 0, or move the lightmap UVs to channel 1. |
+| `... has Nanite off but got Nanite data from Unreal's derived data cache` | The cache returned the Nanite build of the same geometry from an earlier session, so only the coarse fallback renders. Clear the local derived data cache and run optima again. |
 | No **optima** entry in the menu | Check **Edit > Plugins**: optima and Python Editor Script Plugin must be on. The Output Log shows `optima: could not add the menu` if the start failed. |
 | The triangle count in the editor is lower than what optima wrote | Nanite is on, and the editor shows its fallback mesh. |
 | glTF models are 100 times larger than OBJ models | glTF is in metres and Unreal in centimetres, so the glTF importer converts. The plugin exports and imports glTF, so its results keep the size. OBJ has no unit: scale it on import. |
@@ -134,12 +149,13 @@ plugins/unreal/tests/run.sh --headless    # headless only
 ```
 
 The script makes a project in `build-plugin/ue-test/OptimaTest` and copies the plugin into its
-`Plugins` folder, as a user installs it.
+`Plugins` folder, as a user installs it. The editor runs with a derived data cache of its own
+(`-ddc=Warm`, kept between runs), so the results do not depend on what other projects cached.
 
 | Test | What it checks |
 |---|---|
-| `test_headless.py`, under `UnrealEditor-Cmd -run=pythonscript -nullrhi` | The plugin is loaded from the project and its menu is registered. Generate LODs: 4 LODs, fewer triangles in each, the ratios and screen sizes, the material slots, and for every slot of every LOD its place on the surface, its UVs, its normals and the way its triangles face. A second run replaces the LODs. Reduce into new asset: the ratio, the slots and materials, the same checks of the surface, and the original unchanged and unsaved. Errors when the executable is missing, and `OPTIMA` winning over the file. |
-| `test_editor.py`, with the editor window | The optima menu is registered under the Static Mesh menu of the Content Browser. Generate LODs, run as the menu runs it, on the asset selected in the Content Browser. Two screenshots of LOD 0 to 3 side by side, with their materials and as wireframe. |
+| `test_headless.py`, under `UnrealEditor-Cmd -run=pythonscript -nullrhi` | The plugin is loaded from the project and its menu is registered; each menu entry's own Python runs. Generate LODs: 4 LODs, fewer triangles in each, the ratios and screen sizes, the material slots, the build settings of LOD 0 in every LOD, and for every slot of every LOD its place on the surface, its UVs, its normals and the way its triangles face. A second run replaces the LODs. Ratios when LOD 0 renders 50%. A generated lightmap channel 2 is kept, one made by hand is refused. Reduce into new asset: the triangles that render, with and without Nanite, the slots, materials, build settings, collision, socket and lightmap resolution, no source file, unsaved, and the original unchanged. Saved assets name no scratch file. A failure leaves the mesh as it was. Engine assets are refused. Cancel stops optima and keeps what was done. Settings writes the defaults. Errors when the executable is missing, and `OPTIMA` winning over the file. |
+| `test_editor.py`, with the editor window | The optima menu is registered under the Static Mesh menu of the Content Browser. Generate LODs, run as its menu entry runs it, on the asset selected in the Content Browser. Two screenshots of LOD 0 to 3 side by side, with their materials and as wireframe. |
 
 The script prints each check and ends with `headless: OK` and `editor window: OK`. It exits with 1 if a
 check fails. The Content Browser builds its menus only at the first right-click, and Python cannot
