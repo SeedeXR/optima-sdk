@@ -1,7 +1,12 @@
 # optima with Unreal Engine
 
-Tested with Unreal Engine 5.9 on macOS. The script uses Unreal's Python interface only; on Windows and
-Linux just the paths differ. [Install optima](installation.md) first.
+The optima plugin adds an **optima** menu to Static Mesh assets in the Content Browser. It makes LODs
+and reduced copies with the optima executable. It is written in Python, so it loads without compiling.
+Tested with Unreal Engine 5.9 on macOS; on Windows and Linux only the paths differ (not verified).
+[Install optima](installation.md) first.
+
+Contents: [Install](#install) · [Use](#use) · [Settings](#settings) · [Nanite](#nanite)
+· [Troubleshooting](#troubleshooting) · [Tests](#run-the-tests) · [Normal maps](#low-poly-model-with-a-normal-map)
 
 ## When to use it
 
@@ -9,39 +14,139 @@ Nanite creates its own levels of detail from the imported mesh. optima is useful
 unavailable (mobile, VR, some translucent materials), when the source mesh is too heavy for the
 repository, or when you need collision and distance proxies.
 
-## Static mesh with LODs
+## Install
 
-1. **Edit > Plugins**: enable **Python Editor Script Plugin** and restart the editor.
-2. Open **Window > Output Log**, switch the input from `Cmd` to `Python`, and run:
+1. Copy the folder [`plugins/unreal/Optima`](../plugins/unreal/Optima) into the `Plugins` folder of
+   your project, `<Project>/Plugins/Optima`. For all projects, copy it to
+   `<Engine>/Engine/Plugins/Marketplace/Optima` instead.
+2. Open the project. A plugin in the project folder is on by default. A plugin in the engine folder is
+   off: turn on **optima** in **Edit > Plugins** and restart.
+
+The plugin turns on what it needs: **Python Editor Script Plugin**, **Editor Scripting Utilities** and
+**glTF Exporter**. All three come with the engine.
+
+## Use
+
+Right-click one or more Static Mesh assets in the Content Browser and open **optima**.
+
+| Entry | What it does |
+|---|---|
+| **Generate LODs** | Makes LOD 1, 2 and 3 from LOD 0, with 50%, 25% and 10% of its triangles, and sets their screen sizes. LOD 0 stays as it is. LODs the mesh had before are replaced. Save the asset to keep the result. |
+| **Reduce into new asset** | Writes `<Name>_optima` next to the mesh, with 25% of its triangles. It has the same material slots, materials and Nanite setting. The original is not changed. |
+| **Settings** | Opens `Config/Optima.ini` of the project. The first time, it writes the file with the defaults. |
+
+A progress window shows each step. **Cancel** stops optima, and the mesh stays as it was. Errors appear
+in a dialog and in the Output Log, with lines that start with `optima:`. **Edit > Undo** does not undo
+Generate LODs. The asset is left unsaved, so closing it without saving keeps the old mesh.
+
+How it works: the plugin exports the full source mesh as glTF, also when Nanite is on. Each material
+slot becomes its own glTF material. optima reduces the file, and the plugin imports the result without
+materials. Then it puts each section back in the slot it came from. Each LOD gets the build settings of
+LOD 0, so normals, scale and lightmap UVs are made the same way. A new asset gets those of the original.
+UVs and normals come through; optima also keeps a second UV set and vertex colours (not tested in
+Unreal).
+
+Result for the test mesh of [`plugins/unreal/tests`](../plugins/unreal/tests), a bumpy ball of 9,024
+triangles with two material slots: LODs of 9,024, 4,512, 2,256 and 902 triangles. In every LOD each
+slot covers the same part of the surface as in LOD 0, with the same UV range. All normals point
+outward, and all triangles face the way of their normals. In the editor the four LODs look the same
+except for the density of their triangles.
+
+From Python, for example in a script or the Output Log:
 
 ```python
-import sys; sys.path.append(r"C:\optima-sdk\examples\unreal")
-import optima_lods
-optima_lods.import_with_lods(r"C:\art\statue.glb", "/Game/Statues", optima=r"C:\optima\bin\optima.exe")
+import unreal, optima_unreal
+mesh = unreal.load_asset("/Game/Props/Statue")
+optima_unreal.generate_lods(mesh, ratios=[0.5, 0.2], screen_sizes=[0.6, 0.3])
+optima_unreal.reduce_to_new_asset(mesh, ratio=0.1)
 ```
 
-On macOS and Linux:
-
-```python
-import sys; sys.path.append("/home/me/optima-sdk/examples/unreal")
-import optima_lods
-optima_lods.import_with_lods("/home/me/art/statue.glb", "/Game/Statues", optima="/usr/local/bin/optima")
-```
-
-The script imports the original as LOD 0, makes one reduction per ratio, sets them as LOD 1 to 3,
-switches Nanite off for this mesh and saves it. Pass `ratios=(0.3, 0.1)` for other levels. OBJ and GLB
-are supported. The file must contain one mesh: join separate parts before exporting, because optima
-merges them. Materials are matched by name. Measured result for a 15,744-triangle mesh: LODs of 15,744, 7,871, 3,935 and 1,574
-triangles.
-
-On a build machine:
+This works in a commandlet too, so a build machine can run it:
 
 ```bash
-UnrealEditor-Cmd Project.uproject -ExecutePythonScript="/path/to/job.py" -nullrhi -unattended
+UnrealEditor-Cmd Project.uproject -run=pythonscript -script=/path/to/job.py -nullrhi -unattended
 ```
 
-End the job with `unreal.SystemLibrary.quit_editor()`. `-run=pythonscript` does not work here: that mode
-has no editor subsystems.
+The exit code of the commandlet does not show Python errors. Print a marker at the end of the job and
+look for it in the log.
+
+## Settings
+
+`<Project>/Config/Optima.ini`:
+
+```ini
+[optima]
+executable =
+lod_ratios = 0.5, 0.25, 0.1
+lod_screen_sizes = 0.7, 0.5, 0.3
+reduce_ratio = 0.25
+```
+
+| Key | Meaning |
+|---|---|
+| `executable` | Path of the optima executable. Empty: found automatically, see below. |
+| `lod_ratios` | Share of the triangles of LOD 0 in LOD 1, LOD 2 and so on. One LOD for each value. |
+| `lod_screen_sizes` | Screen size at which each of those LODs takes over, one for each ratio. LOD 0 starts at 1.0. |
+| `reduce_ratio` | Share of the triangles that **Reduce into new asset** keeps. |
+
+The plugin looks for the executable in this order:
+
+1. The `OPTIMA` environment variable. It wins over the file.
+2. `executable` in `Optima.ini`.
+3. `optima` on the `PATH`.
+4. `/usr/local/bin`, `/opt/homebrew/bin`, `~/.local/bin`, `C:\optima\bin` and `C:\Program Files\optima\bin`.
+
+On macOS an editor started from the Dock or Finder has a short `PATH`. Install optima in
+`/usr/local/bin`, as [the installation guide](installation.md) does, or set `executable`.
+
+The default screen sizes keep the triangles about as dense on screen as in LOD 0. The area on screen
+goes with the square of the screen size, so a LOD with a quarter of the triangles fits half the size:
+the square roots of 0.5, 0.25 and 0.1 are 0.71, 0.5 and 0.32.
+
+## Nanite
+
+Unreal turns on Nanite for imported meshes, and Nanite ignores LODs. **Generate LODs** therefore turns
+Nanite off for that mesh. It says so in a dialog and in the log. To use Nanite again, open the mesh and
+turn on **Enable Nanite Support** in its Nanite settings. The LODs stay in the asset, unused.
+
+**Reduce into new asset** keeps the Nanite setting of the original.
+
+## Troubleshooting
+
+| Message or symptom | What to do |
+|---|---|
+| `optima not found on PATH or in ...` | Install optima, or set `executable` in `Optima.ini` or the `OPTIMA` environment variable. |
+| `optima not found at <path>, the path given by ...` | That path is wrong. Fix it or remove it. |
+| `optima lod failed: ...` | optima could not read or reduce the mesh. Run the command from the log by hand to see why. |
+| No **optima** entry in the menu | Check **Edit > Plugins**: optima and Python Editor Script Plugin must be on. The Output Log shows `optima: could not add the menu` if the start failed. |
+| The triangle count in the editor is lower than what optima wrote | Nanite is on, and the editor shows its fallback mesh. |
+| glTF models are 100 times larger than OBJ models | glTF is in metres and Unreal in centimetres, so the glTF importer converts. The plugin exports and imports glTF, so its results keep the size. OBJ has no unit: scale it on import. |
+
+## Run the tests
+
+The tests run in the real editor. They need Unreal Engine 5.9 and an optima executable. `UE_ROOT` is
+the folder of the engine, the one that holds `Engine/`:
+
+```bash
+export UE_ROOT=/path/to/UE_5.9 OPTIMA=/path/to/optima
+plugins/unreal/tests/run.sh               # headless, then with the window
+plugins/unreal/tests/run.sh --headless    # headless only
+```
+
+The script makes a project in `build-plugin/ue-test/OptimaTest` and copies the plugin into its
+`Plugins` folder, as a user installs it.
+
+| Test | What it checks |
+|---|---|
+| `test_headless.py`, under `UnrealEditor-Cmd -run=pythonscript -nullrhi` | The plugin is loaded from the project and its menu is registered. Generate LODs: 4 LODs, fewer triangles in each, the ratios and screen sizes, the material slots, and for every slot of every LOD its place on the surface, its UVs, its normals and the way its triangles face. A second run replaces the LODs. Reduce into new asset: the ratio, the slots and materials, the same checks of the surface, and the original unchanged and unsaved. Errors when the executable is missing, and `OPTIMA` winning over the file. |
+| `test_editor.py`, with the editor window | The optima menu is registered under the Static Mesh menu of the Content Browser. Generate LODs, run as the menu runs it, on the asset selected in the Content Browser. Two screenshots of LOD 0 to 3 side by side, with their materials and as wireframe. |
+
+The script prints each check and ends with `headless: OK` and `editor window: OK`. It exits with 1 if a
+check fails. The Content Browser builds its menus only at the first right-click, and Python cannot
+right-click, so the window test checks the optima menu under the name the Content Browser uses,
+`ContentBrowser.AssetContextMenu.StaticMesh`. The logs and screenshots are in `build-plugin/ue-test`. The first start with the window
+compiles shaders and can take long; `UE_TIMEOUT` sets the limit in seconds (default 3600). On macOS the
+window needs the Metal Toolchain of Xcode: `xcodebuild -downloadComponent MetalToolchain`.
 
 ## Low-poly model with a normal map
 
@@ -66,12 +171,3 @@ white. Import the map with **Compression Settings** **Grayscale** or **Displacem
 `(value - 0.5) * 2 * scale` as the displacement along the normal. With `--displacement height.exr` the map holds the
 distances themselves, in centimetres if the model is in centimetres: Unreal imports it as HDR, and the value is the
 displacement.
-
-## Good to know
-
-| Observation | Explanation |
-|---|---|
-| glTF models are 100 times larger than OBJ models | glTF is in metres and Unreal in centimetres, so the glTF importer converts. OBJ has no unit: scale it on import |
-| The triangle count in the editor is lower than what optima wrote | Nanite is on and the editor shows its fallback mesh |
-| `'NoneType' object has no attribute 'set_nanite_settings'` | The script ran with `-run=pythonscript`; see above |
-| `No module named optima_lods` | The path in `sys.path.append` must be the folder that contains the script |

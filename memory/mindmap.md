@@ -56,7 +56,7 @@ mindmap
 | Benchmarks | `benches/bench_main.cpp`, logs in `docs/results/` |
 | Evidence and the scripts behind it | `docs/verification.md`, `docs/results/` |
 | User guides | `docs/installation.md`, `docs/blender.md`, `docs/unity.md`, `docs/unreal.md` |
-| Tool integrations | `examples/`; the Blender extension in `plugins/blender/`, the Unity package in `plugins/unity/` (tests: `plugins/*/tests/run.sh`) |
+| Tool integrations | `examples/`; the Blender extension in `plugins/blender/`, the Unity package in `plugins/unity/`, the Unreal plugin in `plugins/unreal/` (tests: `plugins/*/tests/run.sh`) |
 | Agent and project notes | `memory/` |
 | Generated knowledge graph | `graphify-out/` (only `GRAPH_REPORT.md` is committed) |
 
