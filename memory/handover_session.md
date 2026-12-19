@@ -32,14 +32,20 @@ the openings themselves (rims where lines of sight graze the model; each triangl
 billboard clouds draw a closed part whole only on planes with a tenth of it, drop sides that show nothing, and choose
 their tolerance (loosest within 15% of the least flattening; planes through the middle of their triangles); crossed
 billboards got a quad facing down. Measure clouds one-sided (`ONESIDED=1` with the research session's `cmp.py`).
+Then `buildClusterLod` (`src/clusters.cpp`): groups of 8 clusters by their own middles, outer border locked, reduced
+in parallel with `SimplifySettings::noFolds`, clusters in 8 failed groups retire with their positions frozen; the test
+checks every cut for cracks and double drawing on six models, and each safeguard was checked by removing it.
+`Mesh::append` was quadratic (exact reserve). R7: `proofs/Optima/Rounding/Proofs.lean` bounds `Quadric::error` in
+`double` (standard model, 35 audited theorems); `math.h` refuses excess precision. Reduction in parts and `noFolds`,
+and distributed runs, were measured or decided and closed.
 
 **Owner, 2026-12-19:** both sessions are autonomous; do not ask. Never publish, delete or retag releases (their legal
 and provenance review is the owner's). `build-work/` was cleared twice by something outside this work: rebuild with
 `build-work/rebuild.sh` after restoring the scripts from the session record; run long jobs under `nohup caffeinate -i`,
 as the Mac sleeps.
 
-**Open.** In `todo.md`: cluster LOD (no engine reads one), distributed runs, R7; V9, V10 and D6 need other machines or
-the owner.
+**Open.** In `todo.md`: V9, V10 and D6 need other machines or the owner. Smaller notes kept there: no file format for
+the cluster hierarchy; its grouping is by position, not by shared edges; rounding of building quadrics and the solve.
 
 ---
 
