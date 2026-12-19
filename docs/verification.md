@@ -82,12 +82,13 @@ The Lean code is split into two Lake packages: `core/` holds the executable kern
 that is compiled to C and linked into the library and has **no Lean dependencies**;
 `proofs/` holds the proofs about it and requires it locally.
 
-| Module | Audited theorems (30 total) |
+| Module | Audited theorems (35 total) |
 |---|---|
 | `Optima.Core.Heap` / `Optima.Heap.Proofs` (compiled kernel) | `createExport_isHeap`, `sizeExport_eq`, `pushExport_spec`, `popExport_spec`, `IsHeap.root_min`, `siftUpCount_fst`, `siftDownCount_fst`, `pushEntry_eq_count`, `popEntry_eq_count`, `pushEntry_swaps_le` (at most $\lfloor\log_2(n+1)\rfloor$ swaps per push), `popEntry_swaps_le` (at most $\lfloor\log_2(n-1)\rfloor$ swaps per pop) |
 | `Optima.Heap.Proofs` (lazy-invalidation policy `Q`) | `popLive_some`, `popLive_none`, `Q.remove_ok`, `Q.remove_live`, `Q.push_ok_live`, `Q.pop_some`, `Q.pop_none` |
 | `Optima.Quadric.Proofs` (quadric algebra over $\mathbb{R}$) | `Quad.plane_error`, `Quad.add_error`, `Quad.error_nonneg`, `Quad.error_eq`, `Quad.quad_pos_of_gershgorin`, `Quad.error_ge`, `Quad.eq_of_error_eq` |
 | `Optima.Collapse.Proofs` (edge-collapse validity) | `collapseSet_eq`, `collapseMap_injOn_iff`, `collapseSet_card_eq_three_iff`, `collapse_duplicate`, `collapseSet_injOn_of_no_mirror` |
+| `Optima.Rounding.Proofs` (rounding in the quadric error, standard model of floating point) | `Approx.add`, `Approx.mul` (forward error tracking), `flError_close` (`Quadric::error` in `double`, in the engine's order of operations, is within $((1+u)^7-1)\,M$ of the exact error, $M$ the formula on absolute values), `gamma7_le` ($\le 8u = 2^{-50}$ for `double`), `flError_lt` (so two errors further apart than both bounds are ordered as exactly) |
 
 ### Scope boundaries (trusted computing base)
 
@@ -99,9 +100,12 @@ differential fuzzing, and brute-force oracles:
 2. The C++ wrapper `BasicPriorityQueue` (`include/optima/report.h`): `Optima.Core.Q` proves the
    policy on the compiled heap; the concrete `std::vector` bookkeeping is validated against the
    Lean heap and a `std::map` oracle by differential fuzzing.
-3. Floating-point rounding: the quadric identities are proved over $\mathbb{R}$, while the
-   engine computes in IEEE-754 `double` (quadrics, Cholesky solve) and stores mesh coordinates
-   as `float`.
+3. Floating-point rounding: the quadric identities are proved over $\mathbb{R}$. The rounding of
+   `Quadric::error` itself is bounded (`Optima.Rounding.Proofs`) in the standard model, where
+   each operation is off by at most a relative $u$: that holds for IEEE-754 round-to-nearest
+   without underflow into the subnormals or overflow, and the proof takes the order of
+   operations from `include/optima/math.h` as written, with contraction off. Building the
+   quadrics, the Cholesky solve and the `float` mesh coordinates are not covered.
 4. Every geometric and non-heap module: BVH traversal, voxel remeshing, atlas packing, texture
    bakers, and file codecs are C++20 without formal proofs.
 

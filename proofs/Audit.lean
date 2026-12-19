@@ -11,6 +11,7 @@ import Lean
 import Optima.Heap.Proofs
 import Optima.Quadric.Proofs
 import Optima.Collapse.Proofs
+import Optima.Rounding.Proofs
 
 open Lean
 
@@ -51,7 +52,13 @@ private def auditedTheorems : List Name := [
   ``Optima.Collapse.collapseMap_injOn_iff,
   ``Optima.Collapse.collapseSet_card_eq_three_iff,
   ``Optima.Collapse.collapse_duplicate,
-  ``Optima.Collapse.collapseSet_injOn_of_no_mirror
+  ``Optima.Collapse.collapseSet_injOn_of_no_mirror,
+  -- Rounding in the quadric error (standard model of floating point)
+  ``Optima.Rounding.Approx.add,
+  ``Optima.Rounding.Approx.mul,
+  ``Optima.Rounding.flError_close,
+  ``Optima.Rounding.gamma7_le,
+  ``Optima.Rounding.flError_lt
 ]
 
 run_meta do

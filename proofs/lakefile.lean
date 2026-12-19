@@ -19,7 +19,7 @@ package «optima» where
 /-- All proof modules. -/
 @[default_target]
 lean_lib «Optima» where
-  roots := #[`Optima.Quadric.Proofs, `Optima.Heap.Proofs, `Optima.Collapse.Proofs]
+  roots := #[`Optima.Quadric.Proofs, `Optima.Heap.Proofs, `Optima.Collapse.Proofs, `Optima.Rounding.Proofs]
 
 /-- Prints the axioms every theorem depends on (should be only the standard three). -/
 @[default_target]

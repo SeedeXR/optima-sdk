@@ -49,7 +49,7 @@
 | ID | Limit |
 |---|---|
 | L1 | The verified core links into executables only; not on Windows |
-| L2 | Proofs cover the heap, the queue's invalidation policy, quadric algebra over the reals and the collapse condition. Not the Lean compiler and runtime, the C++ shim, rounding, or any other module |
+| L2 | Proofs cover the heap, the queue's invalidation policy, quadric algebra over the reals, the rounding of `Quadric::error` (standard model) and the collapse condition. Not the Lean compiler and runtime, the C++ shim, other rounding, or any other module |
 | L3 | `acos`, `sin`, `cos` are correctly rounded on every input tested; `log`, `exp`, `pow`, `cbrt` are within half a unit. `sin` and `cos` above 1e6 use the C library; the engine never passes such values |
 | L4 | Reproducible floating point costs 3-5% in simplification and 6-9% in the AO bake |
 | L5 | The verified heap costs about 1.7x end to end, 3.3-4.2x on the queue alone |
@@ -144,7 +144,7 @@ None was requested; listed so that the distance to large commercial tools is kno
 | ~~R15~~ | ~~Small parts of the quadric minimum~~ | Done 2026-12-17: no absolute thresholds left in the choice of positions, and attributes count as distances on the surface. The same model in five units gives the same result |
 | ~~R16~~ | ~~Remeshed open sheets~~ | Done 2026-12-17: parts that enclose nothing skip the voxels. They are reduced on their own surface and get a back joined along the border, so nothing cuts: a cloth had 2,010 cuts in 1,328 triangles. Left in the voxels, with cuts: sheets that are fused with or close to another part, or whose gaps get filled |
 | ~~R17~~ | ~~Thin fins vanish at low counts~~ | Done 2026-12-17: a collapse also pays for the surface it takes away, measured from the old positions to what remains. Of 54 finned bodies between 400 and 80 triangles 37 lost more than 6% of the model at one place, 43 with symmetry; now none. At 2% of a real model with 5,673 triangles the fins still go, among the last collapses possible |
-| R7 | Floating-point interval proofs in Lean 4 | Research item |
+| ~~R7~~ | ~~Floating-point interval proofs in Lean 4~~ | Done 2026-12-19 for the quadric error (`Optima.Rounding.Proofs`): forward error tracking in the standard model; the engine's `double` error is within $((1+u)^7-1)M \le 2^{-50}M$ of the exact one, and errors further apart than both bounds are ordered as exactly. Building quadrics and the solve are open |
 | ~~R8~~ | ~~Reach very low ratios on detailed meshes~~ | Done 2026-12-17. The cause was a defect, not a limit: recycled edge ids (`CHANGELOG.md`) |
 
 ## 6. Small items
