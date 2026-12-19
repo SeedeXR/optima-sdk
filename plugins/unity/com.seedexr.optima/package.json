@@ -1,0 +1,12 @@
+{
+  "name": "com.seedexr.optima",
+  "version": "0.3.0",
+  "displayName": "optima",
+  "description": "Create LODs and reduce meshes in the editor with the optima command-line tool. Keeps normals, UVs and materials.",
+  "unity": "6000.4",
+  "unityRelease": "8f1",
+  "keywords": ["LOD", "mesh", "simplification", "optimization"],
+  "license": "MIT",
+  "documentationUrl": "https://github.com/SeedeXR/optima-sdk/blob/main/docs/unity.md",
+  "author": { "name": "Seede XR & Contributors" }
+}

@@ -1,0 +1,11 @@
+{
+    "name": "Seedexr.Optima.Editor",
+    "rootNamespace": "Seedexr.Optima",
+    "references": [],
+    "includePlatforms": ["Editor"],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "autoReferenced": true,
+    "noEngineReferences": false
+}
