@@ -56,7 +56,7 @@ mindmap
 | Benchmarks | `benches/bench_main.cpp`, logs in `docs/results/` |
 | Evidence and the scripts behind it | `docs/verification.md`, `docs/results/` |
 | User guides | `docs/installation.md`, `docs/blender.md`, `docs/unity.md`, `docs/unreal.md` |
-| Tool integrations | `examples/` |
+| Tool integrations | `examples/`; the Unity package in `plugins/unity/` (tests: `plugins/unity/tests/run.sh`) |
 | Agent and project notes | `memory/` |
 | Generated knowledge graph | `graphify-out/` (only `GRAPH_REPORT.md` is committed) |
 
@@ -75,6 +75,7 @@ flowchart LR
 | A CLI option | help text, option table in `main.cpp`, `man/optima.1`, `tests/cli_test.cmake` |
 | A pipeline key | `pipeline.cpp`, `man/optima.1` (PIPELINE FILES) |
 | A public header | `tests/consumer/`, `CHANGELOG.md` |
+| OBJ reading or writing (`usemtl`, `vt`, `vn`, the `lod` names) | `plugins/unity/com.seedexr.optima/Editor/ObjMesh.cs`, then `plugins/unity/tests/run.sh` |
 | The heap | `core/`, `proofs/`, native heap in `verified.cpp`, `tests/test_queue.cpp` |
 | Anything that changes output bytes | fixed hashes in tests, `docs/results/`, `CHANGELOG.md` |
 | The version | Only `VERSION`, with `scripts/version.py <new>`; it updates and checks the rest |
