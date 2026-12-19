@@ -62,7 +62,8 @@ None was requested; listed so that the distance to large commercial tools is kno
 - [x] Cluster hierarchy for continuous LOD (`buildClusterLod`, 2026-12-19). Groups of 8 clusters by halving their own
   middles, outer border locked, reduced to half in parallel with `noFolds`. Cuts checked for cracks and double drawing.
   Open: no file format or engine reads it; groups by position, not by shared edges as METIS would give, so some levels
-  shrink slowly on large models (1.6 million triangles: 29 levels). ~~Mesh-chunk and 2-D reducers~~: only useful inside
+  shrink slowly on large models (1.6 million triangles: 28 levels, 11 roots); parts never vanish, so many small parts
+  keep many roots (400 boxes end as about 400 tetrahedra). ~~Mesh-chunk and 2-D reducers~~: only useful inside
   remeshing and billboards
 - [ ] Reduction in parts makes the same thin upright triangles along the locked borders between parts as cluster groups
   did; measure whether `noFolds` there improves large reductions (changes bytes)

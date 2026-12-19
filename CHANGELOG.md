@@ -74,11 +74,13 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
   grid, which the mapping stretches; the tree is unchanged.
 - `buildClusterLod` makes a hierarchy of clusters for continuous level of detail, as Nanite draws (`clusters.h`): the
   model in clusters of at most 128 triangles and 128 vertices, then, level by level, groups of eight neighbouring
-  clusters with their outer border locked reduced to half and split again, down to one cluster. Each cluster carries its
-  error and the sphere to judge it with, and the same for its parent; drawing each cluster whose error is small enough
-  and whose parent's is not leaves no crack and nothing drawn twice, which the tests check on every cut of a bumpy and a
-  smooth ball and a wavy and a flat sheet. A ball of 1.6 million triangles takes 4 s on an Apple M4, 2.1 times its
-  triangles in all levels. No file format stores the hierarchy yet, so it is in the library only.
+  clusters with their outer border locked reduced to half and split again, down to one cluster; clusters that eight
+  groups could not reduce stay as they are. Each cluster carries its error, how far its surface lies from the model,
+  and the sphere to judge it with, and the same for its parent; drawing each cluster whose error is small enough and
+  whose parent's is not leaves no crack and nothing drawn twice, which the tests check on every cut of a bumpy ball, the
+  same 10,000 units from the origin, a smooth ball, a wavy and a flat sheet and 400 small boxes. A ball of 1.6 million
+  triangles takes 3.3 s on an Apple M4, 2.1 times its triangles in all levels; 48,000 separate boxes 1.8 s. No file
+  format stores the hierarchy yet, so it is in the library only.
 - `SimplifySettings::noFolds` refuses folds that build up over several collapses, comparing each triangle with the way it
   faced at the start, and never joins three locked vertices in a new triangle, which along a jagged locked border stands
   up and may be made by the part beyond as well. Off by default.

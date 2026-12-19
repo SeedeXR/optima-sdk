@@ -4093,8 +4093,8 @@ OPTIMA_TEST(pipeline, large_models_reduce_in_parts_without_more_error) {
 using Key3 = std::array<Real, 3>;
 
 OPTIMA_TEST(pipeline, cluster_lod_cuts_meet_without_cracks) {
-    // A closed bumpy ball, a smooth one, an open wavy sheet with a seam of texture coordinates down its middle, and a
-    // flat one, where reducing moves nothing.
+    // A closed bumpy ball, the same far from the origin, a smooth one, an open wavy sheet with a seam of texture
+    // coordinates down its middle, a flat one, where reducing moves nothing, and 400 small boxes, which hardly reduce.
     Mesh sheet;
     const int n = 40;
     for (int j = 0; j <= n; ++j) {
@@ -4122,7 +4122,16 @@ OPTIMA_TEST(pipeline, cluster_lod_cuts_meet_without_cracks) {
         const char* name;
         Mesh mesh;
     };
-    for (const Model& model : {Model{"ball", detailedSphere(48)}, Model{"smooth ball", makeDenseSphere(48, 96)}, Model{"sheet", sheet}, Model{"flat sheet", flat}}) {
+    Mesh far = detailedSphere(48), smooth = far, boxes;
+    for (Vec3& p : far.positions) p = p + Vec3{10000, 10000, 10000};
+    for (Vec3& p : smooth.positions) p = normalize(p);  // the same on every machine, unlike one made with std::cos
+    for (int i = 0; i < 400; ++i) {
+        Mesh box = boxMesh(Real(0.1), true);
+        for (Vec3& p : box.positions) p = p + Vec3{Real(i % 20), 0, Real(i / 20)};
+        boxes.append(box);
+    }
+    for (const Model& model : {Model{"ball", detailedSphere(48)}, Model{"far ball", far}, Model{"smooth ball", smooth},
+                               Model{"sheet", sheet}, Model{"flat sheet", flat}, Model{"boxes", boxes}}) {
         ClusterSettings settings;
         settings.maxTriangles = 124;
         settings.maxVertices = 64;
@@ -4136,7 +4145,7 @@ OPTIMA_TEST(pipeline, cluster_lod_cuts_meet_without_cracks) {
             CHECK(c.triangleCount >= 1 && c.triangleCount <= settings.maxTriangles);
             std::set<Index> vertices(&lod.mesh.indices[size_t(c.firstTriangle) * 3], &lod.mesh.indices[size_t(c.firstTriangle + c.triangleCount) * 3]);
             CHECK(vertices.size() <= settings.maxVertices);
-            CHECK(c.error >= 0 && c.parentError > c.error);
+            CHECK(c.error >= 0 && c.parentError >= c.error);
             if (c.level == 0) {
                 CHECK_EQ(c.error, Real(0));
                 atZero += c.triangleCount;
@@ -4173,10 +4182,13 @@ OPTIMA_TEST(pipeline, cluster_lod_cuts_meet_without_cracks) {
             CHECK_MSG(facingIn == 0, std::to_string(facingIn) + " triangles face in");
         }
         CHECK_MSG(deepest >= 4, model.name);
-        CHECK_MSG(rootTriangles <= model.mesh.triangleCount() / 8, std::string(model.name) + ": roots of " + std::to_string(rootTriangles));
+        // Parts do not vanish: a box goes no lower than a tetrahedron.
+        const Index coarsest = std::string(model.name) == "boxes" ? model.mesh.triangleCount() / 2 : model.mesh.triangleCount() / 8;
+        CHECK_MSG(rootTriangles <= coarsest, std::string(model.name) + ": roots of " + std::to_string(rootTriangles));
         CHECK_MSG(lod.mesh.corner.size() == model.mesh.corner.size(), std::string(model.name) + " " + std::to_string(lod.mesh.corner.size()) + " " + std::to_string(lod.clusters.size()) + " " + std::to_string(deepest));
         // Every cut by an error: each edge in at most two triangles, and one only on the outline. Fewer triangles the
         // coarser the cut.
+        const bool sheetLike = std::string(model.name).ends_with("sheet");
         std::sort(thresholds.begin(), thresholds.end());
         Index previous = std::numeric_limits<Index>::max();
         for (Real limit : thresholds) {
@@ -4204,7 +4216,7 @@ OPTIMA_TEST(pipeline, cluster_lod_cuts_meet_without_cracks) {
                 const auto onOutline = [](const Key3& p) {
                     return std::abs(p[0]) < Real(1e-3) || std::abs(p[0] - 1) < Real(1e-3) || std::abs(p[2]) < Real(1e-3) || std::abs(p[2] - 1) < Real(1e-3);
                 };
-                if (count == 1 && !(onOutline(edge.first) && onOutline(edge.second))) ++open;
+                if (count == 1 && !(sheetLike && onOutline(edge.first) && onOutline(edge.second))) ++open;
             }
             CHECK_MSG(open == 0, std::string(model.name) + " cut at " + std::to_string(limit) + ": " + std::to_string(open) + " cracks");
         }
@@ -4216,4 +4228,7 @@ OPTIMA_TEST(pipeline, cluster_lod_cuts_meet_without_cracks) {
     ClusterLod none;
     std::string error;
     CHECK(!buildClusterLod(Mesh{}, {}, none, error) && !error.empty());
+    Mesh broken = sheet;
+    broken.indices[4] = broken.vertexCount();
+    CHECK(!buildClusterLod(broken, {}, none, error) && !error.empty());
 }

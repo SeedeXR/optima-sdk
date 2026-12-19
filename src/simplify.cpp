@@ -336,6 +336,7 @@ static SimplifyResult simplifyWhole(const Mesh& input, Mesh& output, const Simpl
     std::vector<double> areaWeightSum(vCount, 0.0);
     std::vector<uint8_t> vAlive(vCount, 1);
     std::vector<uint8_t> vLocked(vCount, 0);
+    std::vector<uint8_t> startless(settings.noFolds ? tCount : 0, 0);  // with noFolds: began without a normal
     std::vector<uint8_t> vBoundary(vCount, 0);
     std::vector<double> vWeight(vCount, 1.0);
     std::vector<Index> vOrigin(vCount);
@@ -388,6 +389,7 @@ static SimplifyResult simplifyWhole(const Mesh& input, Mesh& output, const Simpl
         Real area = Real(0.5) * len;
         Vec3 n = len > Real(1e-30) ? rawN / len : Vec3{0, 0, 1};
         tris[t].normal = n;
+        if (settings.noFolds && !(len > Real(1e-30))) startless[t] = 1;
         tris[t].alive = true;
         ++liveTris;
 
@@ -904,7 +906,7 @@ static SimplifyResult simplifyWhole(const Mesh& input, Mesh& output, const Simpl
                 bool hasU = (a == u || b == u || c == u);
                 bool hasV = (a == v || b == v || c == v);
                 if (hasU && hasV) continue;  // will be removed
-                if (settings.noFolds && hasV && vLocked[u] && vLocked[a] + vLocked[b] + vLocked[c] - vLocked[v] == 2) return false;
+                if (settings.noFolds && hasV && vLocked[u] && (a == v || vLocked[a]) && (b == v || vLocked[b]) && (c == v || vLocked[c])) return false;
                 Vec3 pa = (a == u || a == v) ? newPos : pos[a];
                 Vec3 pb = (b == u || b == v) ? newPos : pos[b];
                 Vec3 pc = (c == u || c == v) ? newPos : pos[c];
@@ -1116,6 +1118,7 @@ static SimplifyResult simplifyWhole(const Mesh& input, Mesh& output, const Simpl
                 p[k] = y[k] == second.u ? second.target : (y[k] == first.u ? first.target : pos[y[k]]);
             }
             if (vanishes) continue;
+            if (settings.noFolds && (x[0] != y[0] || x[1] != y[1] || x[2] != y[2]) && vLocked[y[0]] && vLocked[y[1]] && vLocked[y[2]]) return false;
             const Vec3 n = triangleNormal(p[0], p[1], p[2]);
             const Real len = length(n);
             if (len <= Real(1e-18) * diag * diag || dot(n / len, tris[t].normal) < Real(0.15)) return false;
@@ -1299,7 +1302,10 @@ static SimplifyResult simplifyWhole(const Mesh& input, Mesh& output, const Simpl
         std::erase_if(vTris[u], [&](Index t) { return !tris[t].alive; });
         for (Index t : vTris[u]) {
             Vec3 n = normalize(triangleNormal(pos[tris[t].v[0]], pos[tris[t].v[1]], pos[tris[t].v[2]]));
-            if (dot(n, n) > Real(0.5) && !settings.noFolds) tris[t].normal = n;  // with noFolds the start stays the reference
+            if (dot(n, n) > Real(0.5) && (!settings.noFolds || startless[t])) {  // with noFolds the start stays the reference
+                tris[t].normal = n;
+                if (settings.noFolds) startless[t] = 0;
+            }
         }
 
         // Retire all edges incident to v, collecting surviving neighbor vertices to connect to u.

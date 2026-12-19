@@ -8,10 +8,13 @@
 #include <limits>
 #include <map>
 #include <numeric>
+#include <set>
 #include <utility>
 
+#include "cards.h"
 #include "optima/platform.h"
 #include "optima/simplify.h"
+#include "optima/spatial.h"
 
 namespace optima {
 
@@ -20,20 +23,25 @@ namespace {
 using Key = std::array<Real, 3>;
 Key keyOf(Vec3 p) { return {p.x, p.y, p.z}; }
 
+/// The vertices of the triangles `tris` of `m`, sorted, each once.
+std::vector<Index> verticesOf(const Mesh& m, const std::vector<Index>& tris) {
+    std::vector<Index> v;
+    v.reserve(tris.size() * 3);
+    for (Index t : tris) v.insert(v.end(), &m.indices[size_t(t) * 3], &m.indices[size_t(t) * 3] + 3);
+    std::sort(v.begin(), v.end());
+    v.erase(std::unique(v.begin(), v.end()), v.end());
+    return v;
+}
+
 /// The triangles `tris` of `m` as a mesh of their own, with their attributes and materials. With `weld`, corners at the
 /// same position share a vertex, so that clusters cut apart become one surface again.
 Mesh extract(const Mesh& m, const std::vector<Index>& tris, bool weld) {
-    Mesh out;
-    std::vector<Index> used;  // the vertices of `tris`, sorted, and what each becomes: a small piece of a large mesh
-    used.reserve(tris.size() * 3);
-    for (Index t : tris) used.insert(used.end(), &m.indices[size_t(t) * 3], &m.indices[size_t(t) * 3] + 3);
-    std::sort(used.begin(), used.end());
-    used.erase(std::unique(used.begin(), used.end()), used.end());
+    const std::vector<Index> used = verticesOf(m, tris);
     std::vector<Index> remap(used.size(), kInvalidIndex);
     std::map<Key, Index> at;
-    for (const CornerAttribute& a : m.corner) out.corner.push_back({a.name, a.dim, {}});
-    const bool materials = m.materials.size() == m.triangleCount();
+    Mesh out = emptyLike(m);
     for (Index t : tris) {
+        Index corners[3];
         for (int k = 0; k < 3; ++k) {
             const Index v = m.indices[size_t(t) * 3 + size_t(k)];
             Index& to = remap[size_t(std::lower_bound(used.begin(), used.end(), v) - used.begin())];
@@ -46,23 +54,11 @@ Mesh extract(const Mesh& m, const std::vector<Index>& tris, bool weld) {
                     to = out.addVertex(m.positions[v]);
                 }
             }
-            out.indices.push_back(to);
+            corners[k] = to;
         }
-        if (materials) out.materials.push_back(m.materials[t]);
-        for (size_t a = 0; a < m.corner.size(); ++a) {
-            const CornerAttribute& from = m.corner[a];
-            out.corner[a].data.insert(out.corner[a].data.end(), from.at(t, 0), from.at(t, 0) + 3 * from.dim);
-        }
+        copyTriangle(m, t, corners, out);
     }
     return out;
-}
-
-Index distinctVertices(const Mesh& m, const std::vector<Index>& tris) {
-    std::vector<Index> v;
-    v.reserve(tris.size() * 3);
-    for (Index t : tris) v.insert(v.end(), &m.indices[size_t(t) * 3], &m.indices[size_t(t) * 3] + 3);
-    std::sort(v.begin(), v.end());
-    return Index(std::unique(v.begin(), v.end()) - v.begin());
 }
 
 /// `items` in runs of at most `limit` that also pass `fits`, by halving along the longest axis of their points; the
@@ -96,10 +92,21 @@ std::vector<std::vector<Index>> clustersOf(const Mesh& m, const ClusterSettings&
     }
     std::vector<Index> all(m.triangleCount());
     std::iota(all.begin(), all.end(), Index(0));
-    const uint32_t vertices = std::max<uint32_t>(s.maxVertices, 3);
+    const size_t vertices = std::max<uint32_t>(s.maxVertices, 3);
     std::vector<std::vector<Index>> out;
-    halve(std::move(all), middle, std::max<uint32_t>(s.maxTriangles, 1), [&](const std::vector<Index>& run) { return distinctVertices(m, run) <= vertices; }, out);
+    halve(std::move(all), middle, std::max<uint32_t>(s.maxTriangles, 1), [&](const std::vector<Index>& run) { return verticesOf(m, run).size() <= vertices; }, out);
     return out;
+}
+
+/// How far apart two surfaces are: the largest distance of a vertex of one from the other.
+Real distanceBetween(const Mesh& a, const Mesh& b) {
+    Real far = 0;
+    for (const auto& [from, to] : {std::pair{&a, &b}, std::pair{&b, &a}}) {
+        MeshQuery query;
+        query.build(*to, 4, 1);
+        for (const Vec3& p : from->positions) far = std::max(far, query.distanceToPoint(p));
+    }
+    return far;
 }
 
 struct Sphere {
@@ -107,13 +114,19 @@ struct Sphere {
     Real radius = 0;
 };
 
+/// A little more than `radius`, so that rounding, which grows with the distance from the origin, never leaves a point
+/// or a sphere sticking out.
+Real padded(Real radius, Vec3 center) {
+    return radius * (Real(1) + Real(1e-5)) + (std::abs(center.x) + std::abs(center.y) + std::abs(center.z)) * Real(1e-6);
+}
+
 Sphere sphereOf(const Mesh& m) {
     Sphere s{m.bounds().center(), 0};
     for (const Vec3& p : m.positions) s.radius = std::max(s.radius, length(p - s.center));
+    s.radius = padded(s.radius, s.center);
     return s;
 }
 
-/// A sphere around all of `spheres`, a little larger than needed so that rounding never leaves one sticking out.
 Sphere enclose(const std::vector<Sphere>& spheres) {
     Sphere s = spheres.front();
     for (const Sphere& o : spheres) {
@@ -127,7 +140,7 @@ Sphere enclose(const std::vector<Sphere>& spheres) {
         s.center = s.center + (o.center - s.center) * ((r - s.radius) / d);
         s.radius = r;
     }
-    s.radius *= Real(1) + Real(1e-5);
+    s.radius = padded(s.radius, s.center);
     return s;
 }
 
@@ -139,7 +152,14 @@ bool buildClusterLod(const Mesh& input, const ClusterSettings& settings, Cluster
         error = "there is nothing to make clusters of";
         return false;
     }
-    std::vector<uint8_t> hasParent;
+    constexpr uint32_t kBroken = uint32_t(ValidationIssue::IndexOutOfRange) | uint32_t(ValidationIssue::AttributeSizeMismatch) |
+                                 uint32_t(ValidationIssue::NonFinitePosition);
+    ValidationOptions check;
+    check.checkZeroArea = false;
+    if (validate(input, check) & kBroken) {
+        error = "the model has indices out of range, attributes of the wrong size or positions that are not numbers";
+        return false;
+    }
     auto emit = [&](const Mesh& part, uint32_t level, Real err, Sphere bounds) {
         Cluster c;
         c.firstTriangle = out.mesh.triangleCount();
@@ -148,14 +168,15 @@ bool buildClusterLod(const Mesh& input, const ClusterSettings& settings, Cluster
         c.error = err;
         c.center = bounds.center;
         c.radius = bounds.radius;
+        c.parentError = std::numeric_limits<Real>::infinity();  // until a group takes it
         out.mesh.append(part);
         out.clusters.push_back(c);
-        hasParent.push_back(0);
         return out.clusters.size() - 1;
     };
     struct Work {
         std::vector<Index> tris;  ///< in the level's mesh
         size_t cluster;           ///< in out.clusters
+        uint32_t failures = 0;    ///< groups it was in that did not get smaller
     };
     // Level 0: the model itself, in clusters.
     Mesh level = input;
@@ -166,8 +187,9 @@ bool buildClusterLod(const Mesh& input, const ClusterSettings& settings, Cluster
         work.push_back({std::move(run), id});
     }
     platform::ThreadPool pool(platform::hardwareThreads());
-    const uint32_t baseGroup = std::max<uint32_t>(settings.groupSize, 2);
-    uint32_t groupSize = baseGroup, depth = 1;
+    const uint32_t groupSize = std::max<uint32_t>(settings.groupSize, 2);
+    std::set<Key> frozen;  // where clusters that stay as they are meet the others
+    uint32_t depth = 1;
     while (work.size() > 1) {
         // Groups of neighbouring clusters, by halving their own middles: the clusters made together share one sphere,
         // and grouped by it they would meet again behind the same locked border.
@@ -184,27 +206,19 @@ bool buildClusterLod(const Mesh& input, const ClusterSettings& settings, Cluster
         std::vector<std::vector<Index>> groups;
         halve(std::move(order), middles, groupSize, [](const std::vector<Index>&) { return true; }, groups);
         // Positions in more than one group stay where they are: there a group meets its neighbours, whichever level of
-        // them is drawn.
-        std::map<Key, size_t> firstGroup;
-        std::map<Key, uint8_t> border;
+        // them is drawn. So do those of clusters that stay as they are.
+        constexpr size_t kShared = std::numeric_limits<size_t>::max();
+        std::map<Key, size_t> groupOf;
         for (size_t g = 0; g < groups.size(); ++g) {
             for (Index member : groups[g]) {
                 for (Index t : work[member].tris) {
                     for (int k = 0; k < 3; ++k) {
-                        const Key key = keyOf(level.positions[level.indices[size_t(t) * 3 + size_t(k)]]);
-                        const auto [it, fresh] = firstGroup.try_emplace(key, g);
-                        if (!fresh && it->second != g) border[key] = 1;
+                        const auto [it, fresh] = groupOf.try_emplace(keyOf(level.positions[level.indices[size_t(t) * 3 + size_t(k)]]), g);
+                        if (!fresh && it->second != g) it->second = kShared;
                     }
                 }
             }
         }
-        Mesh next;
-        std::vector<Work> nextWork;
-        bool shrank = false;
-        auto carry = [&](std::vector<Index> tris, size_t cluster) {  // before the mesh they index goes onto `next`
-            for (Index& t : tris) t += next.triangleCount();
-            nextWork.push_back({std::move(tris), cluster});
-        };
         // The groups are reduced at once, each into its own slot, and taken in their order.
         struct Reduced {
             Mesh mesh;
@@ -221,31 +235,47 @@ bool buildClusterLod(const Mesh& input, const ClusterSettings& settings, Cluster
                 const Mesh whole = extract(level, tris, true);
                 VertexInfluence locks;
                 locks.locks.resize(whole.vertexCount());
-                for (Index v = 0; v < whole.vertexCount(); ++v) locks.locks[v] = border.count(keyOf(whole.positions[v])) ? 1 : 0;
+                for (Index v = 0; v < whole.vertexCount(); ++v) {
+                    const Key key = keyOf(whole.positions[v]);
+                    locks.locks[v] = groupOf.at(key) == kShared || frozen.count(key) ? 1 : 0;
+                }
                 SimplifySettings half;
                 half.triangleRatio = Real(0.5);
                 half.keepCardArea = false;
                 half.inParts = false;
                 half.noFolds = true;
-                half.useMaxDeviation = true;  // a limit that never stops it, so that it measures how far the surface moved
-                half.maxDeviation = std::max(whole.bounds().diagonal(), Real(1e-30));
                 Reduced& r = reductions[g];
-                r.moved = simplify(whole, r.mesh, half, &locks).maxDeviation;
-                for (size_t a = r.mesh.corner.size(); a-- > 0;) {  // the normals it computes for a model without them
-                    if (input.findAttribute(r.mesh.corner[a].name.c_str()) < 0) r.mesh.corner.erase(r.mesh.corner.begin() + std::ptrdiff_t(a));
-                }
+                simplify(whole, r.mesh, half, &locks);
+                if (input.findAttribute(attr::kNormal) < 0) r.mesh.removeAttribute(attr::kNormal);  // computed for a model without
                 r.parts = clustersOf(r.mesh, settings);
+                if (r.parts.size() < group.size()) r.moved = distanceBetween(whole, r.mesh);
             }
         });
+        Mesh next;
+        std::vector<Work> nextWork;
+        bool shrank = false;
+        auto carry = [&](std::vector<Index> tris, size_t cluster, uint32_t failures) {  // before their mesh goes onto `next`
+            for (Index& t : tris) t += next.triangleCount();
+            nextWork.push_back({std::move(tris), cluster, failures});
+        };
         for (size_t g = 0; g < groups.size(); ++g) {
             const std::vector<Index>& group = groups[g];
             Reduced& r = reductions[g];
-            if (r.parts.empty() || r.parts.size() >= group.size()) {  // no fewer clusters: its members wait for the next level
+            if (r.parts.empty() || r.parts.size() >= group.size()) {
+                // No fewer clusters: its members wait for other neighbours, and after the eighth time stay as they are,
+                // with their positions locked from then on, so that the work never keeps going round in place: 48,000
+                // separate boxes took 88 s, as each pass redid all to lose a cluster or two.
                 for (Index member : group) {
+                    if (work[member].failures + 1 >= 8) {
+                        for (Index t : work[member].tris) {
+                            for (int k = 0; k < 3; ++k) frozen.insert(keyOf(level.positions[level.indices[size_t(t) * 3 + size_t(k)]]));
+                        }
+                        continue;
+                    }
                     const Mesh part = extract(level, work[member].tris, false);
                     std::vector<Index> all(part.triangleCount());
                     std::iota(all.begin(), all.end(), Index(0));
-                    carry(std::move(all), work[member].cluster);
+                    carry(std::move(all), work[member].cluster, work[member].failures + 1);
                     next.append(part);
                 }
                 continue;
@@ -260,34 +290,24 @@ bool buildClusterLod(const Mesh& input, const ClusterSettings& settings, Cluster
             }
             spheres.push_back(sphereOf(r.mesh));
             // One sphere and one error for the whole group, its members' parent and its new clusters alike, so that they
-            // all decide the same way. The error grows by what this step moved the surface, and always grows.
+            // all decide the same way. The error grows by how far this step moved the surface.
             const Sphere around = enclose(spheres);
-            const Real groupError = std::max(worst + r.moved, std::nextafter(worst, std::numeric_limits<Real>::infinity()));
+            const Real groupError = worst + r.moved;
             for (Index member : group) {
                 Cluster& c = out.clusters[work[member].cluster];
                 c.parentError = groupError;
                 c.parentCenter = around.center;
                 c.parentRadius = around.radius;
-                hasParent[work[member].cluster] = 1;
             }
             for (std::vector<Index>& run : r.parts) {
                 const size_t id = emit(extract(r.mesh, run, false), depth, groupError, around);
-                carry(std::move(run), id);
+                carry(std::move(run), id, 0);
             }
             next.append(r.mesh);
         }
-        if (!shrank) {  // no group got smaller: larger groups, a few times, then the clusters left are the roots
-            if (groupSize >= 2 * baseGroup) break;
-            ++groupSize;
-            continue;
-        }
-        groupSize = baseGroup;
         level = std::move(next);
         work = std::move(nextWork);
-        ++depth;
-    }
-    for (size_t i = 0; i < out.clusters.size(); ++i) {
-        if (!hasParent[i]) out.clusters[i].parentError = std::numeric_limits<Real>::infinity();
+        depth += shrank;
     }
     return true;
 }
