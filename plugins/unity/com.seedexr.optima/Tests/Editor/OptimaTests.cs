@@ -1,12 +1,15 @@
 // optima - open-source geometry optimisation (reduction, remeshing, baking, LODs).
 // Copyright (c) 2026 Seede XR & Contributors. Licensed under the MIT license (see LICENSE.md).
 //
-// EditMode tests. They need the optima executable: the OPTIMA environment variable or PATH (plugins/unity/tests/run.sh
-// sets it). Every test removes what it created.
+// EditMode tests. They need the OPTIMA environment variable set to the optima executable (plugins/unity/tests/run.sh
+// sets it). Every test removes what it created and nothing else: results of the package in Assets/Optima stay.
 using System;
 using System.Collections;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -19,25 +22,30 @@ using Object = UnityEngine.Object;
 namespace Seedexr.Optima.Tests {
 
 public class OptimaTests {
-    const string Folder = "Assets/OptimaTests";
-    string savedEnv, savedPath, savedExecutable;
+    string folder, savedEnv, savedPath, savedExecutable;
     float[] savedRatios, savedHeights;
     float savedReduce;
     GameObject sphere;
     GameObject[] sceneBefore;
+    string[] outputsBefore;
+    bool outputFolderExisted;
+    readonly List<string> scripts = new List<string>();
     Material[] materials;
 
     [SetUp]
     public void SetUp() {
-        var s = OptimaSettings.instance;
         savedEnv = Environment.GetEnvironmentVariable("OPTIMA");
+        Assert.IsTrue(File.Exists(savedEnv), "Set OPTIMA to the optima executable.");
         savedPath = Environment.GetEnvironmentVariable("PATH");
-        (savedExecutable, savedRatios, savedHeights, savedReduce) = (s.executable, s.lodRatios, s.screenHeights, s.reduceRatio);
-        Assert.IsNotNull(savedEnv ?? Which("optima"), "Set OPTIMA to the optima executable.");
-        AssetDatabase.CreateFolder("Assets", "OptimaTests");
+        var s = OptimaSettings.instance;
+        (savedRatios, savedHeights, savedReduce) = (s.lodRatios, s.screenHeights, s.reduceRatio);
+        savedExecutable = OptimaUserSettings.instance.executable;
+        folder = AssetDatabase.GUIDToAssetPath(AssetDatabase.CreateFolder("Assets", "OptimaTests_" + Guid.NewGuid().ToString("N")));
+        outputsBefore = Outputs();
+        outputFolderExisted = AssetDatabase.IsValidFolder("Assets/Optima");
         materials = new[] { Color.red, Color.blue }.Select((c, i) => {
             var m = new Material(Shader.Find("Standard")) { color = c, name = "m" + i };
-            AssetDatabase.CreateAsset(m, $"{Folder}/m{i}.mat");
+            AssetDatabase.CreateAsset(m, $"{folder}/m{i}.mat");
             return m;
         }).ToArray();
         sceneBefore = SceneRoots();
@@ -49,10 +57,13 @@ public class OptimaTests {
         Environment.SetEnvironmentVariable("OPTIMA", savedEnv);
         Environment.SetEnvironmentVariable("PATH", savedPath);
         var s = OptimaSettings.instance;
-        (s.executable, s.lodRatios, s.screenHeights, s.reduceRatio) = (savedExecutable, savedRatios, savedHeights, savedReduce);
+        (s.lodRatios, s.screenHeights, s.reduceRatio) = (savedRatios, savedHeights, savedReduce);
+        OptimaUserSettings.instance.executable = savedExecutable;
         foreach (var g in SceneRoots().Except(sceneBefore)) Object.DestroyImmediate(g);
-        AssetDatabase.DeleteAsset(Folder);
-        AssetDatabase.DeleteAsset("Assets/Optima");
+        AssetDatabase.DeleteAsset(folder);
+        foreach (var path in Outputs().Except(outputsBefore)) AssetDatabase.DeleteAsset(path);
+        if (!outputFolderExisted) AssetDatabase.DeleteAsset("Assets/Optima");
+        foreach (var script in scripts) File.Delete(script);
     }
 
     // The package compiled (or this would not run) and registered its menu items in both places.
@@ -68,52 +79,98 @@ public class OptimaTests {
     // Without OPTIMA or a configured path, the executable is found on PATH.
     [Test]
     public void FindsExecutableOnPath() {
-        var exe = savedEnv ?? Which("optima");
         Environment.SetEnvironmentVariable("OPTIMA", null);
-        OptimaSettings.instance.executable = "";
-        Environment.SetEnvironmentVariable("PATH", Path.GetDirectoryName(exe));
-        Assert.AreEqual(Path.GetFullPath(exe), Path.GetFullPath(OptimaTools.FindExecutable()));
+        OptimaUserSettings.instance.executable = "";
+        Environment.SetEnvironmentVariable("PATH", Path.GetDirectoryName(savedEnv));
+        Assert.AreEqual(Path.GetFullPath(savedEnv), Path.GetFullPath(OptimaTools.FindExecutable()));
+    }
+
+    // The path of the executable is saved for this user in UserSettings, not in the shared ProjectSettings.
+    [Test]
+    public void ExecutablePathStaysWithTheUser() {
+        OptimaUserSettings.instance.executable = "/somewhere/optima";
+        OptimaUserSettings.instance.Save();
+        OptimaSettings.instance.Save();
+        try {
+            StringAssert.Contains("/somewhere/optima", File.ReadAllText("UserSettings/OptimaSettings.asset"));
+            StringAssert.DoesNotContain("/somewhere/optima", File.ReadAllText("ProjectSettings/OptimaSettings.asset"));
+        } finally {
+            OptimaUserSettings.instance.executable = savedExecutable;
+            OptimaUserSettings.instance.Save();
+        }
     }
 
     // A wrong path gives a clear message, from the API and as a console error from the menu, and creates nothing.
     [UnityTest]
     public IEnumerator MissingExecutableIsReported() {
         Environment.SetEnvironmentVariable("OPTIMA", null);
-        OptimaSettings.instance.executable = "/nonexistent/optima";
+        OptimaUserSettings.instance.executable = "/nonexistent/optima";
         var task = OptimaTools.CreateLodsAsync(sphere);
         yield return Wait(task);
-        Assert.IsInstanceOf<OptimaException>(task.Exception.InnerException);
-        StringAssert.Contains("/nonexistent/optima", task.Exception.InnerException.Message);
+        Assert.AreEqual("The executable in Project Settings > optima does not exist: /nonexistent/optima", Error(task));
 
         Environment.SetEnvironmentVariable("OPTIMA", "/nonexistent/optima");
         LogAssert.Expect(LogType.Error, new Regex("OPTIMA environment variable names /nonexistent/optima"));
         Selection.activeGameObject = sphere;
         Assert.IsTrue(EditorApplication.ExecuteMenuItem("GameObject/optima/Reduce"));
         while (OptimaTools.Busy) yield return null;
-        Assert.IsFalse(AssetDatabase.IsValidFolder("Assets/Optima"));
+        CollectionAssert.AreEqual(outputsBefore, Outputs());
         Assert.AreEqual(1, Object.FindObjectsByType<MeshFilter>().Length);
     }
 
-    // Cancel stops the process at once and leaves no assets.
+    // Cancel ends the process at once and leaves no assets.
     [UnityTest]
     public IEnumerator CancelStopsTheProcess() {
-        if (Application.platform == RuntimePlatform.WindowsEditor) Assert.Ignore("Uses a shell script.");
-        var script = Path.Combine(Path.GetTempPath(), "optima-sleep-" + Guid.NewGuid().ToString("N"));
-        File.WriteAllText(script, "#!/bin/sh\nexec sleep 60\n");
-        System.Diagnostics.Process.Start("/bin/chmod", $"+x \"{script}\"").WaitForExit();
-        Environment.SetEnvironmentVariable("OPTIMA", script);
+        var pid = Path.Combine(Path.GetTempPath(), "optima-pid-" + Guid.NewGuid().ToString("N"));
+        Environment.SetEnvironmentVariable("OPTIMA", Script($"echo $$ > '{pid}'\nexec sleep 60"));
+        scripts.Add(pid);
         using (var cancel = new CancellationTokenSource()) {
             var task = OptimaTools.ReduceAsync(sphere, cancel.Token);
-            var clock = System.Diagnostics.Stopwatch.StartNew();
-            while (clock.ElapsedMilliseconds < 500) yield return null;
-            Assert.IsFalse(task.IsCompleted);
+            while (!File.Exists(pid) || File.ReadAllText(pid) == "") yield return null;
+            Assert.IsTrue(Alive(File.ReadAllText(pid)));
             cancel.Cancel();
             yield return Wait(task);
             Assert.IsTrue(task.IsCanceled);
-            Assert.Less(clock.ElapsedMilliseconds, 10000);
         }
-        File.Delete(script);
-        Assert.IsFalse(AssetDatabase.IsValidFolder("Assets/Optima"));
+        Assert.IsFalse(Alive(File.ReadAllText(pid)), "the process has ended");
+        CollectionAssert.AreEqual(outputsBefore, Outputs());
+    }
+
+    // A wrapper script that starts optima as a child: cancel ends the child too.
+    [UnityTest]
+    public IEnumerator CancelStopsChildProcesses() {
+        var pid = Path.Combine(Path.GetTempPath(), "optima-pid-" + Guid.NewGuid().ToString("N"));
+        Environment.SetEnvironmentVariable("OPTIMA", Script($"sleep 60 &\necho $! > '{pid}'\nwait"));
+        scripts.Add(pid);
+        using (var cancel = new CancellationTokenSource()) {
+            var task = OptimaTools.ReduceAsync(sphere, cancel.Token);
+            while (!File.Exists(pid) || File.ReadAllText(pid) == "") yield return null;
+            cancel.Cancel();
+            yield return Wait(task);
+        }
+        var clock = Stopwatch.StartNew();
+        while (Alive(File.ReadAllText(pid)) && clock.ElapsedMilliseconds < 2000) yield return null;
+        Assert.IsFalse(Alive(File.ReadAllText(pid)), "the child has ended");
+    }
+
+    // What runs when the editor quits or reloads scripts during a run: the process ends and its folder is deleted.
+    // (plugins/unity/tests/run.sh cannot quit or reload the editor that runs the tests; the handlers are registered
+    // in the static constructor of OptimaTools.)
+    [UnityTest]
+    public IEnumerator StopAllEndsTheProcess() {
+        var pid = Path.Combine(Path.GetTempPath(), "optima-pid-" + Guid.NewGuid().ToString("N"));
+        Environment.SetEnvironmentVariable("OPTIMA", Script($"echo $$ > '{pid}'\necho \"$2\" >> '{pid}'\nexec sleep 60"));
+        scripts.Add(pid);
+        var task = OptimaTools.ReduceAsync(sphere);
+        while (!File.Exists(pid) || File.ReadAllLines(pid).Length < 2) yield return null;
+        var lines = File.ReadAllLines(pid);
+        var tempFolder = Path.GetDirectoryName(lines[1]);
+        Assert.IsTrue(Directory.Exists(tempFolder));
+        typeof(OptimaTools).GetMethod("StopAll", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, null);
+        Assert.IsFalse(Alive(lines[0]), "the process has ended");
+        Assert.IsFalse(Directory.Exists(tempFolder), "the folder is gone");
+        yield return Wait(task);
+        Assert.IsTrue(task.IsFaulted);
     }
 
     // LODs of a sphere with two submeshes and two materials: the levels, the triangle counts, normals that point
@@ -139,6 +196,7 @@ public class OptimaTests {
             CollectionAssert.AreEqual(materials, renderer.sharedMaterials);
             var mesh = renderer.GetComponent<MeshFilter>().sharedMesh;
             Assert.IsTrue(EditorUtility.IsPersistent(mesh), "saved as an asset");
+            Assert.AreEqual(level == 0 ? "ball" : "ball_LOD" + level, mesh.name);
             var triangles = mesh.triangles.Length / 3;
             Assert.Less(triangles, previous);
             previous = triangles;
@@ -147,19 +205,27 @@ public class OptimaTests {
             CheckSphere(mesh);
         }
         Assert.AreEqual(before, Snapshot(sphere), "the original is untouched");
+        // The meshes keep their names in the saved file.
+        var saved = AssetDatabase.LoadAllAssetsAtPath(AssetDatabase.GetAssetPath(lods[1].renderers[0].GetComponent<MeshFilter>().sharedMesh));
+        CollectionAssert.IsSubsetOf(new[] { "ball", "ball_LOD1", "ball_LOD2", "ball_LOD3" }, saved.OfType<Mesh>().Select(m => m.name));
     }
 
-    // A hierarchy with two meshes, one used twice: each level has every renderer at its place, each mesh is reduced
-    // once, and only transforms, mesh filters and renderers are copied.
+    // A hierarchy with two meshes, one used twice, an inactive part and tags and static flags: each level has every
+    // renderer at its place, with the same active state, tag, layer and static flags, each mesh is reduced once, and
+    // only transforms, mesh filters and renderers are copied. Inactive renderers are in their levels too.
     [UnityTest]
     public IEnumerator CreateLodsOnAHierarchy() {
         var root = new GameObject("Pair");
         var cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
         cube.transform.SetParent(root.transform, false);
         cube.transform.localPosition = new Vector3(0, 3, 0);
+        cube.tag = "EditorOnly";
+        cube.layer = 4;
+        GameObjectUtility.SetStaticEditorFlags(cube, StaticEditorFlags.BatchingStatic);
         sphere.transform.SetParent(root.transform, false);
         var twin = Object.Instantiate(sphere, root.transform);
         twin.transform.localPosition = new Vector3(4, 0, 0);
+        twin.SetActive(false);
         var task = OptimaTools.CreateLodsAsync(root);
         yield return Wait(task);
         var lods = task.Result.GetComponent<LODGroup>().GetLODs();
@@ -167,9 +233,13 @@ public class OptimaTests {
             var copy = task.Result.transform.GetChild(level);
             Assert.AreEqual(3, lods[level].renderers.Length);
             Assert.AreEqual(new Vector3(0, 3, 0), copy.GetChild(0).localPosition);
+            Assert.AreEqual(("EditorOnly", 4, StaticEditorFlags.BatchingStatic),
+                            (copy.GetChild(0).tag, copy.GetChild(0).gameObject.layer, GameObjectUtility.GetStaticEditorFlags(copy.GetChild(0).gameObject)));
             Assert.AreEqual(new Vector3(4, 0, 0), copy.GetChild(2).localPosition);
+            Assert.IsTrue(copy.GetChild(1).gameObject.activeSelf);
+            Assert.IsFalse(copy.GetChild(2).gameObject.activeSelf, "inactive stays inactive");
             Assert.AreEqual(copy.GetChild(1).GetComponent<MeshFilter>().sharedMesh, copy.GetChild(2).GetComponent<MeshFilter>().sharedMesh);
-            Assert.IsEmpty(copy.GetComponentsInChildren<Collider>());
+            Assert.IsEmpty(copy.GetComponentsInChildren<Collider>(true));
         }
         Assert.IsNotNull(cube.GetComponent<BoxCollider>(), "the original keeps its collider");
     }
@@ -185,7 +255,8 @@ public class OptimaTests {
         Assert.AreNotEqual(sphere, copy);
         Assert.AreEqual(sphere.transform.position, copy.transform.position);
         var mesh = copy.GetComponent<MeshFilter>().sharedMesh;
-        Assert.IsTrue(AssetDatabase.GetAssetPath(mesh).StartsWith("Assets/Optima/"));
+        Assert.AreEqual("Assets/Optima/Ball_reduced.asset", AssetDatabase.GetAssetPath(mesh));
+        Assert.AreEqual("ball_reduced", mesh.name);
         Assert.AreEqual(0.3f, (float)mesh.triangles.Length / sphere.GetComponent<MeshFilter>().sharedMesh.triangles.Length, 0.02);
         CollectionAssert.AreEqual(materials, copy.GetComponent<MeshRenderer>().sharedMaterials);
         CheckSphere(mesh);
@@ -205,7 +276,7 @@ public class OptimaTests {
         var task = OptimaTools.ReduceAsync(instance);
         yield return Wait(task);
         var mesh = task.Result.GetComponentInChildren<MeshFilter>().sharedMesh;
-        Assert.AreEqual($"{Folder}/ball_reduced.asset", AssetDatabase.GetAssetPath(mesh));
+        Assert.AreEqual($"{folder}/ball_reduced.asset", AssetDatabase.GetAssetPath(mesh));
         Assert.AreEqual(0.5f, (float)mesh.triangles.Length / imported.triangles.Length, 0.02);
         CheckSphere(mesh);
         CollectionAssert.AreEqual(instance.GetComponentInChildren<MeshRenderer>().sharedMaterials,
@@ -213,16 +284,62 @@ public class OptimaTests {
         CollectionAssert.AreEqual(bytes, File.ReadAllBytes(path));
     }
 
-    // The menu item runs the same command on the selection.
+    // Each command checks only its own settings: ratios must decrease, a bad screen height does not stop Reduce,
+    // and a very small ratio reaches optima intact.
+    [UnityTest]
+    public IEnumerator SettingsAreCheckedPerCommand() {
+        var s = OptimaSettings.instance;
+        s.lodRatios = new[] { 0.1f, 0.5f };
+        s.screenHeights = new[] { 0.5f, 0.2f, 0.01f };
+        var lods = OptimaTools.CreateLodsAsync(sphere);
+        yield return Wait(lods);
+        Assert.AreEqual("Project Settings > optima: LOD ratios must decrease.", Error(lods));
+
+        s.screenHeights = new[] { 2f };
+        s.reduceRatio = 1e-6f;
+        var reduce = OptimaTools.ReduceAsync(sphere);
+        yield return Wait(reduce);
+        Assert.IsNull(reduce.Exception, reduce.Exception?.ToString());
+        Assert.Greater(reduce.Result.GetComponent<MeshFilter>().sharedMesh.triangles.Length, 0);
+    }
+
+    // Clear messages instead of exceptions: optima writes nothing, the object is deleted during the run; and names
+    // that are not file names.
+    [UnityTest]
+    public IEnumerator ProblemsGiveClearMessages() {
+        Environment.SetEnvironmentVariable("OPTIMA", Script("exit 0"));
+        var task = OptimaTools.ReduceAsync(sphere);
+        yield return Wait(task);
+        StringAssert.StartsWith("optima wrote no result for ball.", Error(task));
+
+        Environment.SetEnvironmentVariable("OPTIMA", Script("sleep 1"));
+        task = OptimaTools.ReduceAsync(sphere);
+        Object.DestroyImmediate(sphere);
+        yield return Wait(task);
+        Assert.AreEqual("Ball was deleted while optima ran.", Error(task));
+
+        Environment.SetEnvironmentVariable("OPTIMA", savedEnv);
+        sphere = Sphere(16, 8, materials);
+        sphere.name = "a/b:c";
+        task = OptimaTools.ReduceAsync(sphere);
+        yield return Wait(task);
+        Assert.AreEqual("Assets/Optima/a_b_c_reduced.asset", AssetDatabase.GetAssetPath(task.Result.GetComponent<MeshFilter>().sharedMesh));
+    }
+
+    // The menu item runs the command once for each selected object, also when its parent is selected too.
     [UnityTest]
     public IEnumerator MenuCreatesLods() {
-        Selection.activeGameObject = sphere;
+        var parent = new GameObject("Parent");
+        sphere.transform.SetParent(parent.transform, false);
+        Selection.objects = new Object[] { parent, sphere };
         Assert.IsTrue(EditorApplication.ExecuteMenuItem("GameObject/optima/Create LODs"));
         Assert.IsTrue(OptimaTools.Busy);
         while (OptimaTools.Busy) yield return null;
-        var root = GameObject.Find(sphere.name + "_LODs");
+        var root = GameObject.Find("Parent_LODs");
         Assert.IsNotNull(root);
         Assert.AreEqual(root, Selection.activeGameObject);
+        Assert.AreEqual(1, Selection.objects.Length);
+        Assert.IsNull(GameObject.Find("Ball_LODs"));
         Assert.AreEqual(OptimaSettings.instance.lodRatios.Length + 1, root.GetComponent<LODGroup>().lodCount);
     }
 
@@ -232,17 +349,43 @@ public class OptimaTests {
         Selection.activeObject = ImportBall(out _);
         Assert.IsTrue(EditorApplication.ExecuteMenuItem("Assets/optima/Create LODs"));
         while (OptimaTools.Busy) yield return null;
-        var prefab = AssetDatabase.LoadAssetAtPath<GameObject>($"{Folder}/ball_LODs.prefab");
+        var prefab = AssetDatabase.LoadAssetAtPath<GameObject>($"{folder}/ball_LODs.prefab");
         Assert.AreEqual(OptimaSettings.instance.lodRatios.Length + 1, prefab.GetComponent<LODGroup>().lodCount);
         Assert.IsNotNull(GameObject.Find("ball_LODs"));
     }
 
-    // ---------------------------------------------------------------- helpers
+    // ---------------------------------------------------------------- helpers for processes and assets
+
+    // An executable shell script with this body; deleted after the test.
+    string Script(string body) {
+        if (Application.platform == RuntimePlatform.WindowsEditor) Assert.Ignore("Uses a shell script.");
+        var path = Path.Combine(Path.GetTempPath(), "optima-script-" + Guid.NewGuid().ToString("N"));
+        File.WriteAllText(path, "#!/bin/sh\n" + body + "\n");
+        Process.Start("/bin/chmod", $"+x \"{path}\"").WaitForExit();
+        scripts.Add(path);
+        return path;
+    }
+
+    static bool Alive(string pid) {
+        using (var kill = Process.Start(new ProcessStartInfo("/bin/kill", "-0 " + pid.Trim()) { UseShellExecute = false, RedirectStandardError = true })) {
+            kill.WaitForExit();
+            return kill.ExitCode == 0;
+        }
+    }
+
+    static string Error(Task task) => task.Exception?.InnerException is OptimaException e ? e.Message : task.Exception?.ToString();
+
+    // Results of the package in its folder for meshes that are not assets.
+    static string[] Outputs() => AssetDatabase.IsValidFolder("Assets/Optima")
+        ? AssetDatabase.FindAssets("", new[] { "Assets/Optima" }).Select(AssetDatabase.GUIDToAssetPath).OrderBy(p => p).ToArray()
+        : new string[0];
+
+    // ---------------------------------------------------------------- helpers for meshes
 
     // The sphere as an OBJ model with two materials, imported by Unity with Read/Write off.
     GameObject ImportBall(out string path) {
-        path = $"{Folder}/ball.obj";
-        File.WriteAllText($"{Folder}/ball.mtl", "newmtl m0\nKd 1 0 0\nnewmtl m1\nKd 0 0 1\n");
+        path = $"{folder}/ball.obj";
+        File.WriteAllText($"{folder}/ball.mtl", "newmtl m0\nKd 1 0 0\nnewmtl m1\nKd 0 0 1\n");
         File.WriteAllText(path, "mtllib ball.mtl\n" + Obj(sphere.GetComponent<MeshFilter>().sharedMesh));
         AssetDatabase.ImportAsset(path);
         var importer = (ModelImporter)AssetImporter.GetAtPath(path);
@@ -358,9 +501,6 @@ public class OptimaTests {
 
     static GameObject[] SceneRoots() => UnityEngine.SceneManagement.SceneManager.GetActiveScene().GetRootGameObjects();
 
-    static string Which(string name) =>
-        (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
-            .Select(d => Path.Combine(d, name)).FirstOrDefault(File.Exists);
 }
 
 }

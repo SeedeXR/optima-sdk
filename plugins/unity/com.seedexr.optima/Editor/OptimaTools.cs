@@ -3,11 +3,13 @@
 //
 // Create LODs and Reduce for selected GameObjects. Each mesh goes to the optima CLI as OBJ and comes back as a new
 // Mesh asset; the originals are only read. The CLI runs as a separate process while the editor keeps running, with a
-// cancelable progress bar. Call the async methods from the main thread.
+// cancelable progress bar. Script reloads wait until a run ends; quitting the editor ends it. Call the async methods
+// from the main thread.
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -24,24 +26,40 @@ public sealed class OptimaException : Exception {
     public OptimaException(string message) : base(message) {}
 }
 
+[InitializeOnLoad]
 public static class OptimaTools {
     /// True while a menu command runs.
     public static bool Busy { get; private set; }
+
+    // What runs now, to end it if the editor quits or reloads scripts anyway.
+    static readonly HashSet<Process> Processes = new HashSet<Process>();
+    static readonly HashSet<string> Folders = new HashSet<string>();
+
+    static OptimaTools() {
+        EditorApplication.quitting += StopAll;
+        AssemblyReloadEvents.beforeAssemblyReload += StopAll;
+    }
+
+    // Also called by the tests.
+    static void StopAll() {
+        foreach (var p in Processes.ToArray()) Kill(p);
+        foreach (var d in Folders.ToArray()) Delete(d);
+        Processes.Clear();
+        Folders.Clear();
+    }
 
     /// The executable: OPTIMA, then Project Settings > optima, then PATH and the usual install folders.
     public static string FindExecutable() {
         var env = Environment.GetEnvironmentVariable("OPTIMA");
         if (!string.IsNullOrEmpty(env))
             return File.Exists(env) ? env : throw new OptimaException($"The OPTIMA environment variable names {env}, which does not exist.");
-        var configured = OptimaSettings.instance.executable;
+        var configured = OptimaUserSettings.instance.executable;
         if (!string.IsNullOrEmpty(configured))
             return File.Exists(configured) ? configured
                 : throw new OptimaException($"The executable in Project Settings > optima does not exist: {configured}");
         var name = Application.platform == RuntimePlatform.WindowsEditor ? "optima.exe" : "optima";
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        var programs = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-        var usual = new[] { "/usr/local/bin", "/opt/homebrew/bin", Path.Combine(home, ".local", "bin"), @"C:\optima\bin",
-                            Path.Combine(programs, "optima", "bin") };
+        var usual = new[] { "/usr/local/bin", "/opt/homebrew/bin", Path.Combine(home, ".local", "bin"), @"C:\optima\bin" };
         var path = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator);
         foreach (var dir in path.Concat(usual).Where(d => d != "")) {
             var candidate = Path.Combine(dir, name);
@@ -54,51 +72,51 @@ public static class OptimaTools {
     /// A new GameObject, saved as a prefab next to the model, with an LODGroup: the original meshes, then one
     /// reduction for each ratio in the settings.
     public static async Task<GameObject> CreateLodsAsync(GameObject source, CancellationToken token = default) {
-        var settings = OptimaSettings.instance;
-        var problem = settings.Problem();
-        if (problem != null) throw new OptimaException("Project Settings > optima: " + problem);
-        var ratios = settings.lodRatios.ToArray();
-        var heights = settings.screenHeights.ToArray();
-        var levels = await ReduceAll(source, ratios, k => "_LOD" + (k + 1), token);
+        var heights = OptimaSettings.instance.screenHeights.ToArray();
+        var levels = await ReduceAll(source, true, token);
+        var count = levels.Values.First().Length + 1;
 
         var folder = OutputFolder(source);
-        var assetPath = AssetDatabase.GenerateUniqueAssetPath($"{folder}/{source.name}_LODs.asset");
+        var name = FileName(source.name);
+        var assetPath = AssetDatabase.GenerateUniqueAssetPath($"{folder}/{name}_LODs.asset");
+        AssetDatabase.CreateAsset(ScriptableObject.CreateInstance<OptimaMeshes>(), assetPath);
+        foreach (var m in levels.Values.SelectMany(l => l)) AssetDatabase.AddObjectToAsset(m, assetPath);
         var persisted = new Dictionary<Object, Object>();
-        Save(levels.Values.SelectMany(l => l), assetPath);
         var root = new GameObject(source.name + "_LODs");
         root.transform.SetParent(SceneParent(source), false);
         CopyTransform(source.transform, root.transform);
-        var lods = new LOD[ratios.Length + 1];
-        for (var level = 0; level < lods.Length; level++) {
+        var lods = new LOD[count];
+        for (var level = 0; level < count; level++) {
             var copy = CopyRenderers(source.transform, root.transform,
                                      m => level == 0 ? Persist(m, assetPath, persisted) : levels[m][level - 1]);
             copy.name = "LOD" + level;
+            copy.gameObject.SetActive(true);
             copy.localPosition = Vector3.zero;
             copy.localRotation = Quaternion.identity;
             copy.localScale = Vector3.one;
-            var renderers = copy.GetComponentsInChildren<Renderer>();
+            // Inactive renderers are listed too: they draw nothing now, and if turned on they switch with their level.
+            var renderers = copy.GetComponentsInChildren<Renderer>(true);
             foreach (var r in renderers) r.sharedMaterials = r.sharedMaterials.Select(m => Persist(m, assetPath, persisted)).ToArray();
             lods[level] = new LOD(heights[level], renderers);
         }
         var group = root.AddComponent<LODGroup>();
         group.SetLODs(lods);
         group.RecalculateBounds();
+        root.SetActive(source.activeSelf);
         AssetDatabase.SaveAssets();
-        var prefabPath = AssetDatabase.GenerateUniqueAssetPath($"{folder}/{source.name}_LODs.prefab");
+        var prefabPath = AssetDatabase.GenerateUniqueAssetPath($"{folder}/{name}_LODs.prefab");
         PrefabUtility.SaveAsPrefabAssetAndConnect(root, prefabPath, InteractionMode.AutomatedAction);
         Undo.RegisterCreatedObjectUndo(root, "Create LODs");
-        Debug.Log($"optima: created {prefabPath} with {lods.Length} levels.", root);
+        Debug.Log($"optima: created {prefabPath} with {count} levels.", root);
         return root;
     }
 
     /// A reduced copy of the source next to it, with new Mesh assets that keep the share of triangles in the settings.
     public static async Task<GameObject> ReduceAsync(GameObject source, CancellationToken token = default) {
-        var settings = OptimaSettings.instance;
-        var problem = settings.Problem();
-        if (problem != null) throw new OptimaException("Project Settings > optima: " + problem);
-        var reduced = await ReduceAll(source, new[] { settings.reduceRatio }, _ => "_reduced", token);
-        var assetPath = AssetDatabase.GenerateUniqueAssetPath($"{OutputFolder(source)}/{source.name}_reduced.asset");
-        Save(reduced.Values.Select(l => l[0]), assetPath);
+        var reduced = await ReduceAll(source, false, token);
+        var assetPath = AssetDatabase.GenerateUniqueAssetPath($"{OutputFolder(source)}/{FileName(source.name)}_reduced.asset");
+        AssetDatabase.CreateAsset(ScriptableObject.CreateInstance<OptimaMeshes>(), assetPath);
+        foreach (var m in reduced.Values) AssetDatabase.AddObjectToAsset(m[0], assetPath);
         AssetDatabase.SaveAssets();
         var copy = CopyRenderers(source.transform, SceneParent(source), m => reduced[m][0]);
         copy.name = source.name + "_reduced";
@@ -107,34 +125,52 @@ public static class OptimaTools {
         return copy.gameObject;
     }
 
-    // Every mesh under the source, reduced to each ratio: one optima process per mesh, all run before anything is
-    // read back, so a cancel leaves nothing behind.
-    static async Task<Dictionary<Mesh, Mesh[]>> ReduceAll(GameObject source, float[] ratios, Func<int, string> suffix,
-                                                          CancellationToken token) {
+    // Every mesh under the source, reduced to each LOD ratio (lods) or to the Reduce ratio: one optima process per
+    // mesh, all run before anything is read back, so a cancel leaves nothing of this object behind.
+    static async Task<Dictionary<Mesh, Mesh[]>> ReduceAll(GameObject source, bool lods, CancellationToken token) {
+        var settings = OptimaSettings.instance;
+        var problem = settings.Problem(lods);
+        if (problem != null) throw new OptimaException("Project Settings > optima: " + problem);
+        var ratios = lods ? settings.lodRatios.ToArray() : new[] { settings.reduceRatio };
         var meshes = source.GetComponentsInChildren<MeshFilter>(true).Select(f => f.sharedMesh).Where(m => m != null)
                            .Distinct().ToArray();
-        if (meshes.Length == 0) throw new OptimaException($"{source.name} has no MeshFilter with a mesh.");
+        var name = source.name;
+        if (meshes.Length == 0) throw new OptimaException($"{name} has no MeshFilter with a mesh.");
         var exe = FindExecutable();
         var dir = Path.Combine(Path.GetTempPath(), "optima-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
+        Folders.Add(dir);
+        EditorApplication.LockReloadAssemblies();  // a reload would lose this method half-way
         try {
-            var arguments = string.Join(",", ratios.Select(r => r.ToString("0.#####", System.Globalization.CultureInfo.InvariantCulture)));
+            var list = string.Join(",", ratios.Select(r => r.ToString("G9", CultureInfo.InvariantCulture)));
+            var logs = new string[meshes.Length];
             for (var i = 0; i < meshes.Length; i++) {
                 var input = Path.Combine(dir, i + ".obj");
                 ObjMesh.Write(meshes[i], input);
-                var log = await Run(exe, $"optima: {source.name}", $"{meshes[i].name} ({i + 1} of {meshes.Length})",
+                logs[i] = await Run(exe, $"optima: {name}", $"{meshes[i].name} ({i + 1} of {meshes.Length})",
                                     (float)i / meshes.Length, token,
-                                    "lod", input, "--ratios", arguments, "--prefix", Path.Combine(dir, i.ToString()), "--ext", ".obj");
-                Debug.Log($"optima: {meshes[i].name}\n{log}");
+                                    "lod", input, "--ratios", list, "--prefix", Path.Combine(dir, i.ToString()), "--ext", ".obj");
+                Debug.Log($"optima: {meshes[i].name}\n{logs[i]}");
+                if (source == null || meshes.Any(m => m == null)) throw new OptimaException($"{name} was deleted while optima ran.");
             }
             var result = new Dictionary<Mesh, Mesh[]>();
             for (var i = 0; i < meshes.Length; i++) {
-                result[meshes[i]] = ratios.Select((_, k) => ObjMesh.Read(Path.Combine(dir, $"{i}_lod{k}.obj"), meshes[i],
-                                                                         meshes[i].name + suffix(k))).ToArray();
+                result[meshes[i]] = new Mesh[ratios.Length];
+                for (var k = 0; k < ratios.Length; k++) {
+                    var file = Path.Combine(dir, $"{i}_lod{k}.obj");
+                    if (!File.Exists(file)) throw new OptimaException($"optima wrote no result for {meshes[i].name}. It printed:\n{logs[i]}");
+                    try {
+                        result[meshes[i]][k] = ObjMesh.Read(file, meshes[i], meshes[i].name + (lods ? "_LOD" + (k + 1) : "_reduced"));
+                    } catch (Exception e) when (e is FormatException || e is IndexOutOfRangeException || e is ArgumentException) {
+                        throw new OptimaException($"Cannot read what optima wrote for {meshes[i].name}: {e.Message}");
+                    }
+                }
             }
             return result;
         } finally {
-            Directory.Delete(dir, true);
+            EditorApplication.UnlockReloadAssemblies();
+            Folders.Remove(dir);
+            Delete(dir);
         }
     }
 
@@ -155,6 +191,7 @@ public static class OptimaTools {
             } catch (Win32Exception e) {
                 throw new OptimaException($"Cannot start {exe}: {e.Message}");
             }
+            Processes.Add(process);
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
             var clock = Stopwatch.StartNew();
@@ -167,13 +204,41 @@ public static class OptimaTools {
                 process.WaitForExit();  // the rest of the output
             } finally {
                 EditorUtility.ClearProgressBar();
-                try { process.Kill(); } catch (InvalidOperationException) {}  // already ended
+                Kill(process);
+                Processes.Remove(process);
             }
             lock (output) {
                 if (process.ExitCode != 0)
                     throw new OptimaException($"optima {arguments[0]} failed with exit code {process.ExitCode}:\n{output.ToString().Trim()}");
                 return output.ToString().Trim();
             }
+        }
+    }
+
+    // Ends the process and its children, such as optima under a wrapper script. Unity's runtime has no
+    // Process.Kill(true), so the system tools do it.
+    static void Kill(Process process) {
+        try {
+            if (process.HasExited) return;
+            var windows = Application.platform == RuntimePlatform.WindowsEditor;
+            using (var tree = Process.Start(new ProcessStartInfo(windows ? "taskkill" : "/usr/bin/pkill",
+                                                                 windows ? $"/T /F /PID {process.Id}" : $"-P {process.Id}") {
+                       UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
+                   }))
+                tree?.WaitForExit(5000);
+            if (!process.HasExited) process.Kill();
+            process.WaitForExit(5000);  // Windows keeps the files open until it has ended
+        } catch (Exception e) when (e is InvalidOperationException || e is Win32Exception) {
+            // it ended by itself in between, or the system tool is missing and only the process itself ends
+            try { if (!process.HasExited) process.Kill(); } catch (InvalidOperationException) {}
+        }
+    }
+
+    static void Delete(string dir) {
+        try {
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        } catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) {
+            Debug.LogWarning($"optima: could not delete {dir}: {e.Message}");
         }
     }
 
@@ -185,14 +250,11 @@ public static class OptimaTools {
         return "Assets/Optima";
     }
 
-    // All meshes in one asset file: the first is the main asset.
-    static void Save(IEnumerable<Mesh> meshes, string path) {
-        var first = true;
-        foreach (var m in meshes) {
-            if (first) AssetDatabase.CreateAsset(m, path);
-            else AssetDatabase.AddObjectToAsset(m, path);
-            first = false;
-        }
+    // A GameObject name as a file name on every system.
+    static string FileName(string name) {
+        var bad = Path.GetInvalidFileNameChars().Concat(new[] { '/', '\\', ':', '*', '?', '"', '<', '>', '|' }).ToArray();
+        var clean = new string(name.Select(c => bad.Contains(c) ? '_' : c).ToArray()).Trim(' ', '.');
+        return clean == "" ? "Model" : clean;
     }
 
     // A prefab can only refer to assets: objects that exist only in the scene are copied into the asset file.
@@ -216,17 +278,20 @@ public static class OptimaTools {
     }
 
     // The hierarchy under from, with only transforms, mesh filters and renderers; meshes are replaced by mesh(m).
+    // Active state, tag, layer and static flags are kept.
     static Transform CopyRenderers(Transform from, Transform parent, Func<Mesh, Mesh> mesh) {
-        var to = new GameObject(from.name).transform;
-        to.SetParent(parent, false);
-        CopyTransform(from, to);
-        to.gameObject.layer = from.gameObject.layer;
+        var source = from.gameObject;
+        var to = new GameObject(from.name) { tag = source.tag, layer = source.layer };
+        to.SetActive(source.activeSelf);
+        GameObjectUtility.SetStaticEditorFlags(to, GameObjectUtility.GetStaticEditorFlags(source));
+        to.transform.SetParent(parent, false);
+        CopyTransform(from, to.transform);
         if (from.TryGetComponent<MeshFilter>(out var filter) && filter.sharedMesh != null) {
-            to.gameObject.AddComponent<MeshFilter>().sharedMesh = mesh(filter.sharedMesh);
-            if (from.TryGetComponent<MeshRenderer>(out var renderer)) EditorUtility.CopySerialized(renderer, to.gameObject.AddComponent<MeshRenderer>());
+            to.AddComponent<MeshFilter>().sharedMesh = mesh(filter.sharedMesh);
+            if (from.TryGetComponent<MeshRenderer>(out var renderer)) EditorUtility.CopySerialized(renderer, to.AddComponent<MeshRenderer>());
         }
-        foreach (Transform child in from) CopyRenderers(child, to, mesh);
-        return to;
+        foreach (Transform child in from) CopyRenderers(child, to.transform, mesh);
+        return to.transform;
     }
 
     // ---------------------------------------------------------------- menus
@@ -235,7 +300,7 @@ public static class OptimaTools {
     const string AssetsLods = "Assets/optima/Create LODs", AssetsReduce = "Assets/optima/Reduce";
 
     [MenuItem(GameObjectLods, true), MenuItem(GameObjectReduce, true), MenuItem(AssetsLods, true), MenuItem(AssetsReduce, true)]
-    static bool CanRun() => !Busy && Selection.gameObjects.Any(HasMesh);
+    static bool CanRun() => !Busy && Selected().Any();
 
     [MenuItem(GameObjectLods, false, 30), MenuItem(AssetsLods, false, 30)]
     static void CreateLodsMenu() => RunForSelection(CreateLodsAsync);
@@ -243,24 +308,27 @@ public static class OptimaTools {
     [MenuItem(GameObjectReduce, false, 31), MenuItem(AssetsReduce, false, 31)]
     static void ReduceMenu() => RunForSelection(ReduceAsync);
 
-    static bool HasMesh(GameObject g) => g.GetComponentsInChildren<MeshFilter>(true).Any(f => f.sharedMesh != null);
+    // Selected objects with a mesh, without those inside another selected object.
+    static GameObject[] Selected() {
+        var all = Selection.gameObjects;
+        return all.Where(g => !all.Any(p => p != g && g.transform.IsChildOf(p.transform)))
+                  .Where(g => g.GetComponentsInChildren<MeshFilter>(true).Any(f => f.sharedMesh != null)).ToArray();
+    }
 
-    // async void is right for a menu command: every exception ends here as a message.
+    // async void is right for a menu command: every exception ends here as a message. On cancel or failure the
+    // objects finished before are kept.
     static async void RunForSelection(Func<GameObject, CancellationToken, Task<GameObject>> job) {
         if (Busy) return;
         Busy = true;
-        EditorApplication.LockReloadAssemblies();
         var created = new List<Object>();
         try {
-            foreach (var g in Selection.gameObjects.Where(HasMesh).ToArray()) created.Add(await job(g, CancellationToken.None));
+            foreach (var g in Selected()) created.Add(await job(g, CancellationToken.None));
         } catch (OperationCanceledException) {
             Debug.Log("optima: canceled.");
         } catch (Exception e) {
-            var message = e is OptimaException ? e.Message : e.ToString();
-            Debug.LogError("optima: " + message);
-            if (!Application.isBatchMode) EditorUtility.DisplayDialog("optima", message, "OK");
+            Debug.LogError("optima: " + (e is OptimaException ? e.Message : e.ToString()));
+            if (!Application.isBatchMode) EditorUtility.DisplayDialog("optima", e.Message, "OK");
         } finally {
-            EditorApplication.UnlockReloadAssemblies();
             Busy = false;
         }
         if (created.Count > 0) Selection.objects = created.ToArray();

@@ -1,17 +1,17 @@
 // optima - open-source geometry optimisation (reduction, remeshing, baking, LODs).
-// Copyright (c) 2026 Seede XR & Contributors. Licensed under the MIT license (see LICENSE.md).
+// Copyright (c) 2026 Seede XR & Contributors. Licensed under the MIT license ((see LICENSE)).
 //
-// Proof in the running editor, with its window open (plugins/unity/tests/run.sh --window): runs the real menu item
-// on a scene object, shows the original and each level side by side in wireframe, saves a picture of the editor
+// Proof in the running editor, with its window open. plugins/unity/tests/run.sh --window copies this file into the
+// temporary project and calls Run. It runs the real menu item on a scene object, shows the original and each level side by side in wireframe, saves a picture of the editor
 // window to the path after -screenshot, and quits with 0 on success.
 using System;
 using System.IO;
 using System.Linq;
+using System.Reflection;
+using Seedexr.Optima;
 using UnityEditor;
 using UnityEditorInternal;
 using UnityEngine;
-
-namespace Seedexr.Optima.Tests {
 
 public static class Screenshot {
     static string path;
@@ -24,7 +24,10 @@ public static class Screenshot {
         started = DateTime.Now;
         var materials = new[] { new Color(0.9f, 0.3f, 0.2f), new Color(0.2f, 0.5f, 0.9f) }
             .Select(c => new Material(Shader.Find("Standard")) { color = c }).ToArray();  // scene-only, as often
-        ball = OptimaTests.Sphere(64, 32, materials);
+        // The sphere of the package tests: two halves, two materials, a UV seam.
+        var sphere = Type.GetType("Seedexr.Optima.Tests.OptimaTests, Seedexr.Optima.Editor.Tests")
+            .GetMethod("Sphere", BindingFlags.NonPublic | BindingFlags.Static);
+        ball = (GameObject)sphere.Invoke(null, new object[] { 64, 32, materials });
         ball.transform.position = new Vector3(-3, 0, 0);
         Selection.activeGameObject = ball;
         if (!EditorApplication.ExecuteMenuItem("GameObject/optima/Create LODs")) Quit(1, "the menu item did not run");
@@ -32,7 +35,7 @@ public static class Screenshot {
     }
 
     static void Update() {
-        if ((DateTime.Now - started).TotalSeconds > 120) Quit(1, "timed out");
+        if ((DateTime.Now - started).TotalSeconds > 120) { Quit(1, "timed out"); return; }
         if (OptimaTools.Busy) return;
         if (result == null) {
             result = Selection.activeGameObject;
@@ -72,4 +75,3 @@ public static class Screenshot {
     }
 }
 
-}

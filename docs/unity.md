@@ -15,7 +15,8 @@ In **Window > Package Manager**, click **+**, then one of:
 ## Use it
 
 Select one or more objects with a `MeshFilter`, in the Hierarchy or as models in the Project window. Any model
-that Unity imported works: FBX, OBJ, glTF or a mesh made by a script.
+that Unity imported works: FBX, OBJ, glTF or a mesh made by a script. When a parent and its child are both
+selected, the parent is processed with everything under it, once.
 
 | Command | Result |
 |---|---|
@@ -24,12 +25,15 @@ that Unity imported works: FBX, OBJ, glTF or a mesh made by a script.
 
 The same commands are in **Assets > optima** and in the context menus of the Hierarchy and the Project window.
 
-The new meshes go into one asset, `<name>_LODs.asset` or `<name>_reduced.asset`, next to the model. Meshes that
-are not assets, for example from the default cube or a script, put their results in `Assets/Optima`. A prefab
-can only refer to assets, so scene-only meshes and materials are copied into the asset too.
+The new meshes go into one asset, `<name>_LODs.asset` or `<name>_reduced.asset`, next to the model. They keep
+their names, such as `statue_LOD1`. Meshes that are not assets, for example from the default cube or a script, put
+their results in `Assets/Optima`. A prefab can only refer to assets, so scene-only meshes and materials are copied
+into the asset too. Characters that file names cannot hold, such as `/` and `:`, become `_` in the file names.
 
 optima runs as a separate process. The editor keeps running, and a progress bar shows the elapsed time. **Cancel**
-stops the process and creates nothing. The Console shows what optima reports for each mesh, for example:
+stops the process. Objects that were finished before, when several are selected, are kept; the one in progress
+leaves nothing. Script changes are applied when the run ends. Quitting the editor stops the run. The Console shows
+what optima reports for each mesh, for example:
 
 ```
 optima: ball
@@ -38,36 +42,43 @@ optima: ball
 ```
 
 From a build script, `await OptimaTools.CreateLodsAsync(gameObject)` and `await OptimaTools.ReduceAsync(gameObject)`
-(namespace `Seedexr.Optima`) return the new object. They throw `OptimaException` with a message when something fails.
+(namespace `Seedexr.Optima`) return the new object. Call them from the main thread, as menu items and editor
+callbacks run. They throw `OptimaException` with a message when something fails, and `OperationCanceledException`
+when canceled.
 
 ### What is kept
 
 | Kept | Not kept |
 |---|---|
 | Positions, normals, the first UV set, submeshes and their materials, renderer settings, the hierarchy | Other UV sets (lightmap UVs), vertex colours, bone weights and blend shapes |
-| Tangents, computed again when the original had them | Other components, such as colliders and scripts |
+| Active state, tag, layer and static flags of every object | Other components, such as colliders and scripts |
+| Tangents, computed again when the original had them | |
 
-Only `MeshFilter` meshes are read. Skinned meshes are left out.
+Only `MeshFilter` meshes are read. Skinned meshes are left out. Inactive objects stay inactive and are part of their
+level: they draw nothing, and if turned on later they switch with the level instead of showing at every distance.
 
 ## Settings
 
-**Edit > Project Settings > optima**, saved in `ProjectSettings/OptimaSettings.asset`.
+**Edit > Project Settings > optima**.
 
-| Setting | Default | Meaning |
-|---|---|---|
-| Executable | empty | Path of `optima` (Windows: `optima.exe`). The page shows which one is used |
-| Lod Ratios | 0.5, 0.25, 0.1 | Share of the triangles in LOD1, LOD2, and so on. One level for each ratio |
-| Screen Heights | 0.5, 0.25, 0.1, 0.02 | Screen height below which LOD0, LOD1, and so on give way to the next. The last one culls. One more than the ratios |
-| Reduce Ratio | 0.5 | Share of the triangles that Reduce keeps |
+| Setting | Default | Saved in | Meaning |
+|---|---|---|---|
+| Executable | empty | `UserSettings/OptimaSettings.asset` | Path of `optima` (Windows: `optima.exe`) on this machine. The page shows which one is used |
+| Lod Ratios | 0.5, 0.25, 0.1 | `ProjectSettings/OptimaSettings.asset` | Share of the triangles in LOD1, LOD2, and so on: more than 0, at most 1, decreasing. One level for each ratio |
+| Screen Heights | 0.5, 0.25, 0.1, 0.02 | `ProjectSettings/OptimaSettings.asset` | Screen height below which LOD0, LOD1, and so on give way to the next. The last one culls. One more than the ratios, decreasing |
+| Reduce Ratio | 0.5 | `ProjectSettings/OptimaSettings.asset` | Share of the triangles that Reduce keeps |
+
+The levels are shared with everyone who uses the project. The executable is per user: the usual Unity `.gitignore` keeps `UserSettings`
+out of version control. Each command checks only its own settings, so wrong screen heights do not stop Reduce.
 
 The executable is looked up in this order:
 
 1. The environment variable `OPTIMA`. It wins; use it on build machines.
 2. The path in the settings.
-3. `PATH`, then `/usr/local/bin`, `/opt/homebrew/bin`, `~/.local/bin`, `C:\optima\bin` and `Program Files\optima\bin`.
+3. `PATH`, then `/usr/local/bin`, `/opt/homebrew/bin`, `~/.local/bin` and `C:\optima\bin`.
 
-An editor started from the Hub does not see the `PATH` of your terminal. Leave the setting empty in shared projects
-and set `OPTIMA` or install to one of the folders above, as a path in the settings is the same for everyone.
+An editor started from the Hub does not see the `PATH` of your terminal: set the path, `OPTIMA`, or install to
+one of the folders above.
 
 ## Troubleshooting
 
@@ -76,33 +87,40 @@ and set `OPTIMA` or install to one of the folders above, as a path in the settin
 | `optima was not found on PATH or in ...` | Install optima, then set **Executable** in the settings or the `OPTIMA` variable |
 | `The OPTIMA environment variable names ..., which does not exist` | Fix or remove `OPTIMA`. It wins over the settings |
 | `optima lod failed with exit code ...` | The message holds what optima printed. Run the same command in a terminal to see more |
+| `optima wrote no result for ...` | The executable is not optima, or a wrapper script lost its output. The message holds what it printed |
 | `Cannot start ...` | The file is not an executable for this machine, or it is not executable. On macOS run `xattr -d com.apple.quarantine <path>/optima` and `chmod +x <path>/optima` |
+| `... was deleted while optima ran` | The selected object was deleted during the run. Run the command again |
+| `Project Settings > optima: ...` | A setting is out of range. The settings page shows the same message |
 | The menu items are grey | Nothing selected has a `MeshFilter` with a mesh, or a command is still running |
 | `Submesh ... is not made of triangles` | Lines and points cannot be reduced |
 | Normal maps look wrong on the new mesh | The material needs tangents: they are computed only when the original had them |
 
 ## Run the tests
 
-The tests are EditMode tests inside the package (`Tests/Editor`). The runner makes a temporary project outside the
+The tests are EditMode tests inside the package (`Tests/Editor`). They need `OPTIMA` set to the executable. They
+delete only what they created, so results in `Assets/Optima` stay. The runner makes a temporary project outside the
 repository, installs the package from disk with a `file:` path, and runs them in batch mode:
 
 ```bash
-plugins/unity/tests/run.sh
+OPTIMA=<path>/optima plugins/unity/tests/run.sh
 ```
 
-It takes about a minute and prints each test, then the totals:
+Without `OPTIMA` it uses the `optima` on `PATH`. It takes about 15 seconds on the test machine (macOS), and
+prints each test, then the totals:
 
 ```
-Passed  CreateLodsKeepsNormalsUvsAndMaterials  (0.30 s)
+Passed  CreateLodsKeepsNormalsUvsAndMaterials  (0.26 s)
 ...
-total="9" passed="9" failed="0" skipped="0"
+total="15" passed="15" failed="0" skipped="0"
 PASSED
 ```
 
-`--window` opens the editor once with its window, runs **Create LODs** from the menu on a sphere, saves a picture of
-the editor to `build-plugin/unity/screenshot.png`, and quits. `UNITY` sets the editor and `OPTIMA` the executable;
-without `OPTIMA` the runner uses `PATH` or builds optima into `build-plugin/rel`. Results and logs are in
-`build-plugin/unity`. The runner restores the editor's global preferences when it ends.
+`--window` opens the editor once with its window. It copies `plugins/unity/tests/Screenshot.cs` into the project,
+runs **Create LODs** from the menu on a sphere, saves a picture of the editor to `build-plugin/unity/screenshot.png`,
+and quits. `UNITY` sets the editor, `PACKAGE` where the manifest gets the package (for example a `git+file://` URL),
+and `TIMEOUT` the seconds the editor may take (600). Results and logs are in `build-plugin/unity`. On every exit,
+also after Ctrl-C, the runner restores the editor's global preferences and layouts and removes the files the editor
+made for the temporary project.
 
 ## Other formats and the C# binding
 

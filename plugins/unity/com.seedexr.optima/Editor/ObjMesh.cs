@@ -85,9 +85,9 @@ static class ObjMesh {
                     var corners = new int[f.Length - 1];
                     for (var c = 0; c < corners.Length; c++) {
                         var parts = f[c + 1].Split('/');
-                        var p = Index(parts[0], positions.Count);
-                        var uv = parts.Length > 1 && parts[1] != "" ? uvs[Index(parts[1], uvs.Count)] : Vector2.zero;
-                        var n = parts.Length > 2 && parts[2] != "" ? normals[Index(parts[2], normals.Count)] : Vector3.zero;
+                        var p = Index(parts[0]);
+                        var uv = parts.Length > 1 && parts[1] != "" ? uvs[Index(parts[1])] : Vector2.zero;
+                        var n = parts.Length > 2 && parts[2] != "" ? normals[Index(parts[2])] : Vector3.zero;
                         if (!vertex.TryGetValue((p, uv, n), out var v)) {
                             vertex.Add((p, uv, n), v = outPositions.Count);
                             outPositions.Add(positions[p]);
@@ -116,7 +116,7 @@ static class ObjMesh {
 
     static string F(float x) => x.ToString("G9", Invariant);
     static float P(string s) => float.Parse(s, Invariant);
-    static int Index(string s, int count) { var i = int.Parse(s, Invariant); return i < 0 ? count + i : i - 1; }
+    static int Index(string s) => int.Parse(s, Invariant) - 1;  // optima writes positive indices only
 }
 
 }

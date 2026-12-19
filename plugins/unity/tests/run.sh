@@ -6,9 +6,9 @@
 #   plugins/unity/tests/run.sh            batch mode; results in build-plugin/unity/results.xml
 #   plugins/unity/tests/run.sh --window   with the editor window: runs the menu item and saves
 #                                         build-plugin/unity/screenshot.png
-# Environment: UNITY (the editor executable), OPTIMA (the CLI; else PATH, else built into build-plugin/rel),
-# PACKAGE (where the manifest gets the package; default file:plugins/unity/com.seedexr.optima).
-# Exits non-zero on any failure. Restores the editor's global preferences afterwards.
+# Environment: OPTIMA (the CLI; else the one on PATH), UNITY (the editor executable), PACKAGE (where the manifest
+# gets the package; default file:plugins/unity/com.seedexr.optima), TIMEOUT (seconds for the editor, default 600).
+# Exits non-zero on any failure. The editor's global preferences and layouts are restored on every exit.
 set -uo pipefail
 
 repo=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -17,33 +17,62 @@ unity=${UNITY:-/Applications/Unity/Hub/Editor/6000.4.8f1/Unity.app/Contents/MacO
 out="$repo/build-plugin/unity"
 mkdir -p "$out"
 
-if [ -z "${OPTIMA:-}" ]; then
-  OPTIMA=$(command -v optima || true)
-  if [ -z "$OPTIMA" ]; then
-    OPTIMA="$repo/build-plugin/rel/optima"
-    if [ ! -x "$OPTIMA" ]; then
-      cmake -S "$repo" -B "$repo/build-plugin/rel" -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPTIMA_WITH_LEAN=OFF >/dev/null &&
-        cmake --build "$repo/build-plugin/rel" --target optima >/dev/null || { echo "Building optima failed" >&2; exit 1; }
-    fi
-  fi
-fi
+OPTIMA=${OPTIMA:-$(command -v optima || true)}
+[ -x "$OPTIMA" ] || { echo "Set OPTIMA to the optima executable, or put optima on PATH" >&2; exit 1; }
 export OPTIMA
 [ -x "$unity" ] || { echo "Unity not found at $unity; set UNITY" >&2; exit 1; }
 
 project=$(mktemp -d "${TMPDIR:-/tmp}/optima-unity-XXXXXX")
 name=$(basename "$project")
+saved="$project.prefs"
 prefs=com.unity3d.UnityEditor5.x
-if [ "$(uname)" = Darwin ]; then defaults export "$prefs" "$out/prefs.plist" 2>/dev/null; fi
+editor_prefs="$HOME/Library/Preferences/Unity/Editor-5.x"  # layouts, overlays, shortcuts
+if [ "$(uname)" = Darwin ]; then
+  mkdir -p "$saved"
+  defaults export "$prefs" "$saved/prefs.plist" 2>/dev/null
+  [ -d "$editor_prefs" ] && cp -Rp "$editor_prefs" "$saved/editor"
+fi
+
+# No editor of the temporary project may outlive the script: it would write the preferences after they are restored.
+stop_editors() {
+  pkill -f -- "-projectPath $project" || return 0
+  for _ in $(seq 20); do pgrep -f -- "-projectPath $project" >/dev/null || return 0; sleep 0.5; done
+  pkill -9 -f -- "-projectPath $project"
+  while pgrep -f -- "-projectPath $project" >/dev/null; do sleep 0.5; done
+}
+
 cleanup() {
+  [ -n "${watchdog:-}" ] && kill "$watchdog" 2>/dev/null
+  stop_editors
   rm -rf "$project"
-  if [ "$(uname)" = Darwin ]; then  # the editor records the last project and makes per-project files
-    [ -f "$out/prefs.plist" ] && defaults import "$prefs" "$out/prefs.plist" && rm "$out/prefs.plist"
+  if [ "$(uname)" = Darwin ]; then  # the editor records the last project, window frames and layouts
+    if [ -f "$saved/prefs.plist" ]; then  # import alone keeps keys the editor added
+      defaults delete "$prefs" 2>/dev/null
+      defaults import "$prefs" "$saved/prefs.plist" || { echo "Restore them with: defaults import $prefs $saved/prefs.plist" >&2; return; }
+    fi
+    if [ -d "$saved/editor" ]; then rm -rf "$editor_prefs" && cp -Rp "$saved/editor" "$editor_prefs"; fi
     defaults delete "unity.DefaultCompany.$name" 2>/dev/null
     rm -f "$HOME/Library/Preferences/unity.DefaultCompany.$name.plist"
     rm -rf "$HOME/Library/Application Support/DefaultCompany/$name"
   fi
+  rm -rf "$saved"
 }
 trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
+
+# Runs the editor with a time limit: a modal dialog (a wrong PACKAGE, a crash report) would wait forever.
+editor() {
+  "$unity" -projectPath "$project" "$@" &
+  local pid=$!
+  perl -e 'sleep shift; print STDERR "Timed out\n"; kill 9, shift' "${TIMEOUT:-600}" "$pid" &
+  watchdog=$!
+  wait "$pid"
+  local status=$?
+  kill "$watchdog" 2>/dev/null
+  watchdog=
+  stop_editors
+  return $status
+}
 
 mkdir -p "$project/Assets" "$project/Packages" "$project/ProjectSettings"
 echo "m_EditorVersion: 6000.4.8f1" > "$project/ProjectSettings/ProjectVersion.txt"  # not a new project: no template packages
@@ -60,8 +89,9 @@ EOF
 
 if [ "${1:-}" = --window ]; then
   rm -f "$out/screenshot.png"
-  "$unity" -projectPath "$project" -executeMethod Seedexr.Optima.Tests.Screenshot.Run \
-    -screenshot "$out/screenshot.png" -logFile "$out/window.log"
+  mkdir -p "$project/Assets/Editor"
+  cp "$repo/plugins/unity/tests/Screenshot.cs" "$project/Assets/Editor/"
+  editor -executeMethod Screenshot.Run -screenshot "$out/screenshot.png" -logFile "$out/window.log"
   status=$?
   grep "^optima" "$out/window.log"
   [ $status -eq 0 ] && [ -f "$out/screenshot.png" ] || { echo "FAILED (exit $status); see $out/window.log"; exit 1; }
@@ -70,8 +100,7 @@ if [ "${1:-}" = --window ]; then
 fi
 
 rm -f "$out/results.xml"
-"$unity" -batchmode -nographics -projectPath "$project" -runTests -testPlatform EditMode \
-  -testResults "$out/results.xml" -logFile "$out/editor.log"
+editor -batchmode -nographics -runTests -testPlatform EditMode -testResults "$out/results.xml" -logFile "$out/editor.log"
 status=$?
 if [ ! -f "$out/results.xml" ]; then
   grep -E "error CS|Aborting|Exception" "$out/editor.log" | sort -u | head -20
