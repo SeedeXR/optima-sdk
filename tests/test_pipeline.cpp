@@ -748,8 +748,18 @@ OPTIMA_TEST(pipeline, hidden_removal_keeps_small_parts_near_walls_seen_through_a
         for (Vec3& p : cube.positions) p = p + at;
         CHECK(m.append(cube));
     }
+    const Index sealedFrom = m.triangleCount();  // a closed box with a cube in it: hidden whatever the slit shows
+    for (Real half : {Real(0.08), Real(0.02)}) {
+        Mesh sealed = boxMesh(half, true);
+        for (Vec3& p : sealed.positions) p = p + Vec3{Real(0.5), Real(0.5), Real(-0.5)};
+        CHECK(m.append(sealed));
+    }
     Mesh less = m;
-    CHECK(removeHiddenTriangles(less) > 0);
+    less.materials.resize(less.triangleCount());
+    std::iota(less.materials.begin(), less.materials.end(), 0u);
+    removeHiddenTriangles(less);
+    for (Index id : less.materials) CHECK(id < sealedFrom + 12);  // the inner cube went
+    less.materials.clear();
     MeshQuery before, after;
     before.build(m);
     after.build(less);
@@ -767,6 +777,74 @@ OPTIMA_TEST(pipeline, hidden_removal_keeps_small_parts_near_walls_seen_through_a
         }
     }
     CHECK(through > 100000);
+    CHECK_EQ(changed, 0);
+}
+
+// A cube far from anything seen through a slit, near a corner of a closed box: no nearby part lends it a view, but the
+// slit itself does, as the place where the lines of sight of other parts leave the box.
+OPTIMA_TEST(pipeline, hidden_removal_aims_through_the_openings_others_are_seen_through) {
+    const Real slit = Real(2) / 150;
+    Mesh m;
+    auto quad = [&](Vec3 a, Vec3 b, Vec3 c, Vec3 d) {
+        const Index i = m.addVertex(a), j = m.addVertex(b), k = m.addVertex(c), l = m.addVertex(d);
+        m.addTriangle(i, j, k);
+        m.addTriangle(i, k, l);
+    };
+    for (int axis = 0; axis < 3; ++axis) {  // one-sided walls facing out, the front in two around a slit at x in (0, slit)
+        for (int side : {-1, 1}) {
+            const int u = (axis + 1) % 3, v = (axis + 2) % 3;
+            Vec3 q[4];
+            const Real corners[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+            if (axis == 1 && side < 0) {
+                quad({-1, -1, -1}, {0, -1, -1}, {0, -1, 1}, {-1, -1, 1});
+                quad({slit, -1, -1}, {1, -1, -1}, {1, -1, 1}, {slit, -1, 1});
+                continue;
+            }
+            for (int k = 0; k < 4; ++k) {
+                q[k][axis] = Real(side);
+                q[k][u] = corners[k][0];
+                q[k][v] = corners[k][1];
+            }
+            if (side < 0) std::swap(q[1], q[3]);
+            quad(q[0], q[1], q[2], q[3]);
+        }
+    }
+    const Vec3 eye{Real(1.2), Real(-1.6), Real(-0.4)}, through{slit / 2, -1, 0};  // a lone cube where that line nears the far wall
+    const Vec3 lone = through + normalize(through - eye) * Real(1.08);
+    for (const Vec3 at : {Vec3{slit / 2, Real(0.3), 0}, lone}) {
+        Mesh cube = boxMesh(Real(0.01), true);
+        for (Vec3& p : cube.positions) p = p + at;
+        CHECK(m.append(cube));
+    }
+    CHECK(std::fabs(lone.x) < Real(0.98) && std::fabs(lone.y) < Real(0.98) && std::fabs(lone.z) < Real(0.98));
+    const Index sealedFrom = m.triangleCount();  // a closed box with a cube in it: hidden whatever the slit shows
+    for (Real half : {Real(0.08), Real(0.02)}) {
+        Mesh sealed = boxMesh(half, true);
+        for (Vec3& p : sealed.positions) p = p + Vec3{Real(0.5), Real(0.5), Real(-0.5)};
+        CHECK(m.append(sealed));
+    }
+    Mesh less = m;
+    less.materials.resize(less.triangleCount());
+    std::iota(less.materials.begin(), less.materials.end(), 0u);
+    removeHiddenTriangles(less);
+    for (Index id : less.materials) CHECK(id < sealedFrom + 12);  // the inner cube went
+    less.materials.clear();
+    MeshQuery before, after;
+    before.build(m);
+    after.build(less);
+    int onLone = 0, changed = 0;
+    for (int i = -20; i <= 20; ++i) {
+        for (int j = -20; j <= 20; ++j) {  // from the eye toward the lone cube, through the slit
+            const Vec3 to = lone + Vec3{Real(i) * Real(0.0005), Real(0), Real(j) * Real(0.0005)};
+            SurfaceHit a, b;
+            if (!before.raycast(eye, to - eye, a)) continue;
+            const Vec3 hit = eye + (to - eye) * a.t;
+            if (length(hit - lone) > Real(0.02)) continue;
+            ++onLone;
+            changed += !after.raycast(eye, to - eye, b) || a.t != b.t;
+        }
+    }
+    CHECK(onLone > 50);
     CHECK_EQ(changed, 0);
 }
 

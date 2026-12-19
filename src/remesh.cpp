@@ -981,13 +981,17 @@ Index removeHiddenTriangles(Mesh& mesh, const VisibilitySettings& settings) {
     // Whether `t` sees out through where the way from `q` to its viewer `to` passes: after `to` itself, through where
     // that way leaves the bounding box, where an opening in a face of the box lies, then through points along it, as one
     // of them may lie in an opening further in; where, in viewer[t].
-    auto through = [&](Index t, Vec3 q, Vec3 to) {
-        const Vec3 n = normalize(triangleNormal(corner(t, 0), corner(t, 1), corner(t, 2)));
+    auto exitOf = [&](Vec3 q, Vec3 to) {  // the share of the way from q to `to` at which it leaves the bounding box
         Real exit = 1;
         for (int d = 0; d < 3; ++d) {
             const Real step = to[d] - q[d];
             if (step != 0) exit = std::min(exit, ((step > 0 ? box.mx[d] : box.mn[d]) - q[d]) / step);
         }
+        return exit;
+    };
+    auto through = [&](Index t, Vec3 q, Vec3 to) {
+        const Vec3 n = normalize(triangleNormal(corner(t, 0), corner(t, 1), corner(t, 2)));
+        const Real exit = exitOf(q, to);
         for (uint32_t i = 0, points = std::min<uint32_t>(pointCount(t), 8); i < points; ++i) {
             double turn;
             const Vec3 p = pointOf(t, i, turn);
@@ -1013,6 +1017,21 @@ Index removeHiddenTriangles(Mesh& mesh, const VisibilitySettings& settings) {
         }
         if (cells.empty()) break;
         std::sort(cells.begin(), cells.end(), [](const Shown& a, const Shown& b) { return a.key != b.key ? a.key < b.key : a.t < b.t; });
+        // The openings: where the lines of sight of parts seen from inside leave the box, at least 2% of the diagonal
+        // away; the 16 cells of the box surface that most of them leave through.
+        std::map<int64_t, std::pair<int, Vec3>> leaving;
+        for (Index t = 0; t < count; ++t) {
+            if (!visible[t]) continue;
+            const Vec3 q = middleOf(t), out = q + (viewer[t] - q) * exitOf(q, viewer[t]);
+            if (length(out - q) < box.diagonal() * Real(0.02)) continue;
+            auto [it, fresh] = leaving.try_emplace(keyOf(cellOf(out, 0), cellOf(out, 1), cellOf(out, 2)), std::make_pair(0, out));
+            ++it->second.first;
+        }
+        std::vector<std::pair<int, int64_t>> busiest;
+        for (const auto& [key, entry] : leaving) busiest.push_back({-entry.first, key});
+        std::sort(busiest.begin(), busiest.end());
+        std::vector<Vec3> openings;
+        for (size_t i = 0; i < busiest.size() && i < 16; ++i) openings.push_back(leaving[busiest[i].second].second);
         std::vector<Index> tries, rank(place.size(), 0), unseen(place.size(), 0);
         for (Index t = 0; t < count; ++t) unseen[partOf[t]] += !visible[t];
         for (Index t = 0; t < count; ++t) {
@@ -1043,6 +1062,16 @@ Index removeHiddenTriangles(Mesh& mesh, const VisibilitySettings& settings) {
                 }
                 std::sort(near.begin(), near.end());
                 for (size_t k = 0; k < near.size() && k < 4 && !now[t]; ++k) now[t] = through(t, middleOf(near[k].second), viewer[near[k].second]);
+                const Vec3 n = normalize(triangleNormal(corner(t, 0), corner(t, 1), corner(t, 2)));
+                for (size_t k = 0; k < openings.size() && !now[t]; ++k) {  // then straight through the openings
+                    for (uint32_t i = 0, points = std::min<uint32_t>(pointCount(t), 8); i < points && !now[t]; ++i) {
+                        double turn;
+                        const Vec3 p = pointOf(t, i, turn);
+                        if (length(openings[k] - p) == Real(0)) continue;
+                        const Vec3 at = p + normalize(openings[k] - p) * (4 * radius);
+                        if (reaches(p, n, at)) now[t] = 1, viewer[t] = at;
+                    }
+                }
             }
         });
         found.clear();

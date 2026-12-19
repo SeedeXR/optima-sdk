@@ -76,8 +76,9 @@ None was requested; listed so that the distance to large commercial tools is kno
     3,000 cubes of 8 mm near its walls, 1,149 met something else. A line through a point beside a 7 mm slit misses it;
     after the nearby part's viewer, unseen triangles now aim through where its line of sight leaves the bounding box:
     none (2026-12-19)
-  - Rendered from 2,000 directions at 2,048 pixels, the slit box still loses 6 seen triangles, all of one cube near the
-    top wall (617 before the fix; 9 at 512 rays). Find what that cube's triangles try
+  - The slit box lost 6 seen triangles of one cube far from any part seen through the slit (renders from 2,000
+    directions). Unseen triangles now also aim through the openings, where the lines of sight of parts seen from
+    inside leave the box: the slit box keeps all of it, as every point in an open box sees out (2026-12-19)
   - Mostly hidden models: on a closed box of 150 x 150 quads per face with 20,000 hidden cubes, the search for nearby
     visible parts spends 4 to 7 s on 240,000 triangles and finds none. A quicker way to tell that a part has no donor
     seen from its side would save that
