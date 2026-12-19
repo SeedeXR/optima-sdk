@@ -3870,6 +3870,41 @@ OPTIMA_TEST(pipeline, billboard_clouds_find_the_planes_and_show_their_own) {
             CHECK(any);
         }
     }
+    {  // Without a tolerance it is chosen: tight for a solid, loose for leaves scattered in a ball.
+        auto chosen = [&](const Mesh& m) {  // which of the four explicit tolerances gives the same cloud
+            Mesh automatic;
+            MeshLoadInfo info;
+            std::string error;
+            BillboardSettings choose;
+            choose.size = 64;
+            choose.cloud = 48;
+            CHECK_MSG(bakeBillboards(m, lookFrom(red, {}), choose, automatic, info, error), error);
+            for (Real share : {Real(0.005), Real(0.01), Real(0.02), Real(0.04)}) {
+                Mesh fixed;
+                choose.tolerance = share;
+                CHECK_MSG(bakeBillboards(m, lookFrom(red, {}), choose, fixed, info, error), error);
+                if (fixed.positions == automatic.positions && fixed.indices == automatic.indices) return share;
+                choose.tolerance = 0;
+            }
+            return Real(0);
+        };
+        Mesh stick = boxMesh(Real(0.5), true);  // a closed rod
+        for (Vec3& p : stick.positions) p = {p.x * Real(0.2), p.y * 2, p.z * Real(0.2)};
+        stick.materials.assign(stick.triangleCount(), 0);
+        Mesh leaves;
+        Random rng(4);
+        for (int i = 0; i < 300; ++i) {
+            Mesh leaf = texturedSquare(1, 0, true);
+            const Vec3 at = normalize(Vec3{rng.range(-1, 1), rng.range(-1, 1), rng.range(-1, 1)}) * rng.range(Real(0.3), 1);
+            const Vec3 n = normalize(Vec3{rng.range(-1, 1), rng.range(-1, 1), rng.range(-1, 1)});
+            const Vec3 u = normalize(cross(std::fabs(n.y) < Real(0.9) ? Vec3{0, 1, 0} : Vec3{1, 0, 0}, n)), v = cross(n, u);
+            for (Vec3& p : leaf.positions) p = at + (u * (p.x - Real(0.5)) + v * (p.y - Real(0.5))) * Real(0.08);
+            leaf.materials.assign(leaf.triangleCount(), 0);
+            CHECK(leaves.append(leaf));
+        }
+        const Real rod = chosen(stick), crown = chosen(leaves);
+        CHECK(rod > 0 && crown > 0 && rod < crown);
+    }
     // With one plane, what fits none goes to it and shows on it, however far: a blue square beside and behind a red one.
     Mesh two = texturedSquare(1, 0, true), far = two;
     for (Vec3& p : far.positions) p = {p.x + 2, p.y, 1};

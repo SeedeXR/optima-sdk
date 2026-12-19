@@ -95,10 +95,9 @@ None was requested; listed so that the distance to large commercial tools is kno
   or glTF viewers first)
 - [x] The quad across billboards has a side down too (2026-12-19; the owner left it to the sessions): the finned body
   seen from all round, one-sided, 61% to 73% on average and 12% to 55% at worst
-- [ ] Clouds of solid models: a tolerance of 0.005 lifts a solid model from 86% to 95%, above the impostor in all 64
-  views, but costs foliage coverage. Not by the share of closed parts: that model is mostly open shells. Untested
-  proposal from the research session: compare how far a plane's slab triangles lie from it with the model's thickness
-  along the plane's normal
+- [x] Clouds choose their tolerance (2026-12-19): of 0.5, 1, 2 and 4% the loosest that flattens the triangles, by area,
+  at most 15% more than the best. The finned body 84% to 95%, a cylinder 89% to 98%, a ball 91% to 94%, the trees the
+  same. A smaller slab alone made everything worse. The search runs four times: a terrain of 2 million triangles 8 to 19 s
 - [x] Billboards get the quad across by default (2026-12-18, owner's approval): worst view from above 14% to 57%
 - [x] Billboard clouds (`billboard --cloud`, 2026-12-18): 80% on the test tree with 48 planes, above the 67% of crossed
   planes, near the 82% of impostors and without a shader

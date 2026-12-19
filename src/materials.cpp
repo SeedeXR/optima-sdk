@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <limits>
 #include <map>
@@ -772,7 +773,6 @@ bool bakeBillboardCloud(const Mesh& source, const GltfAppearance& look, const Bi
                         MeshLoadInfo& result, std::string& error) {
     const Index count = source.triangleCount();
     const AABB bounds = source.bounds();
-    const Real e = std::max(settings.tolerance, Real(1e-3)) * std::max(bounds.diagonal(), Real(1e-6));  // finer would need much memory
     const Real minCos = Real(0.5);  // a triangle may lean 60 degrees against its plane, as leaves do
     const uint32_t maxPlanes = std::clamp<uint32_t>(settings.cloud, 1, 64);
     std::vector<Vec3> normal(count);
@@ -806,90 +806,124 @@ bool bakeBillboardCloud(const Mesh& source, const GltfAppearance& look, const Bi
     for (const Vec3& d : dirs) if (std::find(distinct.begin(), distinct.end(), d) == distinct.end()) distinct.push_back(d);
     dirs.swap(distinct);
     const size_t K = dirs.size();
-    // Offsets along each direction in bins of a quarter of the tolerance, so that the planes that two triangles of one
-    // face both fit always include a bin.
-    const Real bin = e / 4;
-    std::vector<Real> low(K), high(K);
-    std::vector<size_t> bins(K), first(K + 1, 0);
-    for (size_t k = 0; k < K; ++k) {
-        low[k] = std::numeric_limits<Real>::max();
-        high[k] = std::numeric_limits<Real>::lowest();
-        for (const Vec3& p : source.positions) low[k] = std::min(low[k], dot(p, dirs[k])), high[k] = std::max(high[k], dot(p, dirs[k]));
-        bins[k] = size_t((high[k] - low[k]) / bin) + 2;
-        first[k + 1] = first[k] + bins[k];
-    }
-    std::vector<double> votes(first[K], 0);
-    // Triangle t fits plane (k, bin b) when all its corners lie within e of the plane and it leans less than the limit.
-    auto range = [&](Index t, size_t k, size_t& b0, size_t& b1) {
-        const Index* c = &source.indices[size_t(t) * 3];
-        Real lo = std::numeric_limits<Real>::max(), hi = std::numeric_limits<Real>::lowest();
-        for (int i = 0; i < 3; ++i) lo = std::min(lo, dot(source.positions[c[i]], dirs[k])), hi = std::max(hi, dot(source.positions[c[i]], dirs[k]));
-        if (std::fabs(dot(normal[t], dirs[k])) < minCos) return false;
-        b0 = size_t(std::max(Real(0), std::ceil((hi - e - low[k]) / bin)));  // bin b's plane lies at low + b bin
-        b1 = size_t(std::max(Real(0), std::floor((lo + e - low[k]) / bin)));
-        b1 = std::min(b1, bins[k] - 1);
-        return b0 <= b1;
-    };
-    // The votes of `tris`, added or taken away: each direction its own, in triangle order, so any number of threads
-    // gives the same sums.
-    platform::ThreadPool pool(platform::hardwareThreads());
-    auto addVotes = [&](const std::vector<Index>& tris, double sign) {
-        pool.parallelFor(K, 4, [&](uint64_t begin, uint64_t end) {
-            for (uint64_t k = begin; k < end; ++k) {
-                for (Index t : tris) {
-                    size_t b0, b1;
-                    if (!range(t, size_t(k), b0, b1)) continue;
-                    const double w = sign * area[t] * std::fabs(double(dot(normal[t], dirs[k])));
-                    for (size_t b = b0; b <= b1; ++b) votes[first[k] + b] += w;
-                }
-            }
-        });
-    };
-    PlaneShows shows;
-    std::vector<int>& owner = shows.owner;
-    owner.assign(count, -1);
-    std::vector<Index> all(count);
-    std::iota(all.begin(), all.end(), Index(0));
-    addVotes(all, 1);
     struct Plane {
         Vec3 n;
         Real offset;
     };
-    std::vector<Plane> planes;
-    double firstBest = 0;
-    while (planes.size() < maxPlanes) {
-        size_t best = 0;
-        for (size_t i = 1; i < votes.size(); ++i) if (votes[i] > votes[best] + 1e-12) best = i;
-        if (!(votes[best] > 1e-12) || (firstBest > 0 && votes[best] < firstBest * 0.002)) break;
-        firstBest = std::max(firstBest, votes[best]);
-        const size_t k = size_t(std::upper_bound(first.begin(), first.end(), best) - first.begin()) - 1, b = best - first[k];
-        const int id = int(planes.size());
-        planes.push_back({dirs[k], low[k] + Real(b) * bin});
-        std::vector<Index> taken;
+    // The planes for tolerance e: the best plane takes the triangles that fit it, and so on; what fits none goes to the
+    // nearest. Returns how much is flattened.
+    auto search = [&](Real e, std::vector<Plane>& planes, std::vector<int>& owner) -> double {
+        // Offsets along each direction in bins of a quarter of the tolerance, so that the planes that two triangles of one
+        // face both fit always include a bin.
+        const Real bin = e / 4;
+        std::vector<Real> low(K), high(K);
+        std::vector<size_t> bins(K), first(K + 1, 0);
+        for (size_t k = 0; k < K; ++k) {
+            low[k] = std::numeric_limits<Real>::max();
+            high[k] = std::numeric_limits<Real>::lowest();
+            for (const Vec3& p : source.positions) low[k] = std::min(low[k], dot(p, dirs[k])), high[k] = std::max(high[k], dot(p, dirs[k]));
+            bins[k] = size_t((high[k] - low[k]) / bin) + 2;
+            first[k + 1] = first[k] + bins[k];
+        }
+        std::vector<double> votes(first[K], 0);
+        // Triangle t fits plane (k, bin b) when all its corners lie within e of the plane and it leans less than the limit.
+        auto range = [&](Index t, size_t k, size_t& b0, size_t& b1) {
+            const Index* c = &source.indices[size_t(t) * 3];
+            Real lo = std::numeric_limits<Real>::max(), hi = std::numeric_limits<Real>::lowest();
+            for (int i = 0; i < 3; ++i) lo = std::min(lo, dot(source.positions[c[i]], dirs[k])), hi = std::max(hi, dot(source.positions[c[i]], dirs[k]));
+            if (std::fabs(dot(normal[t], dirs[k])) < minCos) return false;
+            b0 = size_t(std::max(Real(0), std::ceil((hi - e - low[k]) / bin)));  // bin b's plane lies at low + b bin
+            b1 = size_t(std::max(Real(0), std::floor((lo + e - low[k]) / bin)));
+            b1 = std::min(b1, bins[k] - 1);
+            return b0 <= b1;
+        };
+        // The votes of `tris`, added or taken away: each direction its own, in triangle order, so any number of threads
+        // gives the same sums.
+        platform::ThreadPool pool(platform::hardwareThreads());
+        auto addVotes = [&](const std::vector<Index>& tris, double sign) {
+            pool.parallelFor(K, 4, [&](uint64_t begin, uint64_t end) {
+                for (uint64_t k = begin; k < end; ++k) {
+                    for (Index t : tris) {
+                        size_t b0, b1;
+                        if (!range(t, size_t(k), b0, b1)) continue;
+                        const double w = sign * area[t] * std::fabs(double(dot(normal[t], dirs[k])));
+                        for (size_t b = b0; b <= b1; ++b) votes[first[k] + b] += w;
+                    }
+                }
+            });
+        };
+        owner.assign(count, -1);
+        std::vector<Index> all(count);
+        std::iota(all.begin(), all.end(), Index(0));
+        addVotes(all, 1);
+        planes.clear();
+        double firstBest = 0;
+        while (planes.size() < maxPlanes) {
+            size_t best = 0;
+            for (size_t i = 1; i < votes.size(); ++i) if (votes[i] > votes[best] + 1e-12) best = i;
+            if (!(votes[best] > 1e-12) || (firstBest > 0 && votes[best] < firstBest * 0.002)) break;
+            firstBest = std::max(firstBest, votes[best]);
+            const size_t k = size_t(std::upper_bound(first.begin(), first.end(), best) - first.begin()) - 1, b = best - first[k];
+            const int id = int(planes.size());
+            planes.push_back({dirs[k], low[k] + Real(b) * bin});
+            std::vector<Index> taken;
+            for (Index t = 0; t < count; ++t) {
+                size_t b0, b1;
+                if (owner[t] < 0 && range(t, k, b0, b1) && b0 <= b && b <= b1) {
+                    owner[t] = id;
+                    taken.push_back(t);
+                }
+            }
+            addVotes(taken, -1);
+        }
+        if (planes.empty()) return std::numeric_limits<double>::max();
+        // What fits no plane goes to the one whose plane its corners are nearest, so nothing is lost.
         for (Index t = 0; t < count; ++t) {
-            size_t b0, b1;
-            if (owner[t] < 0 && range(t, k, b0, b1) && b0 <= b && b <= b1) {
-                owner[t] = id;
-                taken.push_back(t);
+            if (owner[t] >= 0) continue;
+            const Index* c = &source.indices[size_t(t) * 3];
+            Real best = std::numeric_limits<Real>::max();
+            for (size_t p = 0; p < planes.size(); ++p) {
+                Real far = 0;
+                for (int i = 0; i < 3; ++i) far = std::max(far, std::fabs(dot(source.positions[c[i]], planes[p].n) - planes[p].offset));
+                far += e * (Real(1) - std::fabs(dot(normal[t], planes[p].n)));  // of two as near, the one it faces
+                if (far < best) best = far, owner[t] = int(p);
             }
         }
-        addVotes(taken, -1);
+        double flattened = 0;  // how far the triangles lie from the planes they are drawn on, by area: what shifts when seen at an angle
+        for (Index t = 0; t < count; ++t) {
+            const Index* c = &source.indices[size_t(t) * 3];
+            Real far = 0;
+            for (int i = 0; i < 3; ++i) far = std::max(far, std::fabs(dot(source.positions[c[i]], planes[size_t(owner[t])].n) - planes[size_t(owner[t])].offset));
+            flattened += area[t] * double(far);
+        }
+        return flattened;
+    };
+    // With no tolerance given, of 0.5, 1, 2 and 4% of the diagonal the loosest that flattens no more than 15% above the
+    // least: a solid fits tight planes, foliage needs loose ones.
+    PlaneShows shows;
+    std::vector<int>& owner = shows.owner;
+    std::vector<Plane> planes;
+    Real e = std::max(settings.tolerance, Real(1e-3)) * std::max(bounds.diagonal(), Real(1e-6));  // finer would need much memory
+    if (!(settings.tolerance > Real(0))) {
+        const Real shares[4] = {Real(0.005), Real(0.01), Real(0.02), Real(0.04)};
+        std::vector<Plane> tried[4];
+        std::vector<int> owners[4];
+        double flattened[4], least = std::numeric_limits<double>::max();
+        for (int i = 0; i < 4; ++i) {
+            flattened[i] = search(shares[i] * std::max(bounds.diagonal(), Real(1e-6)), tried[i], owners[i]);
+            least = std::min(least, flattened[i]);
+        }
+        int pick = 0;  // the loosest that flattens no more than a sixth above the least: fuller planes cover foliage better
+        for (int i = 0; i < 4; ++i) if (flattened[i] <= least * 1.15) pick = i;
+        e = shares[pick] * std::max(bounds.diagonal(), Real(1e-6));
+        planes.swap(tried[pick]);
+        owner.swap(owners[pick]);
+    } else {
+        search(e, planes, owner);
     }
     if (planes.empty()) {
         error = "no plane fits the model";
         return false;
-    }
-    // What fits no plane goes to the one whose plane its corners are nearest, so nothing is lost.
-    for (Index t = 0; t < count; ++t) {
-        if (owner[t] >= 0) continue;
-        const Index* c = &source.indices[size_t(t) * 3];
-        Real best = std::numeric_limits<Real>::max();
-        for (size_t p = 0; p < planes.size(); ++p) {
-            Real far = 0;
-            for (int i = 0; i < 3; ++i) far = std::max(far, std::fabs(dot(source.positions[c[i]], planes[p].n) - planes[p].offset));
-            far += e * (Real(1) - std::fabs(dot(normal[t], planes[p].n)));  // of two as near, the one it faces
-            if (far < best) best = far, owner[t] = int(p);
-        }
     }
     // Parts closed all round, by positions: every edge between two of their triangles.
     std::map<std::array<Real, 3>, Index> at;
@@ -927,7 +961,7 @@ bool bakeBillboardCloud(const Mesh& source, const GltfAppearance& look, const Bi
     for (const auto& [key, a] : share) {  // in order of part, so each plane gets its parts sorted
         if (a >= std::min(0.1 * whole[key.first], 0.5 * biggest[key.first])) shows.closedParts[size_t(key.second)].push_back(key.first);
     }
-    shows.slab = e;
+    shows.slab = std::getenv("CLOUD_SLAB") ? e * Real(std::atof(std::getenv("CLOUD_SLAB"))) : e;
     // A quad for each side of each plane, around what it shows, +Y up where the plane stands.
     std::vector<Quad> quads;
     for (size_t p = 0; p < planes.size(); ++p) {
@@ -961,7 +995,8 @@ bool bakeBillboardCloud(const Mesh& source, const GltfAppearance& look, const Bi
     auto sizeOf = [&](size_t i) { return Vec2{length(quads[i].across), length(quads[i].up)}; };
     // Rows of pictures, tallest first, as large as fits.
     const uint32_t size = std::max<uint32_t>(settings.size, 16);
-    const Real gutter = Real(4) / Real(size);
+    // Four texels around each picture, fewer where so many pictures would not fit otherwise.
+    const Real gutter = std::min(Real(4) / Real(size), Real(0.25) / std::ceil(std::sqrt(Real(quads.size()))));
     std::vector<size_t> order(quads.size());
     std::iota(order.begin(), order.end(), size_t(0));
     std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return sizeOf(a).y > sizeOf(b).y; });

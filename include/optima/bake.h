@@ -127,7 +127,9 @@ struct BillboardSettings {
     /// a tenth of, or half its largest share if that is less, on a quad for each side that can
     /// show something. `planes` and `top` are not used then.
     uint32_t cloud = 0;
-    Real tolerance = 0.02;    ///< for a cloud: how far a triangle may lie from its plane, as a share of the diagonal; 0.001 at least
+    /// For a cloud: how far a triangle may lie from its plane, as a share of the diagonal, 0.001 at least. 0 chooses it:
+    /// of 0.005, 0.01, 0.02 and 0.04 the loosest whose triangles lie hardly further from their planes than at the best.
+    Real tolerance = 0;
     BakeSettings bake;
 };
 /// A stand-in for far away: quads that show the model as seen square to each, in colour with its cut-out, roughness,

@@ -73,7 +73,7 @@ void printHelp() {
         << "             --no-top                 Leave out the quad across that shows it from above and below\n"
         << "             --size <n>               Image size (default 1024)\n"
         << "             --cloud <n>              A billboard cloud instead: up to n planes (48 is good, 64 at most)\n"
-        << "             --tolerance <f>          Cloud: how far a triangle may lie from its plane, share of the size (0.02, 0.001 at least)\n"
+        << "             --tolerance <f>          Cloud: how far a triangle may lie from its plane, share of the size (chosen by the model)\n"
         << "  impostor <in> -o <out.glb>          The model from many directions, for an impostor shader\n"
         << "             --frames <n>             Directions along each side of the grid (default 12)\n"
         << "             --frame-size <n>         Pixels of one frame (default 128)\n"

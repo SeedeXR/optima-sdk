@@ -403,7 +403,10 @@ are not for clouds.
 For
 .Fl -cloud :
 how far a triangle may lie from its plane, as a share of the diagonal of the
-bounding box; the default is 0.02, and less than 0.001 counts as 0.001.
+bounding box; less than 0.001 counts as 0.001.
+Without it, the cloud tries 0.005, 0.01, 0.02 and 0.04 and keeps the loosest whose
+triangles lie, by area, hardly further from their planes than at the best: solid
+models get tight planes and foliage loose ones.
 .El
 .It Cm impostor Ar mesh Fl o Ar out.glb
 Write an octahedral impostor: the model seen from
