@@ -40,6 +40,7 @@ echo "== headless"
 blender --background --python-exit-code 1 --python "$TESTS/test_headless.py" -- "$OPTIMA" "$SCRATCH" \
   > "$SCRATCH/headless.log" 2>&1 || { cat "$SCRATCH/headless.log"; echo "headless tests failed" >&2; exit 1; }
 grep -E '^(ok|FAIL|--)|passed|failure' "$SCRATCH/headless.log"
+! grep -B2 -A12 Traceback "$SCRATCH/headless.log" || { echo "a Python error in the headless run" >&2; exit 1; }
 
 if [ "${1:-}" != "--headless" ]; then
   echo "== with the window open"
@@ -47,5 +48,6 @@ if [ "${1:-}" != "--headless" ]; then
     --python "$TESTS/test_window.py" -- "$OPTIMA" "$SCRATCH" \
     > "$SCRATCH/window.log" 2>&1 || { cat "$SCRATCH/window.log"; echo "window test failed" >&2; exit 1; }
   grep -E '^(ok|FAIL)|passed|failure' "$SCRATCH/window.log"
+  ! grep -B2 -A12 Traceback "$SCRATCH/window.log" || { echo "a Python error in the window run" >&2; exit 1; }
 fi
 echo "all Blender tests passed; logs and screenshots in build-plugin/tests/"

@@ -4,9 +4,10 @@
 
 A run exports the evaluated meshes (modifiers applied, world space) to glTF in a temporary folder, runs
 optima there one command at a time in a background process, and imports the results as new objects with
-the transform and materials of their source. The sources are never changed. Nothing is added to the scene
-until every command has succeeded, so a failed or cancelled run leaves the scene as it was. The temporary
-folder is removed in every case. Guide: docs/blender.md
+the transform, parent, collections, material slots, UV map and colour names of their source. The sources
+are never changed. Nothing is added to the scene until every command has succeeded, so a failed or
+cancelled run leaves the scene as it was. The temporary folder is removed when the run ends, is cancelled
+or fails, and when the extension is disabled during a run. Guide: docs/blender.md
 """
 import json
 import os
@@ -18,12 +19,14 @@ import time
 import traceback
 
 import bpy
+import numpy as np
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty, StringProperty
 
 # Where the install guide (docs/installation.md) puts the executable, after the PATH.
 INSTALL_LOCATIONS = ("/usr/local/bin/optima", "/opt/homebrew/bin/optima", "~/.local/bin/optima",
                      r"C:\optima\bin\optima.exe")
 SIZES = [(s, s, f"{s} x {s} pixels") for s in ("512", "1024", "2048", "4096")]
+jobs = set()  # running jobs, cancelled by unregister(): Blender frees modal operators without cancelling them
 
 
 class OptimaError(Exception):
@@ -34,7 +37,7 @@ def find_optima():
     """Path of the optima executable: the preference if set, else the PATH, else the usual install locations."""
     path = bpy.context.preferences.addons[__package__].preferences.executable
     if path:
-        found = shutil.which(bpy.path.abspath(path))
+        found = shutil.which(os.path.expanduser(bpy.path.abspath(path)))
         if not found:
             raise OptimaError(f"optima executable not found at {path}. Fix the path in Preferences > Add-ons > optima")
         return found
@@ -67,11 +70,8 @@ class OptimaSettings(bpy.types.PropertyGroup):
     ratio: FloatProperty(name="Ratio", default=0.25, min=0.001, max=1.0, description="Share of the triangles to keep")
     triangles: IntProperty(name="Triangles", default=5000, min=4, description="Triangles to keep of each object")
     bake: BoolProperty(name="Bake Normal Map",
-                       description="Unwrap the result and bake the source's detail into a normal map. "
-                                   "Its materials become one new material with baked textures")
-    remesh_bake: BoolProperty(name="Bake Normal Map",
-                              description="Unwrap the result and bake the source's detail into a normal map. "
-                                          "Its materials become one new material with baked textures")
+                       description="Reduce and Remesh: unwrap the result and bake the source's detail into a normal "
+                                   "map. Its materials become one new material with baked textures")
     size: EnumProperty(name="Texture Size", items=SIZES, default="1024", description="Size of the baked textures")
     lod_levels: IntProperty(name="Levels", default=4, min=2, max=8,
                             description="Number of objects; LOD0 is the full mesh")
@@ -82,7 +82,8 @@ class OptimaSettings(bpy.types.PropertyGroup):
 
 
 def export_glb(context, obj, path, images):
-    """Writes the evaluated mesh of `obj`, in world space, with its materials. Restores the selection."""
+    """Writes the evaluated mesh of `obj`, in world space, with its materials, UV maps and render colour
+    attribute (optima keeps one). Restores the selection."""
     selected, active = context.selected_objects, context.view_layer.objects.active
     for other in selected:
         other.select_set(False)
@@ -90,6 +91,7 @@ def export_glb(context, obj, path, images):
     try:
         bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True, export_apply=True,
                                   export_animations=False, export_skins=False, export_morph=False,
+                                  export_vertex_color="ACTIVE", export_all_vertex_colors=False,
                                   export_image_format="AUTO" if images else "NONE")
     finally:
         obj.select_set(False)
@@ -98,14 +100,120 @@ def export_glb(context, obj, path, images):
         context.view_layer.objects.active = active
 
 
-def glb_material_names(path):
-    """Material name of each primitive, which is the order of the slots Blender's importer creates."""
+def describe(obj, mesh):
+    """What the result takes from its source, by name, so that it survives undo during a run."""
+    uvs, colours = mesh.uv_layers, mesh.color_attributes
+    return dict(matrix=obj.matrix_world.copy(), parent=obj.parent.name if obj.parent else None,
+                collections=[c.name for c in obj.users_collection],
+                slots=[slot.material.name if slot.material else None for slot in obj.material_slots],
+                uvs=[u.name for u in uvs], uv_active=uvs.active_index,
+                uv_render=next((i for i, u in enumerate(uvs) if u.active_render), 0),
+                colour=colours[colours.render_color_index].name if 0 <= colours.render_color_index < len(colours)
+                else None)
+
+
+def glb_materials(path):
+    """Material name of each primitive in the order of the slots Blender's importer creates; None for none."""
     with open(path, "rb") as file:
         length = struct.unpack("<12xI4x", file.read(20))[0]
         gltf = json.loads(file.read(length))
     names = [material.get("name") for material in gltf.get("materials", [])]
-    used = [p["material"] for p in gltf["meshes"][0]["primitives"] if "material" in p]
-    return [names[i] for i in dict.fromkeys(used)]
+    used = dict.fromkeys(p.get("material") for p in gltf["meshes"][0]["primitives"])
+    return [names[i] if i is not None else None for i in used]
+
+
+def corner_keys(mesh):
+    """(polygon, vertex) of each face corner as one number: flip_normals() reorders the corners."""
+    totals = np.empty(len(mesh.polygons), np.int32)
+    mesh.polygons.foreach_get("loop_total", totals)
+    verts = np.empty(len(mesh.loops), np.int32)
+    mesh.loops.foreach_get("vertex_index", verts)
+    return np.repeat(np.arange(len(totals), dtype=np.int64), totals) * len(mesh.vertices) + verts
+
+
+def to_local(mesh, matrix):
+    """Moves a mesh from world space into the local space of `matrix`, with its custom normals. Mesh.transform
+    alone bends them under a non-uniform scale, and a mirroring matrix turns the faces inside out."""
+    normals = np.empty((len(mesh.loops), 3), np.float32)
+    mesh.corner_normals.foreach_get("vector", normals.ravel())
+    keys = corner_keys(mesh)
+    mesh.transform(matrix.inverted_safe())
+    if matrix.determinant() < 0:
+        mesh.flip_normals()
+        moved = np.empty_like(normals)
+        moved[np.argsort(corner_keys(mesh))] = normals[np.argsort(keys)]
+        normals = moved
+    normals = normals @ np.array(matrix.to_3x3(), np.float32)  # world to local: the transpose of the matrix
+    normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
+    mesh.normals_split_custom_set(normals)
+
+
+def import_glb(context, path, name, source, baked):
+    """Adds the mesh of an optima result as object `name` in the place of `source` (see describe()).
+
+    `baked` False: the result gets the source's material slots, UV map names and colour name. True: the
+    material optima baked is named after the object. A path: a new material gets the normal map there."""
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.gltf(filepath=path, merge_vertices=True, import_scene_as_collection=False)
+    new = [o for o in bpy.data.objects if o not in before]
+    obj = next(o for o in new if o.type == "MESH")
+    for other in new:
+        if other is not obj:
+            bpy.data.objects.remove(other)
+    obj.name = obj.data.name = name
+    mesh = obj.data
+    to_local(mesh, source["matrix"])
+
+    # The importer links to the active collection, which may be hidden: use the source's.
+    collections = [c for c in (bpy.data.collections.get(n) for n in source["collections"]) if c]
+    for collection in list(obj.users_collection):
+        collection.objects.unlink(obj)
+    for collection in collections or [context.scene.collection]:
+        collection.objects.link(obj)
+    obj.parent = bpy.data.objects.get(source["parent"]) if source["parent"] else None
+    obj.matrix_world = source["matrix"]
+
+    if isinstance(baked, str):
+        mesh.materials.append(normal_material(name, baked))
+    elif baked:
+        for slot in obj.material_slots:
+            slot.material.name = name
+        for image in {node.image for slot in obj.material_slots for node in slot.material.node_tree.nodes
+                      if node.type == "TEX_IMAGE" and node.image}:
+            image.name = f"{name}_{image.name}"
+    else:
+        restore_slots(mesh, glb_materials(path), source["slots"])
+        uvs = mesh.uv_layers
+        for i, layer in enumerate(uvs):  # two passes, so that no new name is taken while renaming
+            layer.name = f"optima_{i}"
+        for layer, uv_name in zip(uvs, source["uvs"]):
+            layer.name = uv_name
+        if source["uv_active"] < len(uvs):
+            uvs.active_index = source["uv_active"]
+        if source["uv_render"] < len(uvs):
+            uvs[source["uv_render"]].active_render = True
+    if source["colour"] and mesh.color_attributes:
+        mesh.color_attributes[0].name = source["colour"]
+        mesh.color_attributes.active_color_index = mesh.color_attributes.render_color_index = 0
+    return obj
+
+
+def restore_slots(mesh, imported, slots):
+    """Gives `mesh` the source's material slots, in order and with the empty ones, and moves each face to
+    the slot of its material. `imported` names the material of each imported slot, None for none."""
+    empty = slots.index(None) if None in slots else 0
+    target = [slots.index(n) if n in slots else empty for n in imported]
+    indices = np.empty(len(mesh.polygons), np.int32)
+    mesh.polygons.foreach_get("material_index", indices)
+    copies = [m for m in mesh.materials if m]
+    mesh.materials.clear()
+    for slot_name in slots:
+        mesh.materials.append(bpy.data.materials.get(slot_name) if slot_name else None)
+    if target:
+        mesh.polygons.foreach_set("material_index", np.array(target, np.int32)[np.minimum(indices, len(target) - 1)])
+    for copy in copies:
+        if not copy.users:
+            bpy.data.materials.remove(copy)
 
 
 def normal_material(name, path):
@@ -123,70 +231,36 @@ def normal_material(name, path):
     return material
 
 
-def import_glb(path, name, matrix, baked, uv_name):
-    """Adds the mesh of an optima result as object `name` with transform `matrix` and returns it.
-
-    optima writes world coordinates; they are moved back into the source's local space. `baked` False: the
-    importer's copies of the materials are replaced by the source's own materials of the same name. True: the
-    material optima baked is named after the object. A path: a new material gets the normal map there."""
-    before = set(bpy.data.objects)
-    bpy.ops.import_scene.gltf(filepath=path, merge_vertices=True, import_scene_as_collection=False)
-    new = [o for o in bpy.data.objects if o not in before]
-    obj = next(o for o in new if o.type == "MESH")
-    for other in new:
-        if other is not obj:
-            bpy.data.objects.remove(other)
-    obj.name = obj.data.name = name
-    obj.data.transform(matrix.inverted_safe())
-    if matrix.determinant() < 0:
-        obj.data.flip_normals()  # a mirroring transform turned the faces inside out
-    obj.matrix_world = matrix
-    if isinstance(baked, str):
-        obj.data.materials.append(normal_material(name, baked))
-    elif baked:
-        for slot in obj.material_slots:
-            slot.material.name = name
-        for image in {node.image for slot in obj.material_slots for node in slot.material.node_tree.nodes
-                      if node.type == "TEX_IMAGE" and node.image}:
-            image.name = f"{name}_{image.name}"
-    else:
-        for slot, material_name in zip(obj.material_slots, glb_material_names(path)):
-            original = bpy.data.materials.get(material_name)
-            if original and slot.material is not original:
-                copy, slot.material = slot.material, original
-                if not copy.users:
-                    bpy.data.materials.remove(copy)
-        if uv_name and obj.data.uv_layers:
-            obj.data.uv_layers[0].name = uv_name
-    return obj
-
-
 class Job:
     """One run of optima over the selected meshes: poll() until it returns True, then finish(); or cancel()."""
 
     def __init__(self, context, kind):
         exe = find_optima()
+        depsgraph = context.evaluated_depsgraph_get()  # also brings matrix_world up to date after script changes
         objects = [o for o in context.selected_objects if o.type == "MESH"]
+        self.skipped = [o.name for o in objects if not o.evaluated_get(depsgraph).data.polygons]
+        objects = [o for o in objects if o.name not in self.skipped]
         if not objects:
-            raise OptimaError("Select one or more mesh objects")
-        context.evaluated_depsgraph_get()  # brings matrix_world up to date after changes made by a script
+            raise OptimaError(f"No faces to work on in {', '.join(self.skipped)}" if self.skipped else
+                              "Select one or more mesh objects")
         s = context.scene.optima
-        bake = s.bake if kind == "REDUCE" else s.remesh_bake if kind == "REMESH" else False
+        bake = s.bake and kind != "LODS"
         self.work = tempfile.mkdtemp(prefix="optima_")
         self.commands = []  # (label, argv)
-        self.results = []   # (path, object name, matrix, baked as import_glb takes it, UV map name)
-        self.proc = self.log = None
+        self.results = []   # (path, object name, describe() of the source, baked as import_glb takes it)
+        self.proc = self.log = self.timer = self.workspace = None
         self.done = 0
+        jobs.add(self)
         try:
             for i, obj in enumerate(objects):
                 work = lambda name: os.path.join(self.work, f"{i}_{name}")
                 high, low, uv, out = work("high.glb"), work("low.glb"), work("uv.glb"), work("out.glb")
+                source = describe(obj, obj.evaluated_get(depsgraph).data)
                 export_glb(context, obj, high, images=bake)
-                uv_name = obj.data.uv_layers.active.name if obj.data.uv_layers.active else None
                 # bake -o combines the source's materials; without any there is only the normal map.
-                combine = any(slot.material for slot in obj.material_slots)
+                combine = any(source["slots"])
                 baked = bake and (True if combine else work("normal.png"))
-                result = lambda path, name: self.results.append((path, name, obj.matrix_world.copy(), baked, uv_name))
+                result = lambda path, name: self.results.append((path, name, source, baked))
                 if kind == "LODS":
                     ratios = [s.lod_step ** level for level in range(s.lod_levels)]
                     self.add(obj, "make LODs", exe, "lod", high, "--ratios", ",".join(f"{r:.6g}" for r in ratios),
@@ -214,8 +288,7 @@ class Job:
 
     @property
     def status(self):
-        label = self.commands[min(self.done, len(self.commands) - 1)][0]
-        return f"optima: {label} (step {min(self.done + 1, len(self.commands))} of {len(self.commands)})"
+        return f"optima: {self.commands[self.done][0]} (step {self.done + 1} of {len(self.commands)}). Esc to cancel"
 
     def poll(self):
         """Advances the run without waiting. True when every command has finished; OptimaError if one failed."""
@@ -243,23 +316,23 @@ class Job:
             raise OptimaError(f"cannot run {argv[0]}: {error.strerror}") from None
         return False
 
-    def finish(self):
+    def finish(self, context):
         """Adds the results to the scene, selects them and returns them."""
         created = []
         try:
-            for path, name, matrix, baked, uv_name in self.results:
-                created.append(import_glb(path, name, matrix, baked, uv_name))
+            for path, name, source, baked in self.results:
+                created.append(import_glb(context, path, name, source, baked))
         except BaseException:
             for obj in created:
                 bpy.data.objects.remove(obj)
             raise
         finally:
             self.cleanup()
-        for obj in bpy.context.selected_objects:
+        for obj in context.selected_objects:
             obj.select_set(False)
         for obj in created:
             obj.select_set(True)
-        bpy.context.view_layer.objects.active = created[0]
+        context.view_layer.objects.active = created[0]
         return created
 
     def cancel(self):
@@ -269,80 +342,105 @@ class Job:
         self.cleanup()
 
     def cleanup(self):
+        """Removes the temporary folder and, for a run in the background, its timer and status text."""
+        jobs.discard(self)
         if self.log:
             self.log.close()
         shutil.rmtree(self.work, ignore_errors=True)
+        if self.timer:
+            bpy.context.window_manager.event_timer_remove(self.timer)
+            self.timer = None
+        if self.workspace:
+            try:
+                self.workspace.status_text_set(None)
+            except ReferenceError:  # the file was closed
+                pass
+            self.workspace = None
 
 
 class OptimaOperator:
-    """Shared by the operators. From the UI (invoke) a run goes on in the background and Esc cancels it;
-    from a script (execute) the call waits for the result."""
+    """Shared by the operators. In the UI (a click, the menu, Repeat Last, a script) a run goes on in the
+    background and Esc cancels it; in blender --background the call waits for the result."""
     bl_options = {"REGISTER", "UNDO"}
     kind = ""
-    job = timer = None
+    job = None
 
     @classmethod
     def poll(cls, context):
         return context.mode == "OBJECT" and any(o.type == "MESH" for o in context.selected_objects)
 
-    def execute(self, context):
-        try:
-            job = Job(context, self.kind)
-            try:
-                while not job.poll():
-                    time.sleep(0.05)
-            except BaseException:
-                job.cancel()
-                raise
-            return self.finished(job.finish())
-        except Exception as error:
-            return self.failed(error)
-
     def invoke(self, context, event):
         try:
-            self.job = Job(context, self.kind)
-            self.job.poll()
+            job = Job(context, self.kind)
         except Exception as error:
-            if self.job:
-                self.job.cancel()
             return self.failed(error)
-        self.timer = context.window_manager.event_timer_add(0.1, window=context.window)
+        return self.start(context, job)
+
+    def execute(self, context):
+        if context.window and not bpy.app.background:
+            # Repeat Last or a script in the UI: invoke the operator as a click would, at once, so that the run goes
+            # on in the background. (Going modal from execute() crashes Blender when Repeat Last ends the run.)
+            override = dict(window=context.window, area=context.area, region=context.region)
+            group, name = self.bl_rna.identifier.split("_OT_")  # OBJECT_OT_optima_reduce
+            def invoke_later():
+                with bpy.context.temp_override(**override):
+                    getattr(getattr(bpy.ops, group.lower()), name)("INVOKE_DEFAULT")
+            bpy.app.timers.register(invoke_later)
+            return {"CANCELLED"}
+        try:
+            job = Job(context, self.kind)
+        except Exception as error:
+            return self.failed(error)
+        try:
+            while not job.poll():
+                time.sleep(0.05)
+            return self.finished(job, job.finish(context))
+        except Exception as error:
+            return self.failed(error)
+        finally:
+            job.cancel()
+
+    def start(self, context, job):
+        try:
+            job.poll()
+        except Exception as error:
+            job.cancel()
+            return self.failed(error)
+        self.job = job
+        job.timer = context.window_manager.event_timer_add(0.1, window=context.window)
+        job.workspace = context.workspace
+        job.workspace.status_text_set(job.status)
         context.window_manager.modal_handler_add(self)
-        context.workspace.status_text_set(f"{self.job.status}. Esc to cancel")
         return {"RUNNING_MODAL"}
 
     def modal(self, context, event):
         if event.type == "ESC" and event.value == "PRESS":
-            self.cancel(context)
+            self.job.cancel()
             self.report({"WARNING"}, "optima: cancelled")
             return {"CANCELLED"}
         if event.type != "TIMER":
             return {"PASS_THROUGH"}
         try:
             if not self.job.poll():
-                context.workspace.status_text_set(f"{self.job.status}. Esc to cancel")
-                return {"PASS_THROUGH"}
-            self.stop(context)
-            return self.finished(self.job.finish())
+                self.job.workspace.status_text_set(self.job.status)
+            elif context.mode != "OBJECT":  # adding objects would end Edit Mode or painting
+                self.job.workspace.status_text_set("optima: finished. The results are added when you return to "
+                                                   "Object Mode. Esc to cancel")
+            else:
+                return self.finished(self.job, self.job.finish(context))
+            return {"PASS_THROUGH"}
         except Exception as error:
-            self.cancel(context)
+            self.job.cancel()
             return self.failed(error)
 
     def cancel(self, context):
-        """Also called by Blender when it ends the run itself, for example when a file is opened."""
-        self.stop(context)
+        """Called by Blender when it ends the run itself, for example when a file is opened."""
         self.job.cancel()
 
-    def stop(self, context):
-        if self.timer:
-            context.window_manager.event_timer_remove(self.timer)
-            self.timer = None
-        if context.workspace:
-            context.workspace.status_text_set(None)
-
-    def finished(self, created):
+    def finished(self, job, created):
         counts = ", ".join(f"{obj.name} {len(obj.data.polygons)}" for obj in created)
-        self.report({"INFO"}, f"optima: {counts} triangles")
+        skipped = f"; skipped {', '.join(job.skipped)}: no faces" if job.skipped else ""
+        self.report({"WARNING" if skipped else "INFO"}, f"optima: {counts} triangles{skipped}")
         return {"FINISHED"}
 
     def failed(self, error):
@@ -355,22 +453,25 @@ class OptimaOperator:
 class OBJECT_OT_optima_reduce(OptimaOperator, bpy.types.Operator):
     """Add a reduced copy of each selected mesh, with the settings of the optima sidebar tab"""
     bl_idname = "object.optima_reduce"
-    bl_label = "Reduce"
+    bl_label = "Reduce with optima"
     kind = "REDUCE"
 
 
 class OBJECT_OT_optima_lods(OptimaOperator, bpy.types.Operator):
     """Add a chain of LOD objects for each selected mesh, with the settings of the optima sidebar tab"""
     bl_idname = "object.optima_lods"
-    bl_label = "Make LODs"
+    bl_label = "Make LODs with optima"
     kind = "LODS"
 
 
 class OBJECT_OT_optima_remesh(OptimaOperator, bpy.types.Operator):
     """Add a remeshed copy of each selected mesh, with the settings of the optima sidebar tab"""
     bl_idname = "object.optima_remesh"
-    bl_label = "Remesh"
+    bl_label = "Remesh with optima"
     kind = "REMESH"
+
+
+OPERATORS = (OBJECT_OT_optima_reduce, OBJECT_OT_optima_lods, OBJECT_OT_optima_remesh)
 
 
 class VIEW3D_PT_optima(bpy.types.Panel):
@@ -396,40 +497,33 @@ class VIEW3D_PT_optima(bpy.types.Panel):
         box.label(text="Reduce", icon="MOD_DECIM")
         box.prop(s, "target")
         box.prop(s, "ratio" if s.target == "RATIO" else "triangles")
+        box.operator(OBJECT_OT_optima_reduce.bl_idname, text="Reduce")
+
+        box = layout.box()
+        box.label(text="Remesh", icon="MOD_REMESH")
+        box.prop(s, "screen_size")
+        box.operator(OBJECT_OT_optima_remesh.bl_idname, text="Remesh")
+
+        box = layout.box()
+        box.label(text="Reduce and Remesh", icon="TEXTURE")
         box.prop(s, "bake")
         if s.bake:
             box.prop(s, "size")
-        box.operator(OBJECT_OT_optima_reduce.bl_idname)
 
         box = layout.box()
         box.label(text="LODs", icon="MOD_DECIM")
         box.prop(s, "lod_levels")
         box.prop(s, "lod_step")
-        box.operator(OBJECT_OT_optima_lods.bl_idname)
-
-        box = layout.box()
-        box.label(text="Remesh", icon="MOD_REMESH")
-        box.prop(s, "screen_size")
-        box.prop(s, "remesh_bake")
-        if s.remesh_bake:
-            box.prop(s, "size")
-        box.operator(OBJECT_OT_optima_remesh.bl_idname)
-
-
-class VIEW3D_MT_optima(bpy.types.Menu):
-    bl_label = "optima"
-
-    def draw(self, context):
-        for op in (OBJECT_OT_optima_reduce, OBJECT_OT_optima_lods, OBJECT_OT_optima_remesh):
-            self.layout.operator(op.bl_idname)
+        box.operator(OBJECT_OT_optima_lods.bl_idname, text="Make LODs")
 
 
 def object_menu(self, context):
-    self.layout.menu(VIEW3D_MT_optima.__name__)
+    self.layout.separator()
+    for op in OPERATORS:
+        self.layout.operator(op.bl_idname)
 
 
-classes = (OptimaPreferences, OptimaSettings, OBJECT_OT_optima_reduce, OBJECT_OT_optima_lods,
-           OBJECT_OT_optima_remesh, VIEW3D_PT_optima, VIEW3D_MT_optima)
+classes = (OptimaPreferences, OptimaSettings, *OPERATORS, VIEW3D_PT_optima)
 
 
 def register():
@@ -440,6 +534,8 @@ def register():
 
 
 def unregister():
+    for job in list(jobs):
+        job.cancel()
     bpy.types.VIEW3D_MT_object.remove(object_menu)
     del bpy.types.Scene.optima
     for cls in reversed(classes):

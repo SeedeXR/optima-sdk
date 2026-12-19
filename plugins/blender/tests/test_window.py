@@ -4,9 +4,11 @@
 
     blender --factory-startup --enable-event-simulate --python test_window.py -- <optima> <scratch dir>
 
-Opens the optima sidebar tab, starts Reduce as a click would (INVOKE_DEFAULT, a modal operator), checks that
-the window keeps running while optima works, cancels one run with a simulated Esc, finishes another, takes
-screenshots into the scratch directory and quits. Exits non-zero on any failure."""
+Opens the optima sidebar tab and checks that its panel draws without errors. Starts Reduce as its button
+would (INVOKE_DEFAULT from the sidebar), checks that the window keeps running while optima works, cancels one
+run with a simulated Esc, finishes another, repeats it with Repeat Last, and checks that a result waits while
+another object is in Edit Mode. Takes screenshots into the scratch directory, checks that the result shows in
+one, and quits. Exits non-zero on any failure."""
 import os
 import sys
 import tempfile
@@ -14,6 +16,7 @@ import time
 
 import addon_utils
 import bpy
+from bpy_extras.view3d_utils import location_3d_to_region_2d
 
 MODULE = "bl_ext.user_default.optima"
 OPTIMA, SCRATCH = sys.argv[sys.argv.index("--") + 1:][:2]
@@ -53,9 +56,48 @@ def screenshot(name):
 
 
 def reduce():
+    """As the Reduce button of the panel does: invoked from the sidebar region."""
     window, area, region = view3d()
-    with bpy.context.temp_override(window=window, area=area, region=region):
+    sidebar = next(r for r in area.regions if r.type == "UI")
+    with bpy.context.temp_override(window=window, area=area, region=sidebar):
         return bpy.ops.object.optima_reduce("INVOKE_DEFAULT")
+
+
+panel_draws, panel_errors = [0], []
+
+
+def watch_panel():
+    """Counts the draws of the optima panel and keeps their errors, which Blender would only print."""
+    cls = bpy.types.VIEW3D_PT_optima
+    draw = cls.draw
+
+    def watched(self, context):
+        panel_draws[0] += 1
+        try:
+            draw(self, context)
+        except Exception as error:
+            panel_errors.append(repr(error))
+            raise
+    cls.draw = watched
+
+
+def shows(path, obj):
+    """Share of the pixels around the middle of `obj` in the screenshot at `path` that are coloured, not the
+    grey of the background."""
+    window, area, region = view3d()
+    point = location_3d_to_region_2d(region, area.spaces.active.region_3d, obj.matrix_world.translation)
+    image = bpy.data.images.load(path)
+    width = image.size[0]
+    x, y = int(region.x + point.x), int(region.y + point.y)  # regions are placed in pixels, as the screenshot
+    pixels = image.pixels[:]
+    coloured = total = 0
+    for j in range(y - 10, y + 11, 2):
+        for i in range(x - 10, x + 11, 2):
+            r, g, b = pixels[4 * (j * width + i):4 * (j * width + i) + 3]
+            total += 1
+            coloured += max(r, g, b) - min(r, g, b) > 0.15
+    bpy.data.images.remove(image)
+    return coloured / total
 
 
 def steps():
@@ -63,10 +105,13 @@ def steps():
     bpy.ops.wm.read_homefile()  # closes the splash screen, which would cover the view
     yield 0.5
     addon_utils.enable(MODULE, default_set=True)
+    watch_panel()
     bpy.context.preferences.addons[MODULE].preferences.executable = OPTIMA
     for obj in list(bpy.data.objects):
         if obj.type == "MESH":
             bpy.data.objects.remove(obj)
+    bpy.ops.mesh.primitive_cube_add(size=0.5, location=(0, -3, 0))
+    cube = bpy.context.active_object
     bpy.ops.mesh.primitive_monkey_add(size=2, calc_uvs=True, location=(-1.5, 0, 0))
     source = bpy.context.active_object
     source.modifiers.new("Subdivision", "SUBSURF").levels = 4
@@ -89,6 +134,7 @@ def steps():
     sidebar.active_panel_category = "optima"
     yield 0.5
     check(sidebar.active_panel_category == "optima" and sidebar.width > 1, "optima sidebar tab open")
+    check(panel_draws[0] > 0 and not panel_errors, f"panel drawn {panel_draws[0]} times, errors {panel_errors}")
 
     # A run cancelled with Esc.
     check(reduce() == {"RUNNING_MODAL"}, "reduce started in the background")
@@ -118,12 +164,48 @@ def steps():
     check([m.name for m in result.data.materials] == ["Red", "Blue"], "result keeps the materials")
     check(len(result.data.uv_layers) == 1 and all(p.use_smooth for p in result.data.polygons), "UVs and smooth shading")
     check(not leftovers(), "temporary folder removed")
+
+    # Repeat Last runs the operator's execute(): it must not block the window either.
+    began = time.time()
+    with bpy.context.temp_override(window=window, area=area, region=region):
+        bpy.ops.screen.repeat_last()
+    check("Suzanne_reduced_reduced" not in bpy.data.objects, "Repeat Last runs in the background")
+    while "Suzanne_reduced_reduced" not in bpy.data.objects and time.time() - start < TIMEOUT:
+        yield 0.1
+    check("Suzanne_reduced_reduced" in bpy.data.objects, f"Repeat Last finished ({time.time() - began:.1f} s)")
+    bpy.data.objects.remove(bpy.data.objects["Suzanne_reduced_reduced"])
+
+    # A result waits while another object is in Edit Mode, and arrives when Object Mode is back.
+    select(source)
+    check(reduce() == {"RUNNING_MODAL"}, "reduce started a third time")
+    select(cube)
+    with bpy.context.temp_override(window=window, area=area, region=region):
+        bpy.ops.object.mode_set(mode="EDIT")
+    yield 5.0
+    check(bpy.context.mode == "EDIT_MESH" and "Suzanne_reduced.001" not in bpy.data.objects,
+          "Edit Mode: still on, the result waits")
+    with bpy.context.temp_override(window=window, area=area, region=region):
+        bpy.ops.object.mode_set(mode="OBJECT")
+    while "Suzanne_reduced.001" not in bpy.data.objects and time.time() - start < TIMEOUT:
+        yield 0.1
+    check("Suzanne_reduced.001" in bpy.data.objects and not leftovers(), "Object Mode: the result arrives")
+    bpy.data.objects.remove(bpy.data.objects["Suzanne_reduced.001"])
+
     result.location.x += 3  # next to the source, for the screenshot
-    source.select_set(True)
+    select(source, result)
     with bpy.context.temp_override(window=window, area=area, region=region):
         bpy.ops.view3d.view_selected()
     yield 1.0
     screenshot("optima_window.png")
+    share = shows(os.path.join(SCRATCH, "optima_window.png"), result)
+    check(share > 0.5, f"the result shows in the screenshot ({share:.0%} of the pixels at its middle coloured)")
+    check(not panel_errors, f"panel drew without errors {panel_errors}")
+
+
+def select(*objects):
+    for obj in bpy.context.view_layer.objects:
+        obj.select_set(obj in objects)
+    bpy.context.view_layer.objects.active = objects[0]
 
 
 def tick(iterator=steps()):
