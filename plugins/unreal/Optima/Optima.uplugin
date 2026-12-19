@@ -1,0 +1,22 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "0.3.0",
+	"FriendlyName": "optima",
+	"Description": "LODs and reduced copies of static meshes, made by the optima command-line tool. Right-click a Static Mesh > optima.",
+	"Category": "Editor",
+	"CreatedBy": "Seede XR & Contributors",
+	"CreatedByURL": "https://github.com/SeedeXR/optima-sdk",
+	"DocsURL": "https://github.com/SeedeXR/optima-sdk/blob/main/docs/unreal.md",
+	"MarketplaceURL": "",
+	"SupportURL": "https://github.com/SeedeXR/optima-sdk/issues",
+	"EngineVersion": "5.9.0",
+	"CanContainContent": true,
+	"IsBetaVersion": false,
+	"Installed": false,
+	"Plugins": [
+		{ "Name": "PythonScriptPlugin", "Enabled": true },
+		{ "Name": "EditorScriptingUtilities", "Enabled": true },
+		{ "Name": "GLTFExporter", "Enabled": true }
+	]
+}
