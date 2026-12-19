@@ -65,8 +65,9 @@ None was requested; listed so that the distance to large commercial tools is kno
   shrink slowly on large models (1.6 million triangles: 28 levels, 11 roots); parts never vanish, so many small parts
   keep many roots (400 boxes end as about 400 tetrahedra). ~~Mesh-chunk and 2-D reducers~~: only useful inside
   remeshing and billboards
-- [ ] Reduction in parts makes the same thin upright triangles along the locked borders between parts as cluster groups
-  did; measure whether `noFolds` there improves large reductions (changes bytes)
+- [x] ~~`noFolds` for reduction in parts~~ (measured 2026-12-19): the pass over the whole, free across the borders, clears
+  what the parts leave there. At 10%, triangles with an angle under 1 degree: 2 million triangles 32 in parts, 33 with
+  `noFolds`, 40 at once; a terrain of 2 million 51, 50, 47; distances the same. Nothing to gain
 - [x] ~~Remeshing with surface displacement.~~ The signed distance was +0.24 voxels everywhere, 90 to 97% of the whole
   error. The cause was a clamp; without it nothing is left to displace (2026-12-17)
 - [x] Aggregation of materials (`bake ... -o`, `src/materials.cpp`, 2026-12-17). Readers join all meshes of a file already.
