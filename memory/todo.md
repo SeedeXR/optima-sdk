@@ -17,7 +17,7 @@
 - [x] **D4 Form of the Windows binary.** ~~MinGW static, MinGW with DLLs, or MSVC.~~ MSVC with the static
   runtime (`scripts/build.ps1`): it needs no extra DLLs, and MSVC is what CI tests.
 - [x] **D5** Huge pages and memory-mapped input. Measured and deleted: 4 to 10% and 3% at most (2026-12-17, `docs/results/ab/README.md`).
-- [ ] **D6 `/site-usage`.** Needs a sign-in only the owner can do. Unrelated to this repository.
+- [x] ~~**D6 `/site-usage`.**~~ Dropped (owner, 2026-12-19): the sign-in needs an Apple account, which there is not.
 - [x] **P1 One copyright holder.** Seede XR & Contributors, in `LICENSE` and every source file (owner, 2026-12-17).
 
 ## 2. Verification gaps
@@ -39,10 +39,11 @@
   CLI's bytes; part of `scripts/verify.sh`.
 - [x] **V8** Float text formatting and parsing. Audited 2026-12-17 with random floats in two locales: seven digits were
   two too few, and a decimal comma broke OBJ and JSON. Both fixed and tested.
-- [ ] **V9 Other tool versions and systems.** Blender 5.3, Maya 2027, Unity 6000.4.8f1 and Unreal 5.9 on
-  macOS arm64 only. The guides for Windows and Linux are derived, not executed.
+- [x] ~~**V9 Other tool versions and systems.**~~ Dropped (owner, 2026-12-19): only the installed versions count from
+  now on, Blender 5.3, Maya 2027, Unity 6000.4.8f1 and Unreal 5.9 on macOS arm64. The guides for Windows and Linux
+  are derived, not executed.
 - [ ] **V10 Measurement conditions.** Battery, interactive use, a VM for Linux. Wanted: an idle machine and
-  bare-metal Linux with a profile.
+  bare-metal Linux with a profile. Waits for an idle machine (owner, 2026-12-19).
 
 ## 3. Known limits (documented, not defects)
 
