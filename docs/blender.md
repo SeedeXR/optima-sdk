@@ -35,23 +35,35 @@ not in one of the locations above.
 2. Open the sidebar of the 3D View (**N**) and its **optima** tab.
 3. Choose the settings and click **Reduce**, **Make LODs** or **Remesh**.
 
-The same commands are in **Object > optima**. They use the settings of the sidebar tab.
+The same commands are at the end of the **Object** menu, as **Reduce with optima**, **Make LODs with
+optima** and **Remesh with optima**. They use the settings of the sidebar tab.
 
-Each command works on every selected mesh. It uses the mesh with its modifiers, as you see it. It never
-changes the selected objects: it adds new ones with the same transform.
+Each command works on every selected mesh. It uses the mesh with its modifiers, as you see it. Meshes
+without faces are skipped, and the message names them. A command never changes the selected objects. It
+adds new ones in the same place: the same world transform, parent and collections.
 
-| Command | Adds | Keeps |
-|---|---|---|
-| Reduce | `<name>_reduced` | Materials, UVs, smooth shading |
-| Make LODs | `<name>_LOD0`, `<name>_LOD1`, ... | Materials, UVs, smooth shading |
-| Remesh | `<name>_remeshed` | Materials, smooth shading. A remesh has no UVs unless you bake |
+| Command | Adds |
+|---|---|
+| Reduce | `<name>_reduced` |
+| Make LODs | `<name>_LOD0`, `<name>_LOD1`, ... |
+| Remesh | `<name>_remeshed`. A remesh has no UVs unless you bake |
+
+A new object keeps from its source:
+
+- the material slots, in their order, empty slots included;
+- the normals and smooth shading;
+- the first two UV maps, with their names, and which one is active. optima keeps two UV maps;
+- the colour attribute used for rendering, with its name. optima keeps one colour attribute.
 
 While optima runs, Blender keeps working. The status bar shows the step, for example
 `optima: Suzanne: reduce (step 1 of 1). Esc to cancel`. Press **Esc** to stop the run. Nothing is added
-until every step has finished, so a cancelled or failed run leaves the scene as it was. The temporary
-files are removed in every case. The output of optima goes to the system console.
+until every step has finished, so a cancelled or failed run leaves the scene as it was. If another object
+is in Edit Mode when the run finishes, the results wait until you return to Object Mode. The temporary
+files are removed when the run ends, also when it is cancelled or fails, or when the extension is disabled
+during the run. The output of optima goes to the system console.
 
-From a Python script the commands wait for the result:
+**Repeat Last** (**Shift R**) and scripts in Blender's window also start a run in the background: the call
+returns at once. In `blender --background` the commands wait for the result:
 
 ```python
 bpy.context.scene.optima.ratio = 0.1
@@ -63,7 +75,7 @@ bpy.ops.object.optima_reduce()  # also optima_lods, optima_remesh
 | Setting | Meaning |
 |---|---|
 | Target | Reduce to a **Ratio** of the triangles, or to a number of **Triangles** for each object |
-| Bake Normal Map | Unwrap the result, then bake the source's detail into a normal map |
+| Bake Normal Map | Reduce and Remesh: unwrap the result, then bake the source's detail into a normal map |
 | Texture Size | Size of the baked textures, 512 to 4096 pixels |
 | Levels | Number of LOD objects. `LOD0` is the full mesh |
 | Step | Each LOD keeps this share of the triangles of the one before. 0.5 gives 100%, 50%, 25%, ... |
@@ -83,11 +95,18 @@ plugins/blender/tests/run.sh --headless    # without a display
 
 The script builds and validates the package and installs it into a temporary Blender user folder in
 `build-plugin/tests/`. Your own Blender settings are not read or changed. Set `BLENDER` and `OPTIMA` to
-choose the executables. The headless test runs every command on generated meshes, one with a modifier and
-two materials, and checks triangle counts, materials, UVs, smooth normals, names, transforms and the
-untouched sources. It also checks a cancelled run, a missing executable and a failing command, and that
-disabling the extension removes it. The window test starts Reduce as a click would, cancels one run with
-Esc, finishes another and saves screenshots to `build-plugin/tests/`.
+choose the executables.
+
+The headless test runs every command on generated meshes, one with a modifier and two materials. It checks
+triangle counts, names, transforms, parents, collections, material slots, UV maps, colours and the untouched
+sources. It compares the normals of each result with the source's, also under a non-uniform and a mirroring
+scale. It also checks a cancelled run, a run stopped by disabling the extension, a mesh without faces, a
+missing executable, a failing command, and that disabling the extension removes it.
+
+The window test checks that the panel draws without errors and starts Reduce as its button would. It
+cancels one run with Esc, finishes another, repeats it with Repeat Last, and checks that a result waits
+while another object is in Edit Mode. It saves screenshots to `build-plugin/tests/` and checks that the
+result shows in one. Any Python error in either log fails the script.
 
 ## Without the extension
 
