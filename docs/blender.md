@@ -63,8 +63,9 @@ A new object keeps from its source:
 - the colour attribute used for rendering, with its name. optima keeps one colour attribute.
 
 While optima runs, Blender keeps working. The status bar shows the step, for example
-`optima: Suzanne: reduce (step 1 of 1). Esc to cancel`. Press **Esc** to stop the run. Nothing is added
-until every step has finished, so a cancelled or failed run leaves the scene as it was. If another object
+`optima: Suzanne: reduce (step 1 of 1). Esc to cancel`. Press **Esc** to stop the run that is going and
+every run that waits. Nothing is added until every step has finished, so a cancelled or failed run leaves
+the scene as it was. If another object
 is in Edit Mode when the run finishes, the results wait until you return to Object Mode. The temporary
 files are removed when the run ends, also when it is cancelled or fails, or when the extension is disabled
 during the run. The output of optima goes to the system console.
@@ -119,11 +120,12 @@ by disabling the extension, a mesh without faces, a missing executable, a failin
 disabling the extension removes it.
 
 The window test checks that the panel draws without errors and starts Reduce as its button would. It
-cancels one run with Esc, finishes another, repeats it with Repeat Last, and checks that a result waits
-while another object is in Edit Mode. It calls Reduce from a script twice, with a different selection and
-ratio each time, and once before switching to Edit Mode. It disables, reloads the extension, or opens a
-file between a script call and the start of its run. It saves screenshots to `build-plugin/tests/` and checks that the
-result shows in one. Any Python error in either log fails the script.
+cancels one run with Esc, then one running and two waiting runs with a single Esc. It finishes a run,
+repeats it with Repeat Last, and checks that a result waits while another object is in Edit Mode. It calls
+Reduce from a script twice, with a different selection and ratio each time, and once before switching to
+Edit Mode. It disables or reloads the extension, or opens a file, between a script call and the start of
+its run. It saves screenshots to `build-plugin/tests/` and checks that the result shows in one. Any Python
+error in either log fails the script.
 
 ## Without the extension
 
@@ -177,7 +179,7 @@ it and checks each result. Use it to confirm an installation or as a start for y
 | `optima executable not found ...` | Install optima, or set its path in **Preferences > Add-ons > optima** |
 | `optima failed at <object>: <step>: ...` | The last line of optima's output. The system console has all of it |
 | Reduce, LODs and Remesh are greyed out | Select a mesh and switch to Object Mode |
-| A long run | Watch the status bar. **Esc** cancels it and leaves the scene as it was |
+| A long run | Watch the status bar. **Esc** stops the running and all waiting runs and leaves the scene as it was |
 | Bumps look like dents | The map's colour space is sRGB: set **Non-Color** |
 | `stopped at ... above the target` in the console | Remaining edges cannot be removed safely: use a higher ratio, or Remesh |
 | Without the extension, the object origin moved to the world origin | optima writes world coordinates: **Object > Set Origin**. The extension moves the result back itself |

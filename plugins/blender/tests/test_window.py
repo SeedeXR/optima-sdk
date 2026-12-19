@@ -146,6 +146,31 @@ def steps():
     check("Suzanne_reduced" not in bpy.data.objects and not leftovers(),
           "Esc: cancelled, nothing added, folder removed")
 
+    # One run going and two waiting: one Esc stops them all. Only the newest run's handler sees the key.
+    module = sys.modules[MODULE]
+    heavy = []
+    for i in range(2):
+        bpy.ops.mesh.primitive_monkey_add(location=(-1.5, 3 + 3 * i, 0))
+        bpy.context.active_object.modifiers.new("Subdivision", "SUBSURF").levels = 4
+        heavy.append(bpy.context.active_object)
+    objects = set(bpy.data.objects)
+    for obj in (source, *heavy):
+        select(obj)
+        reduce()
+    yield 0.3
+    queue = list(module.jobs)
+    running = sum(job.proc is not None and job.proc.poll() is None for job in queue)
+    check(len(queue) == 3 and running == 1, f"three runs: {running} going, {len(queue) - running} waiting")
+    window.event_simulate(type="ESC", value="PRESS")
+    window.event_simulate(type="ESC", value="RELEASE")
+    yield 0.5
+    check(not module.jobs and all(job.proc is None or job.proc.poll() is not None for job in queue) and
+          not leftovers() and set(bpy.data.objects) == objects,
+          "one Esc: no optima running, no folder left, nothing added")
+    for obj in heavy:
+        bpy.data.objects.remove(obj)
+    select(source)
+
     # A run to the end. The window keeps drawing while optima works: this timer keeps being called.
     check(reduce() == {"RUNNING_MODAL"}, "reduce started again")
     ticks = 0

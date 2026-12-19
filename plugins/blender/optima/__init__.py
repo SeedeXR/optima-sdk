@@ -517,15 +517,19 @@ class OptimaOperator:
         return {"RUNNING_MODAL"}
 
     def modal(self, context, event):
-        if event.type == "ESC" and event.value == "PRESS":
-            self.job.cancel()
+        if self.job not in jobs:  # Esc in another run's handler cancelled this one too
+            return {"CANCELLED"}
+        if event.type == "ESC" and event.value == "PRESS":  # only the newest handler sees it: stop every run
+            for job in list(jobs):
+                job.cancel()
             self.report({"WARNING"}, "optima: cancelled")
             return {"CANCELLED"}
         if event.type != "TIMER":
             return {"PASS_THROUGH"}
         try:
             if not self.job.poll():
-                self.job.workspace.status_text_set(self.job.status)
+                # The status bar is shared: it shows the run that is going, not one that waits for it.
+                self.job.workspace.status_text_set(next((job.status for job in jobs if job.proc), self.job.status))
             elif context.mode != "OBJECT":  # adding objects would end Edit Mode or painting
                 self.job.workspace.status_text_set("optima: finished. The results are added when you return to "
                                                    "Object Mode. Esc to cancel")
