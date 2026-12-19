@@ -84,8 +84,7 @@ bool Mesh::append(const Mesh& other) {
     const Index oTris = other.triangleCount();
 
     positions.insert(positions.end(), other.positions.begin(), other.positions.end());
-    indices.reserve(indices.size() + other.indices.size());
-    for (Index idx : other.indices) indices.push_back(idx + vBase);
+    for (Index idx : other.indices) indices.push_back(idx + vBase);  // no exact reserve: appending often stays linear
 
     if (!materials.empty() || !other.materials.empty()) {
         if (materials.size() < tBase) materials.resize(tBase, 0);

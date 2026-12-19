@@ -103,6 +103,7 @@ set(OPTIMA_SOURCES
     src/remesh.cpp
     src/atlas.cpp
     src/cards.cpp
+    src/clusters.cpp
     src/unwrap.cpp
     src/bake.cpp
     src/report.cpp

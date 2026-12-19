@@ -59,8 +59,13 @@
 
 None was requested; listed so that the distance to large commercial tools is known.
 
-- [ ] Cluster hierarchy for continuous LOD; partitioned parallel reduction (see R5). ~~Mesh-chunk and 2-D
-  reducers~~: only useful inside remeshing and billboards
+- [x] Cluster hierarchy for continuous LOD (`buildClusterLod`, 2026-12-19). Groups of 8 clusters by halving their own
+  middles, outer border locked, reduced to half in parallel with `noFolds`. Cuts checked for cracks and double drawing.
+  Open: no file format or engine reads it; groups by position, not by shared edges as METIS would give, so some levels
+  shrink slowly on large models (1.6 million triangles: 29 levels). ~~Mesh-chunk and 2-D reducers~~: only useful inside
+  remeshing and billboards
+- [ ] Reduction in parts makes the same thin upright triangles along the locked borders between parts as cluster groups
+  did; measure whether `noFolds` there improves large reductions (changes bytes)
 - [x] ~~Remeshing with surface displacement.~~ The signed distance was +0.24 voxels everywhere, 90 to 97% of the whole
   error. The cause was a clamp; without it nothing is left to displace (2026-12-17)
 - [x] Aggregation of materials (`bake ... -o`, `src/materials.cpp`, 2026-12-17). Readers join all meshes of a file already.

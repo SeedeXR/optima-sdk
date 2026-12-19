@@ -904,6 +904,7 @@ static SimplifyResult simplifyWhole(const Mesh& input, Mesh& output, const Simpl
                 bool hasU = (a == u || b == u || c == u);
                 bool hasV = (a == v || b == v || c == v);
                 if (hasU && hasV) continue;  // will be removed
+                if (settings.noFolds && hasV && vLocked[u] && vLocked[a] + vLocked[b] + vLocked[c] - vLocked[v] == 2) return false;
                 Vec3 pa = (a == u || a == v) ? newPos : pos[a];
                 Vec3 pb = (b == u || b == v) ? newPos : pos[b];
                 Vec3 pc = (c == u || c == v) ? newPos : pos[c];
@@ -1298,7 +1299,7 @@ static SimplifyResult simplifyWhole(const Mesh& input, Mesh& output, const Simpl
         std::erase_if(vTris[u], [&](Index t) { return !tris[t].alive; });
         for (Index t : vTris[u]) {
             Vec3 n = normalize(triangleNormal(pos[tris[t].v[0]], pos[tris[t].v[1]], pos[tris[t].v[2]]));
-            if (dot(n, n) > Real(0.5)) tris[t].normal = n;
+            if (dot(n, n) > Real(0.5) && !settings.noFolds) tris[t].normal = n;  // with noFolds the start stays the reference
         }
 
         // Retire all edges incident to v, collecting surviving neighbor vertices to connect to u.

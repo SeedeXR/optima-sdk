@@ -5,6 +5,7 @@
 // Umbrella header: includes the whole public API.
 
 #include "optima/bake.h"
+#include "optima/clusters.h"
 #include "optima/fpmath.h"
 #include "optima/image.h"
 #include "optima/io.h"

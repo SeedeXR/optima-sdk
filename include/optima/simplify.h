@@ -62,6 +62,11 @@ struct SimplifySettings {
     bool recomputeNormals = false;
     Real hardAngleDegrees = Real(60);
     bool respectVertexLocks = true;
+    /// Refuses folds that build up over several collapses, each within the limit: every triangle is compared with the way
+    /// it faced at the start, not after the last collapse. And no collapse joins three locked vertices in a new triangle:
+    /// along a jagged locked border those are thin and stand up, and the part beyond the border may make the same one.
+    /// For small pieces with much of them locked, as the groups of a cluster hierarchy; it may stop short of the target.
+    bool noFolds = false;
     /// Many small open parts that point everywhere (64 or more of at most 8 triangles: the leaves of a tree) are kept or
     /// dropped as a whole, evenly spread, and enlarged to the area they all had. Panes, tiles and decals, which lie like
     /// their neighbours, are not, nor parts with a lock or a weight. Only with a number or ratio of triangles as the target,

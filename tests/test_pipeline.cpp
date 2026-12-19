@@ -4089,3 +4089,131 @@ OPTIMA_TEST(pipeline, large_models_reduce_in_parts_without_more_error) {
     CHECK(same(ignoring, plain, &everyThird));
 }
 
+
+using Key3 = std::array<Real, 3>;
+
+OPTIMA_TEST(pipeline, cluster_lod_cuts_meet_without_cracks) {
+    // A closed bumpy ball, a smooth one, an open wavy sheet with a seam of texture coordinates down its middle, and a
+    // flat one, where reducing moves nothing.
+    Mesh sheet;
+    const int n = 40;
+    for (int j = 0; j <= n; ++j) {
+        for (int i = 0; i <= n; ++i) sheet.addVertex({Real(i) / n, Real(0.05) * Real(fp::sin(9.0 * i / n) * fp::cos(7.0 * j / n)), Real(j) / n});
+    }
+    for (int j = 0; j < n; ++j) {
+        for (int i = 0; i < n; ++i) {
+            const Index a = Index(j * (n + 1) + i), b = a + 1, d = Index((j + 1) * (n + 1) + i), c = d + 1;
+            sheet.addTriangle(a, b, c);
+            sheet.addTriangle(a, c, d);
+        }
+    }
+    const int uv = sheet.requireAttribute(attr::kUv, 2);
+    for (Index t = 0; t < sheet.triangleCount(); ++t) {
+        for (uint32_t k = 0; k < 3; ++k) {
+            const Vec3 p = sheet.positions[sheet.indices[size_t(t) * 3 + k]];
+            Real* q = sheet.corner[size_t(uv)].at(t, k);
+            q[0] = p.x + (t % (2 * n) < Index(n) ? Real(0) : Real(1));  // the right half lies elsewhere in the texture
+            q[1] = p.z;
+        }
+    }
+    Mesh flat = sheet;
+    for (Vec3& p : flat.positions) p.y = 0;
+    struct Model {
+        const char* name;
+        Mesh mesh;
+    };
+    for (const Model& model : {Model{"ball", detailedSphere(48)}, Model{"smooth ball", makeDenseSphere(48, 96)}, Model{"sheet", sheet}, Model{"flat sheet", flat}}) {
+        ClusterSettings settings;
+        settings.maxTriangles = 124;
+        settings.maxVertices = 64;
+        ClusterLod lod;
+        std::string error;
+        CHECK_MSG(buildClusterLod(model.mesh, settings, lod, error), error);
+        Index atZero = 0, roots = 0, rootTriangles = 0;
+        uint32_t deepest = 0;
+        std::vector<Real> thresholds{0, std::numeric_limits<Real>::infinity()};
+        for (const Cluster& c : lod.clusters) {
+            CHECK(c.triangleCount >= 1 && c.triangleCount <= settings.maxTriangles);
+            std::set<Index> vertices(&lod.mesh.indices[size_t(c.firstTriangle) * 3], &lod.mesh.indices[size_t(c.firstTriangle + c.triangleCount) * 3]);
+            CHECK(vertices.size() <= settings.maxVertices);
+            CHECK(c.error >= 0 && c.parentError > c.error);
+            if (c.level == 0) {
+                CHECK_EQ(c.error, Real(0));
+                atZero += c.triangleCount;
+            }
+            deepest = std::max(deepest, c.level);
+            if (std::isinf(c.parentError)) {
+                ++roots;
+                rootTriangles += c.triangleCount;
+            } else {  // the parent's sphere holds this one's
+                CHECK_MSG(length(c.center - c.parentCenter) + c.radius <= c.parentRadius, model.name);
+                thresholds.push_back(c.parentError);
+                thresholds.push_back(std::nextafter(c.parentError, Real(0)));
+                thresholds.push_back((c.error + c.parentError) / 2);
+            }
+            for (Index t = c.firstTriangle; t < c.firstTriangle + c.triangleCount; ++t) {  // a cluster lies in its sphere
+                for (int k = 0; k < 3; ++k) CHECK(length(lod.mesh.positions[lod.mesh.indices[size_t(t) * 3 + size_t(k)]] - c.center) <= c.radius * Real(1.0001));
+            }
+        }
+        CHECK_EQ(atZero, model.mesh.triangleCount());
+        // The clusters made together share the error and the sphere their children see as their parent's, so that
+        // the choice between them is one.
+        for (const Cluster& c : lod.clusters) {
+            CHECK(c.level == 0 || std::any_of(lod.clusters.begin(), lod.clusters.end(), [&](const Cluster& child) {
+                      return child.parentError == c.error && child.parentCenter == c.center && child.parentRadius == c.radius;
+                  }));
+        }
+        if (std::string(model.name) == "smooth ball") {  // reducing with much of a group locked does not fold the surface
+            Index facingIn = 0;
+            for (Index t = 0; t < lod.mesh.triangleCount(); ++t) {
+                const Index* c = &lod.mesh.indices[size_t(t) * 3];
+                const Vec3 a = lod.mesh.positions[c[0]], b = lod.mesh.positions[c[1]], d = lod.mesh.positions[c[2]];
+                facingIn += dot(cross(b - a, d - a), a + b + d) < 0;
+            }
+            CHECK_MSG(facingIn == 0, std::to_string(facingIn) + " triangles face in");
+        }
+        CHECK_MSG(deepest >= 4, model.name);
+        CHECK_MSG(rootTriangles <= model.mesh.triangleCount() / 8, std::string(model.name) + ": roots of " + std::to_string(rootTriangles));
+        CHECK_MSG(lod.mesh.corner.size() == model.mesh.corner.size(), std::string(model.name) + " " + std::to_string(lod.mesh.corner.size()) + " " + std::to_string(lod.clusters.size()) + " " + std::to_string(deepest));
+        // Every cut by an error: each edge in at most two triangles, and one only on the outline. Fewer triangles the
+        // coarser the cut.
+        std::sort(thresholds.begin(), thresholds.end());
+        Index previous = std::numeric_limits<Index>::max();
+        for (Real limit : thresholds) {
+            std::map<std::pair<Key3, Key3>, int> uses;
+            Index drawn = 0;
+            for (const Cluster& c : lod.clusters) {
+                if (!(c.error <= limit && limit < c.parentError)) continue;
+                drawn += c.triangleCount;
+                for (Index t = c.firstTriangle; t < c.firstTriangle + c.triangleCount; ++t) {
+                    for (int k = 0; k < 3; ++k) {
+                        const Vec3 a = lod.mesh.positions[lod.mesh.indices[size_t(t) * 3 + size_t(k)]];
+                        const Vec3 b = lod.mesh.positions[lod.mesh.indices[size_t(t) * 3 + size_t((k + 1) % 3)]];
+                        const Key3 ka{a.x, a.y, a.z}, kb{b.x, b.y, b.z};
+                        ++uses[std::minmax(ka, kb)];
+                    }
+                }
+            }
+            CHECK(drawn <= previous);
+            previous = drawn;
+            int open = 0;
+            for (const auto& [edge, count] : uses) {
+                CHECK_MSG(count <= 2, model.name);
+                // An open edge is a crack unless it lies on the model's own outline, the square's sides, which coarser
+                // levels may move along a little.
+                const auto onOutline = [](const Key3& p) {
+                    return std::abs(p[0]) < Real(1e-3) || std::abs(p[0] - 1) < Real(1e-3) || std::abs(p[2]) < Real(1e-3) || std::abs(p[2] - 1) < Real(1e-3);
+                };
+                if (count == 1 && !(onOutline(edge.first) && onOutline(edge.second))) ++open;
+            }
+            CHECK_MSG(open == 0, std::string(model.name) + " cut at " + std::to_string(limit) + ": " + std::to_string(open) + " cracks");
+        }
+        ClusterLod again;
+        CHECK(buildClusterLod(model.mesh, settings, again, error));
+        CHECK(again.mesh.positions == lod.mesh.positions && again.mesh.indices == lod.mesh.indices && again.mesh.corner == lod.mesh.corner);
+        std::printf("    %s: %zu clusters, %u levels, %u roots of %u triangles\n", model.name, lod.clusters.size(), deepest + 1, roots, rootTriangles);
+    }
+    ClusterLod none;
+    std::string error;
+    CHECK(!buildClusterLod(Mesh{}, {}, none, error) && !error.empty());
+}
