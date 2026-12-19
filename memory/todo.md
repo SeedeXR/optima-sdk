@@ -87,8 +87,8 @@ None was requested; listed so that the distance to large commercial tools is kno
 - [x] Occlusion meshes (`occluder`, `makeOccluder`, 2026-12-18)
 - [x] Billboards (`billboard`, `bakeBillboards`, 2026-12-18), the colour darkened by the sky each point sees
 - [x] Hidden removal keeps leaves of which only the tip shows (2026-12-18): their corners are tried last.
-- [ ] Reduction in parts on foliage: leaf cards are taken out first, and the rest goes in parts only at 400,000
-  triangles or more. Measure whether parts pay for scenes with many leaves.
+- [x] Reduction in parts on foliage (measured 2026-12-19): a forest of 40 trees, 656,640 triangles, reduces to 10% in
+  0.29 s by the leaf-card path; with cards off, in parts, 0.61 s. Nothing to gain
 - [x] Impostors (`impostor`, `bakeImpostor`, 2026-12-18): octahedral and hemi-octahedral, colour, object-space normals,
   depth, JSON layout; `examples/impostor/view.py` is the reference runtime, blending the three frames nearest by angle
   (2026-12-18; an independent check: worst view of a solid model 0.55 to 0.83). Open: a shader for an engine (three.js

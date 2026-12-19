@@ -27,10 +27,19 @@ a newer push cancels the older run; macOS "cancelled" means no runner: rerun the
 | Billboard clouds (`billboard --cloud 48`) | tree 80% silhouette overlap against 67% crossed and 82% impostor |
 | numpy through uv in CI and CMake | owner: all Python through uv |
 
-**Open.** In `todo.md`: small parts close to a dense wall still lose some (1,149 of 679,000 rays); reduction in parts on
-foliage; cluster LOD (last: no engine reads one); distributed runs; R7; V9, V10 and D6 need other machines or the owner.
-Asked the research session to check billboard clouds and whether Decoret's refinement matters. The 0.2.0 draft release
-waits for the owner; the 0.1.0 draft must not be published.
+**Done 2026-12-19, same steps:** hidden removal aims through the opening a nearby part is seen through, then through
+the openings themselves (rims where lines of sight graze the model; each triangle keeps the point it was seen from);
+billboard clouds draw a closed part whole only on planes with a tenth of it, drop sides that show nothing, and choose
+their tolerance (loosest within 15% of the least flattening; planes through the middle of their triangles); crossed
+billboards got a quad facing down. Measure clouds one-sided (`ONESIDED=1` with the research session's `cmp.py`).
+
+**Owner, 2026-12-19:** both sessions are autonomous; do not ask. Never publish, delete or retag releases (their legal
+and provenance review is the owner's). `build-work/` was cleared twice by something outside this work: rebuild with
+`build-work/rebuild.sh` after restoring the scripts from the session record; run long jobs under `nohup caffeinate -i`,
+as the Mac sleeps.
+
+**Open.** In `todo.md`: cluster LOD (no engine reads one), distributed runs, R7; V9, V10 and D6 need other machines or
+the owner.
 
 ---
 
