@@ -85,7 +85,8 @@ public class OptimaTests {
         Assert.AreEqual(Path.GetFullPath(savedEnv), Path.GetFullPath(OptimaTools.FindExecutable()));
     }
 
-    // The path of the executable is saved for this user in UserSettings, not in the shared ProjectSettings.
+    // The path of the executable is saved for this user in UserSettings, not in the shared ProjectSettings, and can be
+    // read back from the file, as after a restart of the editor.
     [Test]
     public void ExecutablePathStaysWithTheUser() {
         OptimaUserSettings.instance.executable = "/somewhere/optima";
@@ -94,6 +95,10 @@ public class OptimaTests {
         try {
             StringAssert.Contains("/somewhere/optima", File.ReadAllText("UserSettings/OptimaSettings.asset"));
             StringAssert.DoesNotContain("/somewhere/optima", File.ReadAllText("ProjectSettings/OptimaSettings.asset"));
+            StringAssert.DoesNotContain("m_Script: {fileID: 0}", File.ReadAllText("UserSettings/OptimaSettings.asset"));
+            var script = AssetDatabase.GetAssetPath(MonoScript.FromScriptableObject(OptimaUserSettings.instance));
+            StringAssert.Contains("guid: " + AssetDatabase.AssetPathToGUID(script), File.ReadAllText("UserSettings/OptimaSettings.asset"),
+                                  "the file names its script, so the next session can load it");
         } finally {
             OptimaUserSettings.instance.executable = savedExecutable;
             OptimaUserSettings.instance.Save();
@@ -136,11 +141,11 @@ public class OptimaTests {
         CollectionAssert.AreEqual(outputsBefore, Outputs());
     }
 
-    // A wrapper script that starts optima as a child: cancel ends the child too.
+    // A wrapper script that starts optima through another shell, which ignores TERM: cancel ends the grandchild too.
     [UnityTest]
     public IEnumerator CancelStopsChildProcesses() {
         var pid = Path.Combine(Path.GetTempPath(), "optima-pid-" + Guid.NewGuid().ToString("N"));
-        Environment.SetEnvironmentVariable("OPTIMA", Script($"sleep 60 &\necho $! > '{pid}'\nwait"));
+        Environment.SetEnvironmentVariable("OPTIMA", Script($"sh -c \"trap '' TERM; sleep 60 & echo \\$! > '{pid}'; wait\" &\nwait"));
         scripts.Add(pid);
         using (var cancel = new CancellationTokenSource()) {
             var task = OptimaTools.ReduceAsync(sphere, cancel.Token);
@@ -150,12 +155,25 @@ public class OptimaTests {
         }
         var clock = Stopwatch.StartNew();
         while (Alive(File.ReadAllText(pid)) && clock.ElapsedMilliseconds < 2000) yield return null;
-        Assert.IsFalse(Alive(File.ReadAllText(pid)), "the child has ended");
+        Assert.IsFalse(Alive(File.ReadAllText(pid)), "the grandchild has ended");
+    }
+
+    // StopAll runs when the editor quits and before scripts reload. (The reload lock in ReduceAll has no test: the test
+    // runner holds its own lock, so EditorApplication.CanReloadAssemblies is false during every test.)
+    [Test]
+    public void StopAllIsSubscribed() {
+        foreach (var (type, field) in new[] { (typeof(EditorApplication), "m_QuittingEvent"),
+                                              (typeof(AssemblyReloadEvents), "m_BeforeAssemblyReloadEvent") }) {
+            var info = type.GetField(field, BindingFlags.NonPublic | BindingFlags.Static);
+            Assert.IsNotNull(info, $"{type.Name}.{field}; static fields: " +
+                string.Join(", ", type.GetFields(BindingFlags.NonPublic | BindingFlags.Static).Select(f => f.Name)));
+            Assert.IsTrue(Delegates(info.GetValue(null), 8).Any(d => d.Method.DeclaringType == typeof(OptimaTools) && d.Method.Name == "StopAll"),
+                          $"StopAll is subscribed to {type.Name}.{field}");
+        }
     }
 
     // What runs when the editor quits or reloads scripts during a run: the process ends and its folder is deleted.
-    // (plugins/unity/tests/run.sh cannot quit or reload the editor that runs the tests; the handlers are registered
-    // in the static constructor of OptimaTools.)
+    // StopAllIsSubscribed checks that it runs on quit and reload.
     [UnityTest]
     public IEnumerator StopAllEndsTheProcess() {
         var pid = Path.Combine(Path.GetTempPath(), "optima-pid-" + Guid.NewGuid().ToString("N"));
@@ -371,6 +389,15 @@ public class OptimaTests {
             kill.WaitForExit();
             return kill.ExitCode == 0;
         }
+    }
+
+    // The delegates inside an event field, also when Unity wraps them in a tracker object or a list.
+    static IEnumerable<Delegate> Delegates(object value, int depth) {
+        if (value is Delegate d) return d.GetInvocationList();
+        if (value == null || value is string || depth == 0) return Enumerable.Empty<Delegate>();
+        if (value is IEnumerable items) return items.Cast<object>().SelectMany(x => Delegates(x, depth - 1)).ToArray();
+        return value.GetType().GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+                    .SelectMany(f => Delegates(f.GetValue(value), depth - 1)).ToArray();
     }
 
     static string Error(Task task) => task.Exception?.InnerException is OptimaException e ? e.Message : task.Exception?.ToString();

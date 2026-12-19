@@ -22,40 +22,57 @@ OPTIMA=${OPTIMA:-$(command -v optima || true)}
 export OPTIMA
 [ -x "$unity" ] || { echo "Unity not found at $unity; set UNITY" >&2; exit 1; }
 
+# The runner restores the editor's global preferences when it ends, which would undo what another editor saved in
+# the meantime: run it only while no editor runs.
+if running=$(pgrep -x Unity); then
+  echo "A Unity editor is running (pid $(echo $running)). Close it, then run this again." >&2
+  exit 1
+fi
+
 project=$(mktemp -d "${TMPDIR:-/tmp}/optima-unity-XXXXXX")
 name=$(basename "$project")
-saved="$project.prefs"
+saved="$out/prefs-backup"  # not in TMPDIR, which macOS empties
 prefs=com.unity3d.UnityEditor5.x
 editor_prefs="$HOME/Library/Preferences/Unity/Editor-5.x"  # layouts, overlays, shortcuts
 if [ "$(uname)" = Darwin ]; then
-  mkdir -p "$saved"
-  defaults export "$prefs" "$saved/prefs.plist" 2>/dev/null
-  [ -d "$editor_prefs" ] && cp -Rp "$editor_prefs" "$saved/editor"
+  if [ -e "$saved" ]; then
+    echo "$saved holds the preferences saved by an earlier run that could not restore them. Restore them with" >&2
+    echo "  defaults delete $prefs; defaults import $prefs $saved/prefs.plist" >&2
+    echo "  rm -rf \"$editor_prefs\"; cp -Rp $saved/editor \"$editor_prefs\"" >&2
+    echo "then delete $saved." >&2
+    rm -rf "$project"
+    exit 1
+  fi
+  mkdir -p "$saved" && defaults export "$prefs" "$saved/prefs.plist" &&
+    { [ ! -d "$editor_prefs" ] || cp -Rp "$editor_prefs" "$saved/editor"; } ||
+    { echo "Could not save the editor's preferences to $saved" >&2; rm -rf "$saved" "$project"; exit 1; }
 fi
 
 # No editor of the temporary project may outlive the script: it would write the preferences after they are restored.
+# The pattern also finds its asset import workers, which get the project as /private/var/...
+mine="MacOS/Unity -.*$name"
 stop_editors() {
-  pkill -f -- "-projectPath $project" || return 0
-  for _ in $(seq 20); do pgrep -f -- "-projectPath $project" >/dev/null || return 0; sleep 0.5; done
-  pkill -9 -f -- "-projectPath $project"
-  while pgrep -f -- "-projectPath $project" >/dev/null; do sleep 0.5; done
+  pkill -f -- "$mine" || return 0
+  for _ in $(seq 20); do pgrep -f -- "$mine" >/dev/null || return 0; sleep 0.5; done
+  pkill -9 -f -- "$mine"
+  while pgrep -f -- "$mine" >/dev/null; do sleep 0.5; done
 }
 
 cleanup() {
+  trap '' INT TERM HUP  # a second Ctrl-C must not cut the restore short
   [ -n "${watchdog:-}" ] && kill "$watchdog" 2>/dev/null
   stop_editors
   rm -rf "$project"
   if [ "$(uname)" = Darwin ]; then  # the editor records the last project, window frames and layouts
-    if [ -f "$saved/prefs.plist" ]; then  # import alone keeps keys the editor added
-      defaults delete "$prefs" 2>/dev/null
-      defaults import "$prefs" "$saved/prefs.plist" || { echo "Restore them with: defaults import $prefs $saved/prefs.plist" >&2; return; }
-    fi
-    if [ -d "$saved/editor" ]; then rm -rf "$editor_prefs" && cp -Rp "$saved/editor" "$editor_prefs"; fi
     defaults delete "unity.DefaultCompany.$name" 2>/dev/null
     rm -f "$HOME/Library/Preferences/unity.DefaultCompany.$name.plist"
     rm -rf "$HOME/Library/Application Support/DefaultCompany/$name"
+    # import alone would keep keys that the editor added
+    { defaults delete "$prefs" 2>/dev/null; defaults import "$prefs" "$saved/prefs.plist"; } &&
+      { [ ! -d "$saved/editor" ] || { rm -rf "$editor_prefs" && cp -Rp "$saved/editor" "$editor_prefs"; }; } &&
+      rm -rf "$saved" ||
+      echo "Could not restore the editor's preferences; they are saved in $saved (run this script for the commands)" >&2
   fi
-  rm -rf "$saved"
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP

@@ -1,9 +1,10 @@
 // optima - open-source geometry optimisation (reduction, remeshing, baking, LODs).
-// Copyright (c) 2026 Seede XR & Contributors. Licensed under the MIT license ((see LICENSE)).
+// Copyright (c) 2026 Seede XR & Contributors. Licensed under the MIT license (see LICENSE).
 //
 // Proof in the running editor, with its window open. plugins/unity/tests/run.sh --window copies this file into the
-// temporary project and calls Run. It runs the real menu item on a scene object, shows the original and each level side by side in wireframe, saves a picture of the editor
-// window to the path after -screenshot, and quits with 0 on success.
+// temporary project and calls Run. It runs the real menu item on a scene object, shows the original and each level
+// side by side in wireframe, saves a picture of the editor window to the path after -screenshot, and quits with 0
+// on success.
 using System;
 using System.IO;
 using System.Linq;

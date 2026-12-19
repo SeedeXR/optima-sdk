@@ -215,22 +215,39 @@ public static class OptimaTools {
         }
     }
 
-    // Ends the process and its children, such as optima under a wrapper script. Unity's runtime has no
-    // Process.Kill(true), so the system tools do it.
+    // Ends the process and everything it started, such as optima under a wrapper script: TERM, then KILL for what is
+    // left after a second. Unity's runtime has no Process.Kill(true), so the system tools do it.
     static void Kill(Process process) {
         try {
             if (process.HasExited) return;
-            var windows = Application.platform == RuntimePlatform.WindowsEditor;
-            using (var tree = Process.Start(new ProcessStartInfo(windows ? "taskkill" : "/usr/bin/pkill",
-                                                                 windows ? $"/T /F /PID {process.Id}" : $"-P {process.Id}") {
-                       UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
-                   }))
-                tree?.WaitForExit(5000);
+            if (Application.platform == RuntimePlatform.WindowsEditor) {
+                Tool("taskkill", $"/T /F /PID {process.Id}");
+            } else {
+                var all = string.Join(" ", Descendants(process.Id).Prepend(process.Id));  // before they lose their parent
+                Tool("/bin/kill", "-TERM " + all);
+                process.WaitForExit(1000);
+                Tool("/bin/kill", "-KILL " + all);
+            }
             if (!process.HasExited) process.Kill();
             process.WaitForExit(5000);  // Windows keeps the files open until it has ended
         } catch (Exception e) when (e is InvalidOperationException || e is Win32Exception) {
-            // it ended by itself in between, or the system tool is missing and only the process itself ends
+            // it ended by itself in between, or a system tool is missing and only the process itself ends
             try { if (!process.HasExited) process.Kill(); } catch (InvalidOperationException) {}
+        }
+    }
+
+    static IEnumerable<int> Descendants(int pid) =>
+        Tool("/usr/bin/pgrep", $"-P {pid}").Split((char[])null, StringSplitOptions.RemoveEmptyEntries)
+            .Select(int.Parse).SelectMany(child => Descendants(child).Prepend(child)).ToArray();
+
+    // Runs a system tool and returns what it printed.
+    static string Tool(string exe, string arguments) {
+        using (var tool = Process.Start(new ProcessStartInfo(exe, arguments) {
+                   UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
+               })) {
+            var output = tool.StandardOutput.ReadToEnd();
+            tool.WaitForExit(5000);
+            return output;
         }
     }
 

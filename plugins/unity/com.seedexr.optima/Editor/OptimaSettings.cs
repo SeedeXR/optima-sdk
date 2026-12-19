@@ -77,14 +77,4 @@ public sealed class OptimaSettings : ScriptableSingleton<OptimaSettings> {
     };
 }
 
-[FilePath("UserSettings/OptimaSettings.asset", FilePathAttribute.Location.ProjectFolder)]
-public sealed class OptimaUserSettings : ScriptableSingleton<OptimaUserSettings> {
-    [Tooltip("Path of the optima executable. Empty: PATH and the usual install folders. OPTIMA wins.")]
-    public string executable = "";
-
-    void OnEnable() => hideFlags &= ~HideFlags.NotEditable;
-
-    public void Save() => Save(true);
-}
-
 }

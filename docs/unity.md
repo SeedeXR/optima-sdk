@@ -111,16 +111,20 @@ prints each test, then the totals:
 ```
 Passed  CreateLodsKeepsNormalsUvsAndMaterials  (0.26 s)
 ...
-total="15" passed="15" failed="0" skipped="0"
+total="16" passed="16" failed="0" skipped="0"
 PASSED
 ```
 
 `--window` opens the editor once with its window. It copies `plugins/unity/tests/Screenshot.cs` into the project,
 runs **Create LODs** from the menu on a sphere, saves a picture of the editor to `build-plugin/unity/screenshot.png`,
 and quits. `UNITY` sets the editor, `PACKAGE` where the manifest gets the package (for example a `git+file://` URL),
-and `TIMEOUT` the seconds the editor may take (600). Results and logs are in `build-plugin/unity`. On every exit,
-also after Ctrl-C, the runner restores the editor's global preferences and layouts and removes the files the editor
-made for the temporary project.
+and `TIMEOUT` the seconds the editor may take (600); after that the editor is killed. Results and logs are in
+`build-plugin/unity`.
+
+The editor saves global preferences and layouts, so the runner keeps a copy in `build-plugin/unity/prefs-backup` and
+puts it back when it ends, also after Ctrl-C or a timeout, then deletes the copy. It also removes the files the editor
+made for the temporary project. It does not start while any Unity editor runs, as putting the copy back would undo
+what that editor saved. If the copy cannot be put back, it stays, and the next run prints the commands to restore it.
 
 ## Other formats and the C# binding
 
