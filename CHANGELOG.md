@@ -6,6 +6,19 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
 
 ### Added
 
+- Plugins for Blender, Unity and Unreal Engine in `plugins/`, each installed as its tool installs plugins and tested
+  inside it, without and with its window, by `plugins/<tool>/tests/run.sh`; they replace the single-file helpers in
+  `examples/`. Tested with Blender 5.3, Unity 6000.4.8f1 and Unreal Engine 5.9 on macOS.
+  - Blender: an extension with a sidebar panel and Object menu entries for Reduce, LODs and Remesh, with an optional
+    new UV layout and baked normal map. Runs in the background, one at a time, Esc stops them; results keep
+    materials and their slots, UV maps, the colour attribute, smooth normals, parent and place, also under sheared,
+    bone and constrained parents, and the sources are never changed.
+  - Unity: the package `com.seedexr.optima`. Create LODs (a prefab with an LODGroup) and Reduce on any imported model,
+    keeping normals, UVs, submeshes and materials; settings in Project Settings, the executable per user;
+    cancellable, and quitting or reloading stops a run.
+  - Unreal Engine: a plugin without C++. Generate LODs and Reduce into a new asset from the Content Browser, keeping
+    material slots, UVs, normals, collision, sockets and lightmap settings; it turns Nanite off where LODs need it and
+    says so, and checks everything before it changes a mesh.
 - `bake <high> <low> -o <out>` combines all materials of a model into one set of textures for the UVs of another: colour,
   roughness, metal, occlusion, normals and glow, from tiled, turned and second-set textures of any size (`bakeMaterials`).
   A model with ten materials needs three draw calls instead of ten, or one if nothing in it is cut out or transparent.

@@ -39,7 +39,7 @@ optima pipeline examples/pipeline_suzanne.json                        # several 
 | Guide | |
 |---|---|
 | [Installation](docs/installation.md) | macOS, Linux, Windows, the C++ library, the verified heap |
-| [Blender](docs/blender.md) · [Unity](docs/unity.md) · [Unreal Engine](docs/unreal.md) | Use from inside each tool, with ready helpers |
+| [Blender](docs/blender.md) · [Unity](docs/unity.md) · [Unreal Engine](docs/unreal.md) | Plugins for each tool (`plugins/`), tested inside it |
 | [Manual](man/optima.1) | Every command, option, pipeline key and message: `man optima` |
 | [Changelog](CHANGELOG.md) | |
 
@@ -130,7 +130,8 @@ src/              engine                         proofs/    proofs and axiom aud
 cli/              command-line tool              man/       manual page
 tests/            unit, CLI and package tests    docs/      guides, evidence, recorded logs
 benches/          benchmarks                     scripts/   build, package, verify
-examples/         Blender, Unity, Unreal         memory/    notes for contributors and agents
+plugins/          Blender, Unity, Unreal         memory/    notes for contributors and agents
+examples/         round trips, pipeline files
 ```
 
 Contributors start at [`memory/session_start.md`](memory/session_start.md). Tests are described in

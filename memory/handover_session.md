@@ -44,7 +44,13 @@ and provenance review is the owner's). `build-work/` was cleared twice by someth
 `build-work/rebuild.sh` after restoring the scripts from the session record; run long jobs under `nohup caffeinate -i`,
 as the Mac sleeps.
 
-**Open.** In `todo.md`: V9, V10 and D6 need other machines or the owner. Smaller notes kept there: no file format for
+**Plugins (2026-12-19):** `plugins/blender`, `plugins/unity`, `plugins/unreal`, each with `tests/run.sh` that installs
+it as a user does and tests it inside the tool, without and with the window (Unity refuses while any editor runs and
+restores its preferences; Unreal tests use their own Zen sandbox). Each passed several review rounds. Blender's window
+test stalled once in about eight runs (timers stopped, perhaps App Nap): rerun. The video's script is
+`docs/media/make_video.py`.
+
+**Open.** In `todo.md`: V10 waits for an idle machine; D6 and V9 are dropped. Smaller notes kept there: no file format for
 the cluster hierarchy; its grouping is by position, not by shared edges; rounding of building quadrics and the solve.
 
 ---
