@@ -3500,6 +3500,43 @@ OPTIMA_TEST(pipeline, billboards_show_the_model_and_see_through_cut_outs) {
     }
     CHECK(triangleNormal(billboard.positions[billboard.indices[36]], billboard.positions[billboard.indices[37]], billboard.positions[billboard.indices[38]]).y > 0);  // the quad across faces up
     CHECK(triangleNormal(billboard.positions[billboard.indices[42]], billboard.positions[billboard.indices[43]], billboard.positions[billboard.indices[44]]).y < 0);  // and down
+    {  // A red plate with a blue box under one corner: the side down shows the box there, the side up the plate.
+        Mesh plate = texturedSquare(2, 0, true);
+        for (Vec3& p : plate.positions) p = {p.x * 2 - 1, Real(0.1), p.y * 2 - 1};  // across, a little above the box
+        plate.materials.assign(plate.triangleCount(), 0);
+        Mesh under = boxMesh(Real(0.15), true);
+        for (Vec3& p : under.positions) p = p + Vec3{Real(0.6), Real(-0.2), Real(0.6)};
+        under.materials.assign(under.triangleCount(), 1);
+        CHECK(plate.append(under));
+        Mesh board;
+        MeshLoadInfo boardResult;
+        CHECK_MSG(bakeBillboards(plate, lookFrom(R"({"materials": [{"pbrMetallicRoughness": {"baseColorFactor": [1, 0, 0, 1]}},
+            {"pbrMetallicRoughness": {"baseColorFactor": [0, 0, 1, 1]}}]})", {}), settings, board, boardResult, error), error);
+        const Image seen = combinedImage(boardResult, boardResult.appearance->materials.items[0].find("pbrMetallicRoughness")->find("baseColorTexture"));
+        const CornerAttribute& uv = board.corner[size_t(board.findAttribute(attr::kUv))];
+        int sides = 0;
+        for (Index t = 0; t < board.triangleCount(); t += 2) {
+            const Vec3 n = triangleNormal(board.positions[board.indices[t * 3]], board.positions[board.indices[t * 3 + 1]], board.positions[board.indices[t * 3 + 2]]);
+            if (std::fabs(n.y) < Real(0.99) * length(n)) continue;  // the quads across
+            Real at[2] = {-1, -1};  // the texel over the box, at x = z = 0.6, from the triangle of the quad there
+            for (Index k = 0; k < 2; ++k) {
+                Vec3 c[3];
+                for (Index i = 0; i < 3; ++i) c[i] = board.positions[board.indices[(t + k) * 3 + i]];
+                const Real d = (c[1].x - c[0].x) * (c[2].z - c[0].z) - (c[2].x - c[0].x) * (c[1].z - c[0].z);
+                const Real b1 = ((Real(0.6) - c[0].x) * (c[2].z - c[0].z) - (c[2].x - c[0].x) * (Real(0.6) - c[0].z)) / d;
+                const Real b2 = ((c[1].x - c[0].x) * (Real(0.6) - c[0].z) - (Real(0.6) - c[0].x) * (c[1].z - c[0].z)) / d;
+                if (b1 < 0 || b2 < 0 || b1 + b2 > 1) continue;
+                for (int a = 0; a < 2; ++a) at[a] = (1 - b1 - b2) * uv.at(t + k, 0)[a] + b1 * uv.at(t + k, 1)[a] + b2 * uv.at(t + k, 2)[a];
+            }
+            CHECK(at[0] >= 0);
+            Real texel[4];
+            seen.texelClamped(int(at[0] * Real(seen.width)), int(at[1] * Real(seen.height)), texel);
+            if (n.y < 0) CHECK(texel[2] > Real(0.5) && texel[0] < Real(0.1));  // from below: the box
+            else CHECK(texel[0] > Real(0.5) && texel[2] < Real(0.1));         // from above: the plate
+            ++sides;
+        }
+        CHECK_EQ(sides, 2);
+    }
     // A leaf, transparent on its left, in front of a blue box: the box shows through the left, the leaf on the right.
     Mesh leaf = texturedSquare(1, Real(0.6), true), box = boxMesh(Real(0.25), true);
     for (Vec3& p : leaf.positions) p = Vec3{p.x * 2 - 1, p.y * 2 - 1, p.z};
