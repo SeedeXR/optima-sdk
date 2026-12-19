@@ -38,7 +38,8 @@ def leftovers():
 
 def new_scene():
     """An empty scene. (read_factory_settings would also disable the extension.)"""
-    for data in (bpy.data.objects, bpy.data.meshes, bpy.data.materials, bpy.data.images, bpy.data.collections):
+    for data in (bpy.data.objects, bpy.data.meshes, bpy.data.materials, bpy.data.images, bpy.data.collections,
+                 bpy.data.armatures, bpy.data.libraries):
         for block in list(data):
             data.remove(block)
     bpy.context.preferences.addons[MODULE].preferences.executable = OPTIMA
@@ -126,6 +127,21 @@ def normal_error(obj, source):
         normals[tree.find(obj.matrix_world @ result.vertices[result.loops[i].vertex_index].co)[1]], 0))
         for i in range(len(result.loops)))
     return angles[len(angles) // 2], angles[len(angles) * 9 // 10]
+
+
+def world_error(obj, source):
+    """Largest difference between the world matrices, and the largest distance from a vertex of `obj` to the
+    nearest vertex of `source`, as a share of the source's size; both in world space."""
+    bpy.context.view_layer.update()
+    matrix = max(abs(a - b) for ra, rb in zip(obj.matrix_world, source.matrix_world) for a, b in zip(ra, rb))
+    mesh = source.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+    points = [source.matrix_world @ v.co for v in mesh.vertices]
+    tree = kdtree.KDTree(len(points))
+    for i, point in enumerate(points):
+        tree.insert(point, i)
+    tree.balance()
+    size = (Vector([max(p[i] for p in points) for i in range(3)]) - Vector([min(p[i] for p in points) for i in range(3)]))
+    return matrix, max(tree.find(obj.matrix_world @ v.co)[2] for v in obj.data.vertices) / size.length
 
 
 def check_look(obj, source, materials_kept=True, limits=(8, 20)):
@@ -476,6 +492,144 @@ def test_scene_place():
               f"result in the source's collection and visible {[c.name for c in obj.users_collection]}")
 
 
+def test_parents():
+    """A rotated parent with a non-uniform scale and a parent inverse (as Ctrl P makes) gives the child a
+    sheared world matrix; a bone parent moves the child with the bone. The result must sit where the source
+    does and follow its parent the same way."""
+    for label, scale, inverse in (("non-uniform parent with inverse", (2, 1, 0.5), True),
+                                  ("non-uniform parent without inverse", (2, 1, 0.5), False)):
+        new_scene()
+        bpy.ops.object.empty_add(location=(1, 2, 3), rotation=(0.5, 0.2, 0.1))
+        parent = bpy.context.active_object
+        parent.scale = scale
+        bpy.ops.mesh.primitive_monkey_add()
+        source = bpy.context.active_object
+        source.data.shade_smooth()
+        bpy.context.view_layer.update()
+        source.parent = parent
+        if inverse:
+            source.matrix_parent_inverse = parent.matrix_world.inverted()
+        source.location, source.rotation_euler = (0.3, 0.1, 0), (0, 0.4, 0)
+        bpy.context.scene.optima.ratio = 1.0
+        select(source)
+        result, created = run(bpy.ops.object.optima_reduce)
+        if not created:
+            check(False, f"{label}: created")
+            continue
+        matrix, distance = world_error(created[0], source)
+        median, p90 = normal_error(created[0], source)
+        check(matrix < 1e-4 and distance < 1e-4 and median < 1,
+              f"{label}: in place (matrix {matrix:.2g}, vertices {distance:.2g} of the size, normals {median:.2f} deg)")
+
+    new_scene()
+    bpy.ops.object.armature_add()
+    armature = bpy.context.active_object
+    bpy.ops.mesh.primitive_monkey_add(location=(0, 0, 2))
+    source = bpy.context.active_object
+    source.parent, source.parent_type, source.parent_bone = armature, "BONE", "Bone"
+    bpy.context.scene.optima.ratio = 1.0
+    select(source)
+    result, created = run(bpy.ops.object.optima_reduce)
+    if not created:
+        return check(False, "bone parent: created")
+    obj = created[0]
+    check(obj.parent is armature and obj.parent_type == "BONE" and obj.parent_bone == "Bone",
+          f"bone parent kept ({obj.parent_type} {obj.parent_bone!r})")
+    bone = armature.pose.bones["Bone"]
+    bone.rotation_mode, bone.rotation_euler = "XYZ", (1, 0, 0)
+    matrix = world_error(obj, source)[0]
+    check(matrix < 1e-4, f"bone parent: follows the posed bone with the source (matrix {matrix:.2g})")
+
+
+def test_linked():
+    """A linked material and a local one of the same name each stay in their slot; a source in a linked
+    collection gives a result in a local one, and a failure leaves no object behind."""
+    new_scene()
+    mat = material("Mat", (0, 0, 1, 1))
+    collection = bpy.data.collections.new("LibCol")
+    linked_obj = bpy.data.objects.new("LinkedObj", bpy.data.meshes.new("LinkedMesh"))
+    bpy.ops.mesh.primitive_monkey_add()
+    linked_obj.data = bpy.context.active_object.data
+    bpy.data.objects.remove(bpy.context.active_object)
+    linked_obj.data.materials.append(mat)
+    collection.objects.link(linked_obj)
+    library = os.path.join(SCRATCH, "library.blend")
+    bpy.data.libraries.write(library, {mat, collection}, fake_user=True)
+    new_scene()
+    with bpy.data.libraries.load(library, link=True) as (_, into):
+        into.materials, into.collections = ["Mat"], ["LibCol"]
+    linked, local = into.materials[0], material("Mat", (1, 0, 0, 1))
+    bpy.ops.mesh.primitive_monkey_add()
+    source = bpy.context.active_object
+    source.data.materials.append(linked)
+    source.data.materials.append(local)
+    for polygon in source.data.polygons:
+        polygon.material_index = 0 if polygon.center.x < 0 else 1
+    bpy.context.scene.optima.ratio = 0.5
+    result, created = run(bpy.ops.object.optima_reduce)
+    if created:
+        slots = list(created[0].data.materials)
+        check(slots[0] is linked and slots[1] is local, f"linked and local 'Mat': each in its slot "
+              f"{[(m.name, 'linked' if m.library else 'local') for m in slots]}")
+        right = sum((p.center.x < 0) == (p.material_index == 0) for p in created[0].data.polygons
+                    if abs(p.center.x) > 0.05)
+        check(right >= 0.98 * sum(1 for p in created[0].data.polygons if abs(p.center.x) > 0.05),
+              f"linked and local 'Mat': faces on their slot ({right})")
+    else:
+        check(False, "linked and local 'Mat': created")
+
+    bpy.context.scene.collection.children.link(into.collections[0])
+    bpy.context.view_layer.update()
+    source = bpy.data.objects["LinkedObj"]
+    select(source)
+    objects = len(bpy.data.objects)
+    result, created = run(bpy.ops.object.optima_reduce)
+    check(result == {"FINISHED"} and len(created) == 1 and len(bpy.data.objects) == objects + 1,
+          f"linked collection: one result, nothing leaked ({[o.name for o in created]})")
+    if created:
+        check([c.name for c in created[0].users_collection] == ["Scene Collection"] and created[0].visible_get(),
+              f"linked collection: result in the scene's collection {[c.name for c in created[0].users_collection]}")
+    check(not leftovers(), "linked: temporary folders removed")
+
+
+def test_duplicate_slots():
+    """A material in two slots: both slots stay, the faces of both go to the first."""
+    new_scene()
+    bpy.ops.mesh.primitive_monkey_add()
+    source = bpy.context.active_object
+    red, blue = material("Red", (1, 0, 0, 1)), material("Blue", (0, 0, 1, 1))
+    for mat in (red, blue, red):
+        source.data.materials.append(mat)
+    for polygon in source.data.polygons:
+        polygon.material_index = 0 if polygon.center.x < -0.3 else 1 if polygon.center.x < 0.3 else 2
+    bpy.context.scene.optima.ratio = 1.0
+    result, created = run(bpy.ops.object.optima_reduce)
+    if created:
+        mesh = created[0].data
+        names = [m.name for m in mesh.materials]
+        right = sum((mesh.materials[p.material_index] is red) == (abs(p.center.x) > 0.3) for p in mesh.polygons
+                    if abs(abs(p.center.x) - 0.3) > 0.05)
+        total = sum(1 for p in mesh.polygons if abs(abs(p.center.x) - 0.3) > 0.05)
+        check(names == ["Red", "Blue", "Red"] and right >= 0.98 * total,
+              f"duplicate slots: kept {names}, faces on their material ({right}/{total})")
+
+
+def test_normals_speed():
+    """The step that carries the normals into local space must not freeze the window on a big mesh: 3M face
+    corners in under 2.5 s on the test machine (passing the normals as an array took 4 s for that call
+    alone). ponytail: an absolute ceiling for one machine; scale it if the tests run on slower ones."""
+    module = sys.modules[MODULE]
+    new_scene()
+    bpy.ops.mesh.primitive_grid_add(x_subdivisions=867, y_subdivisions=867, rotation=(0.3, 0.2, 0))
+    grid = bpy.context.active_object
+    grid.scale = (1, 3, 0.5)
+    bpy.context.view_layer.update()
+    began = time.time()
+    module.to_local(grid.data, grid.matrix_world)
+    seconds = time.time() - began
+    check(seconds < 2.5, f"normals of {len(grid.data.loops)} corners carried in {seconds:.2f} s")
+
+
 def test_cancel():
     """Esc in the UI calls Job.cancel() while optima runs: the process ends, nothing is added, the folder goes."""
     module = sys.modules[MODULE]
@@ -517,8 +671,8 @@ def test_unregister():
 addon_utils.enable(MODULE, default_set=True)
 check(MODULE in bpy.context.preferences.addons, f"extension {MODULE} enabled")
 for test in (test_registration, test_executable, test_reduce, test_reduce_bake, test_lods, test_remesh, test_mirrored,
-             test_normals, test_slots, test_uvs_and_colours, test_faceless, test_scene_place, test_cancel,
-             test_unregister):
+             test_normals, test_slots, test_uvs_and_colours, test_faceless, test_scene_place, test_parents,
+             test_linked, test_duplicate_slots, test_normals_speed, test_cancel, test_unregister):
     print(f"-- {test.__name__}")
     try:
         test()

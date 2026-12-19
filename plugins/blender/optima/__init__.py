@@ -20,6 +20,7 @@ import traceback
 
 import bpy
 import numpy as np
+from mathutils import Matrix
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty, StringProperty
 
 # Where the install guide (docs/installation.md) puts the executable, after the PATH.
@@ -27,6 +28,7 @@ INSTALL_LOCATIONS = ("/usr/local/bin/optima", "/opt/homebrew/bin/optima", "~/.lo
                      r"C:\optima\bin\optima.exe")
 SIZES = [(s, s, f"{s} x {s} pixels") for s in ("512", "1024", "2048", "4096")]
 jobs = set()  # running jobs, cancelled by unregister(): Blender frees modal operators without cancelling them
+handover = []  # a job made by execute() in the UI, for the invoke() that runs it in the background
 
 
 class OptimaError(Exception):
@@ -83,7 +85,29 @@ class OptimaSettings(bpy.types.PropertyGroup):
 
 def export_glb(context, obj, path, images):
     """Writes the evaluated mesh of `obj`, in world space, with its materials, UV maps and render colour
-    attribute (optima keeps one). Restores the selection."""
+    attribute (optima keeps one). Restores the selection.
+
+    A glTF node holds location, rotation and scale but no shear, which a rotated parent with a non-uniform
+    scale gives. Then a copy of the mesh, already in world space, is written instead."""
+    matrix = obj.matrix_world
+    if all(abs(a - b) < 1e-6 for ra, rb in zip(Matrix.LocRotScale(*matrix.decompose()), matrix) for a, b in zip(ra, rb)):
+        return export_selected(context, obj, path, images)
+    depsgraph = context.evaluated_depsgraph_get()
+    mesh = bpy.data.meshes.new_from_object(obj.evaluated_get(depsgraph), preserve_all_data_layers=True,
+                                           depsgraph=depsgraph)
+    copy = bpy.data.objects.new(obj.name, mesh)
+    try:
+        to_local(mesh, matrix.inverted())  # into world space
+        context.scene.collection.objects.link(copy)
+        for slot, original in zip(copy.material_slots, obj.material_slots):
+            slot.link, slot.material = original.link, original.material
+        export_selected(context, copy, path, images)
+    finally:
+        bpy.data.objects.remove(copy)
+        bpy.data.meshes.remove(mesh)
+
+
+def export_selected(context, obj, path, images):
     selected, active = context.selected_objects, context.view_layer.objects.active
     for other in selected:
         other.select_set(False)
@@ -100,12 +124,31 @@ def export_glb(context, obj, path, images):
         context.view_layer.objects.active = active
 
 
+def key(block):
+    """Name and library of a data-block, as bpy.data collections take them; None for none."""
+    return (block.name, block.library.filepath if block.library else None) if block else None
+
+
 def describe(obj, mesh):
-    """What the result takes from its source, by name, so that it survives undo during a run."""
+    """What the result takes from its source, by name, so that it survives undo during a run.
+
+    `gltf_slots`: the source slot of each glTF material, in the exporter's order (the order of the slots
+    that faces use, each material once); `empty_slot`: the first used slot without a material."""
     uvs, colours = mesh.uv_layers, mesh.color_attributes
-    return dict(matrix=obj.matrix_world.copy(), parent=obj.parent.name if obj.parent else None,
-                collections=[c.name for c in obj.users_collection],
-                slots=[slot.material.name if slot.material else None for slot in obj.material_slots],
+    materials = [slot.material for slot in obj.material_slots]
+    indices = np.empty(len(mesh.polygons), np.int32)
+    mesh.polygons.foreach_get("material_index", indices)
+    used = [int(i) for i in np.unique(np.minimum(indices, max(len(materials) - 1, 0)))] if materials else []
+    gltf_slots, seen = [], set()
+    for i in used:
+        if materials[i] and materials[i] not in seen:
+            seen.add(materials[i])
+            gltf_slots.append(i)
+    return dict(matrix=obj.matrix_world.copy(), parent=key(obj.parent), parent_type=obj.parent_type,
+                parent_bone=obj.parent_bone, parent_vertices=tuple(obj.parent_vertices),
+                parent_inverse=obj.matrix_parent_inverse.copy(), basis=obj.matrix_basis.copy(),
+                collections=[key(c) for c in obj.users_collection], slots=[key(m) for m in materials],
+                gltf_slots=gltf_slots, empty_slot=next((i for i in used if not materials[i]), None),
                 uvs=[u.name for u in uvs], uv_active=uvs.active_index,
                 uv_render=next((i for i, u in enumerate(uvs) if u.active_render), 0),
                 colour=colours[colours.render_color_index].name if 0 <= colours.render_color_index < len(colours)
@@ -113,13 +156,11 @@ def describe(obj, mesh):
 
 
 def glb_materials(path):
-    """Material name of each primitive in the order of the slots Blender's importer creates; None for none."""
+    """glTF material index of each slot Blender's importer creates, in its order; None for none."""
     with open(path, "rb") as file:
         length = struct.unpack("<12xI4x", file.read(20))[0]
         gltf = json.loads(file.read(length))
-    names = [material.get("name") for material in gltf.get("materials", [])]
-    used = dict.fromkeys(p.get("material") for p in gltf["meshes"][0]["primitives"])
-    return [names[i] if i is not None else None for i in used]
+    return list(dict.fromkeys(p.get("material") for p in gltf["meshes"][0]["primitives"]))
 
 
 def corner_keys(mesh):
@@ -145,7 +186,7 @@ def to_local(mesh, matrix):
         normals = moved
     normals = normals @ np.array(matrix.to_3x3(), np.float32)  # world to local: the transpose of the matrix
     normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
-    mesh.normals_split_custom_set(normals)
+    mesh.normals_split_custom_set(normals.tolist())  # a list: 6 times faster than the array on 3M corners
 
 
 def import_glb(context, path, name, source, baked):
@@ -160,18 +201,39 @@ def import_glb(context, path, name, source, baked):
     for other in new:
         if other is not obj:
             bpy.data.objects.remove(other)
+    try:
+        place(context, obj, name, source, baked, path)
+    except BaseException:
+        bpy.data.objects.remove(obj)
+        raise
+    return obj
+
+
+def place(context, obj, name, source, baked, path):
+    """Gives the imported `obj` its name, transform, parent, collections, materials, UV and colour names."""
     obj.name = obj.data.name = name
     mesh = obj.data
     to_local(mesh, source["matrix"])
 
-    # The importer links to the active collection, which may be hidden: use the source's.
-    collections = [c for c in (bpy.data.collections.get(n) for n in source["collections"]) if c]
+    # The importer links to the active collection, which may be hidden: use the source's, if they are local.
+    collections = [c for c in (bpy.data.collections.get(k) for k in source["collections"] if k) if c and not c.library]
     for collection in list(obj.users_collection):
         collection.objects.unlink(obj)
     for collection in collections or [context.scene.collection]:
         collection.objects.link(obj)
-    obj.parent = bpy.data.objects.get(source["parent"]) if source["parent"] else None
-    obj.matrix_world = source["matrix"]
+    # The same parent and parent inverse as the source: a world matrix alone cannot hold the shear that a
+    # non-uniformly scaled, rotated parent gives, and a bone parent moves with its bone.
+    parent = bpy.data.objects.get(source["parent"]) if source["parent"] else None
+    if parent:
+        obj.parent = parent
+        obj.parent_type = source["parent_type"]
+        obj.parent_bone = source["parent_bone"]
+        if source["parent_type"] in ("VERTEX", "VERTEX_3"):
+            obj.parent_vertices = source["parent_vertices"]
+        obj.matrix_parent_inverse = source["parent_inverse"]
+        obj.matrix_basis = source["basis"]
+    else:
+        obj.matrix_world = source["matrix"]
 
     if isinstance(baked, str):
         mesh.materials.append(normal_material(name, baked))
@@ -182,7 +244,7 @@ def import_glb(context, path, name, source, baked):
                       if node.type == "TEX_IMAGE" and node.image}:
             image.name = f"{name}_{image.name}"
     else:
-        restore_slots(mesh, glb_materials(path), source["slots"])
+        restore_slots(mesh, glb_materials(path), source)
         uvs = mesh.uv_layers
         for i, layer in enumerate(uvs):  # two passes, so that no new name is taken while renaming
             layer.name = f"optima_{i}"
@@ -195,20 +257,21 @@ def import_glb(context, path, name, source, baked):
     if source["colour"] and mesh.color_attributes:
         mesh.color_attributes[0].name = source["colour"]
         mesh.color_attributes.active_color_index = mesh.color_attributes.render_color_index = 0
-    return obj
 
 
-def restore_slots(mesh, imported, slots):
+def restore_slots(mesh, imported, source):
     """Gives `mesh` the source's material slots, in order and with the empty ones, and moves each face to
-    the slot of its material. `imported` names the material of each imported slot, None for none."""
-    empty = slots.index(None) if None in slots else 0
-    target = [slots.index(n) if n in slots else empty for n in imported]
+    the slot of its material: the first slot, if the source has the material in several. `imported` is the
+    glTF material index of each imported slot. optima adds a material for faces without one, after the others."""
+    gltf_slots, slots = source["gltf_slots"], source["slots"]
+    empty = source["empty_slot"] if source["empty_slot"] is not None else 0
+    target = [gltf_slots[i] if i is not None and i < len(gltf_slots) else empty for i in imported]
     indices = np.empty(len(mesh.polygons), np.int32)
     mesh.polygons.foreach_get("material_index", indices)
     copies = [m for m in mesh.materials if m]
     mesh.materials.clear()
-    for slot_name in slots:
-        mesh.materials.append(bpy.data.materials.get(slot_name) if slot_name else None)
+    for slot in slots:
+        mesh.materials.append(bpy.data.materials.get(slot) if slot else None)
     if target:
         mesh.polygons.foreach_set("material_index", np.array(target, np.int32)[np.minimum(indices, len(target) - 1)])
     for copy in copies:
@@ -367,30 +430,38 @@ class OptimaOperator:
 
     @classmethod
     def poll(cls, context):
-        return context.mode == "OBJECT" and any(o.type == "MESH" for o in context.selected_objects)
+        return bool(handover) or context.mode == "OBJECT" and any(o.type == "MESH" for o in context.selected_objects)
 
     def invoke(self, context, event):
         try:
-            job = Job(context, self.kind)
+            job = handover.pop() if handover else Job(context, self.kind)
         except Exception as error:
             return self.failed(error)
         return self.start(context, job)
 
     def execute(self, context):
+        try:
+            job = Job(context, self.kind)  # exports now, with the selection and settings of this call
+        except Exception as error:
+            return self.failed(error)
         if context.window and not bpy.app.background:
-            # Repeat Last or a script in the UI: invoke the operator as a click would, at once, so that the run goes
-            # on in the background. (Going modal from execute() crashes Blender when Repeat Last ends the run.)
+            # Repeat Last or a script in the UI: the job goes on in the background, in an invoke() of the operator
+            # made by a timer. (Going modal from execute() crashes Blender when Repeat Last ends the run.)
             override = dict(window=context.window, area=context.area, region=context.region)
             group, name = self.bl_rna.identifier.split("_OT_")  # OBJECT_OT_optima_reduce
             def invoke_later():
-                with bpy.context.temp_override(**override):
-                    getattr(getattr(bpy.ops, group.lower()), name)("INVOKE_DEFAULT")
+                handover.append(job)
+                try:
+                    with bpy.context.temp_override(**override):
+                        getattr(getattr(bpy.ops, group.lower()), name)("INVOKE_DEFAULT")
+                except Exception:
+                    traceback.print_exc()
+                finally:
+                    if job in handover:  # invoke() did not take it
+                        handover.remove(job)
+                        job.cancel()
             bpy.app.timers.register(invoke_later)
             return {"CANCELLED"}
-        try:
-            job = Job(context, self.kind)
-        except Exception as error:
-            return self.failed(error)
         try:
             while not job.poll():
                 time.sleep(0.05)

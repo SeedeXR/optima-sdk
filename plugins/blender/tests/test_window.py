@@ -191,6 +191,41 @@ def steps():
     check("Suzanne_reduced.001" in bpy.data.objects and not leftovers(), "Object Mode: the result arrives")
     bpy.data.objects.remove(bpy.data.objects["Suzanne_reduced.001"])
 
+    # A script in the window: each call takes the selection and settings at the time of the call, even when
+    # the script changes them right after, and a script that ends in Edit Mode gets its result in Object Mode.
+    spheres = []
+    for name, x in (("A", 4), ("B", 6)):
+        bpy.ops.mesh.primitive_uv_sphere_add(location=(x, -3, 0))
+        bpy.context.active_object.name = name
+        spheres.append(bpy.context.active_object)
+    with bpy.context.temp_override(window=window, area=area, region=region):
+        for sphere, ratio in zip(spheres, (0.5, 0.1)):
+            select(sphere)
+            bpy.context.scene.optima.ratio = ratio
+            bpy.ops.object.optima_reduce()
+        for obj in bpy.context.view_layer.objects:
+            obj.select_set(False)
+    while not {"A_reduced", "B_reduced"} <= set(bpy.data.objects.keys()) and time.time() - start < TIMEOUT:
+        yield 0.1
+    counts = [len(bpy.data.objects[n].data.polygons) if n in bpy.data.objects else 0 for n in ("A_reduced", "B_reduced")]
+    check(abs(counts[0] - 480) <= 24 and abs(counts[1] - 96) <= 5,
+          f"script: each call with its own selection and ratio ({counts}, targets 480 and 96)")
+    with bpy.context.temp_override(window=window, area=area, region=region):
+        select(spheres[0])
+        bpy.ops.object.optima_reduce()
+        bpy.ops.object.mode_set(mode="EDIT")
+    yield 3.0
+    check(bpy.context.mode == "EDIT_MESH" and "A_reduced.001" not in bpy.data.objects,
+          "script then Edit Mode: still in Edit Mode, the result waits")
+    with bpy.context.temp_override(window=window, area=area, region=region):
+        bpy.ops.object.mode_set(mode="OBJECT")
+    while "A_reduced.001" not in bpy.data.objects and time.time() - start < TIMEOUT:
+        yield 0.1
+    check("A_reduced.001" in bpy.data.objects and not leftovers(), "script then Edit Mode: the result arrives")
+    for name in ("A", "B", "A_reduced", "B_reduced", "A_reduced.001"):
+        if name in bpy.data.objects:
+            bpy.data.objects.remove(bpy.data.objects[name])
+
     result.location.x += 3  # next to the source, for the screenshot
     select(source, result)
     with bpy.context.temp_override(window=window, area=area, region=region):

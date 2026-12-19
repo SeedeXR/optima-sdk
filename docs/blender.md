@@ -40,7 +40,9 @@ optima** and **Remesh with optima**. They use the settings of the sidebar tab.
 
 Each command works on every selected mesh. It uses the mesh with its modifiers, as you see it. Meshes
 without faces are skipped, and the message names them. A command never changes the selected objects. It
-adds new ones in the same place: the same world transform, parent and collections.
+adds new ones in the same place: the same parent, parent type and bone, and the same transform under it,
+so a result follows its parent as the source does. It goes into the source's collections, or into the
+scene's collection if those are linked from a library.
 
 | Command | Adds |
 |---|---|
@@ -50,9 +52,11 @@ adds new ones in the same place: the same world transform, parent and collection
 
 A new object keeps from its source:
 
-- the material slots, in their order, empty slots included;
+- the material slots, in their order, empty slots included. A material in two slots keeps both slots, but
+  the faces of both go to the first;
 - the normals and smooth shading;
-- the first two UV maps, with their names, and which one is active. optima keeps two UV maps;
+- the first two UV maps, with their names, and which one is active. optima keeps two UV maps. If the
+  active map is a third one, it is dropped and the first map becomes active;
 - the colour attribute used for rendering, with its name. optima keeps one colour attribute.
 
 While optima runs, Blender keeps working. The status bar shows the step, for example
@@ -62,8 +66,10 @@ is in Edit Mode when the run finishes, the results wait until you return to Obje
 files are removed when the run ends, also when it is cancelled or fails, or when the extension is disabled
 during the run. The output of optima goes to the system console.
 
-**Repeat Last** (**Shift R**) and scripts in Blender's window also start a run in the background: the call
-returns at once. In `blender --background` the commands wait for the result:
+**Repeat Last** (**Shift R**) and scripts in Blender's window also run in the background. The call exports
+the selected meshes with the settings of that moment, then returns `{'CANCELLED'}` at once; the results
+arrive later, each under its own undo step. Errors such as a missing executable are reported by the call
+itself. In `blender --background` the commands wait for the result:
 
 ```python
 bpy.context.scene.optima.ratio = 0.1
@@ -98,14 +104,17 @@ The script builds and validates the package and installs it into a temporary Ble
 choose the executables.
 
 The headless test runs every command on generated meshes, one with a modifier and two materials. It checks
-triangle counts, names, transforms, parents, collections, material slots, UV maps, colours and the untouched
+triangle counts, names, transforms, parents (a sheared one and a bone), collections (a linked one too),
+material slots (a linked and a local material of the same name too), UV maps, colours and the untouched
 sources. It compares the normals of each result with the source's, also under a non-uniform and a mirroring
-scale. It also checks a cancelled run, a run stopped by disabling the extension, a mesh without faces, a
-missing executable, a failing command, and that disabling the extension removes it.
+scale, and times the normals step on 3 million face corners. It also checks a cancelled run, a run stopped
+by disabling the extension, a mesh without faces, a missing executable, a failing command, and that
+disabling the extension removes it.
 
 The window test checks that the panel draws without errors and starts Reduce as its button would. It
 cancels one run with Esc, finishes another, repeats it with Repeat Last, and checks that a result waits
-while another object is in Edit Mode. It saves screenshots to `build-plugin/tests/` and checks that the
+while another object is in Edit Mode. It calls Reduce from a script twice, with a different selection and
+ratio each time, and once before switching to Edit Mode. It saves screenshots to `build-plugin/tests/` and checks that the
 result shows in one. Any Python error in either log fails the script.
 
 ## Without the extension
