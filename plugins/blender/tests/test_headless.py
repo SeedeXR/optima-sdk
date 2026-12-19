@@ -42,6 +42,9 @@ def new_scene():
         for block in list(data):
             data.remove(block)
     bpy.context.preferences.addons[MODULE].preferences.executable = OPTIMA
+    settings = bpy.context.scene.optima
+    for name in settings.bl_rna.properties.keys():
+        settings.property_unset(name)
 
 
 def material(name, color):
@@ -231,14 +234,15 @@ def test_reduce_bake():
     obj = created[0]
     check_look(obj, source, materials_kept=False)
     mats = obj.data.materials
-    check(len(mats) == 1 and mats[0].name == "Baked_reduced", f"reduce and bake: one new material {[m.name for m in mats]}")
+    check(len(mats) == 1 and mats[0].name == "Baked_reduced",
+          f"reduce and bake: one new material {[m.name for m in mats]}")
     nodes = mats[0].node_tree.nodes if mats else []
     images = [n.image for n in nodes if n.type == "TEX_IMAGE" and n.image]
     normal_map = next((n for n in nodes if n.type == "NORMAL_MAP"), None)
     check(normal_map is not None and normal_map.inputs["Color"].is_linked, "reduce and bake: normal map connected")
     check(len(images) >= 1 and all(i.packed_file and tuple(i.size) == (512, 512) for i in images),
           f"reduce and bake: textures packed, 512 x 512 {[(i.name, tuple(i.size)) for i in images]}")
-    check(source.data.materials[0].name == "Red" and len(source.data.materials) == 2, "reduce and bake: source untouched")
+    check([m.name for m in source.data.materials] == ["Red", "Blue"], "reduce and bake: source untouched")
     check(not leftovers(), "reduce and bake: temporary folders removed")
 
 
@@ -255,7 +259,8 @@ def test_lods():
     check(result == {"FINISHED"} and sorted(names) == ["Tree_LOD0", "Tree_LOD1", "Tree_LOD2"], f"LODs: created {names}")
     for level, obj in enumerate(sorted(created, key=lambda o: o.name)):
         count = len(obj.data.polygons)
-        check(near(count, triangles * 0.5 ** level, 0.05), f"{obj.name}: {count} triangles, target {0.5 ** level:g} of {triangles}")
+        check(near(count, triangles * 0.5 ** level, 0.05),
+              f"{obj.name}: {count} triangles, target {0.5 ** level:g} of {triangles}")
         check_look(obj, source)
     check(snapshot(source) == before, "LODs: source untouched")
     check(not leftovers(), "LODs: temporary folders removed")
@@ -283,6 +288,31 @@ def test_remesh():
         check_look(created[0], source, materials_kept=False)
     check(result == {"FINISHED"} and snapshot(source) == before and not leftovers(),
           "remesh and bake: finished, source untouched, folders removed")
+
+
+def test_mirrored():
+    """A negative scale mirrors the mesh: the result must still face outwards, as its source does.
+    The source has no material, so the bake makes a new one for the normal map."""
+    new_scene()
+    bpy.ops.mesh.primitive_uv_sphere_add(location=(1, 2, 3))
+    source = bpy.context.active_object
+    source.scale = (-1, 2, 1)
+    source.data.shade_smooth()
+    settings = bpy.context.scene.optima
+    settings.ratio, settings.bake, settings.size = 0.5, True, "512"
+    result, created = run(bpy.ops.object.optima_reduce)
+    check(result == {"FINISHED"} and len(created) == 1, "mirrored, no material, baked: created")
+    if created:
+        mesh = created[0].data
+        faces = sum(p.center.dot(p.normal) > 0 for p in mesh.polygons)
+        corners = sum(p.center.dot(mesh.corner_normals[i].vector) > 0 for p in mesh.polygons for i in p.loop_indices)
+        check(faces == len(mesh.polygons) and corners == len(mesh.loops),
+              f"mirrored: faces and normals outwards ({faces}/{len(mesh.polygons)}, {corners}/{len(mesh.loops)})")
+        nodes = mesh.materials[0].node_tree.nodes if len(mesh.materials) == 1 else []
+        image = next((n.image for n in nodes if n.type == "TEX_IMAGE"), None)
+        check(any(n.type == "NORMAL_MAP" and n.inputs["Color"].is_linked for n in nodes) and image and
+              image.packed_file and image.colorspace_settings.name == "Non-Color",
+              "no material: a new material with the packed normal map")
 
 
 def test_cancel():
@@ -317,8 +347,8 @@ def test_unregister():
 
 addon_utils.enable(MODULE, default_set=True)
 check(MODULE in bpy.context.preferences.addons, f"extension {MODULE} enabled")
-for test in (test_registration, test_executable, test_reduce, test_reduce_bake, test_lods, test_remesh, test_cancel,
-             test_unregister):
+for test in (test_registration, test_executable, test_reduce, test_reduce_bake, test_lods, test_remesh, test_mirrored,
+             test_cancel, test_unregister):
     print(f"-- {test.__name__}")
     try:
         test()

@@ -72,7 +72,7 @@ bpy.ops.object.optima_reduce()  # also optima_lods, optima_remesh
 **Bake Normal Map** gives the result new UVs. The textures of the source do not fit them, so all its
 materials become one new material named after the result. It holds the baked textures and the normal map,
 packed into the `.blend` file. Only what Blender's glTF exporter writes is baked, so procedural shader
-nodes are not.
+nodes are not. A mesh without materials gets a new material with only the normal map.
 
 ## Test the extension
 

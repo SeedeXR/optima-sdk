@@ -73,7 +73,8 @@ class OptimaSettings(bpy.types.PropertyGroup):
                               description="Unwrap the result and bake the source's detail into a normal map. "
                                           "Its materials become one new material with baked textures")
     size: EnumProperty(name="Texture Size", items=SIZES, default="1024", description="Size of the baked textures")
-    lod_levels: IntProperty(name="Levels", default=4, min=2, max=8, description="Number of objects; LOD0 is the full mesh")
+    lod_levels: IntProperty(name="Levels", default=4, min=2, max=8,
+                            description="Number of objects; LOD0 is the full mesh")
     lod_step: FloatProperty(name="Step", default=0.5, min=0.05, max=0.95,
                             description="Each level keeps this share of the triangles of the level before")
     screen_size: IntProperty(name="Screen Size", default=128, min=8, max=4096,
@@ -107,11 +108,27 @@ def glb_material_names(path):
     return [names[i] for i in dict.fromkeys(used)]
 
 
+def normal_material(name, path):
+    """A new material with the normal map at `path`, packed into the .blend file."""
+    image = bpy.data.images.load(path)
+    image.name = f"{name}_normal"
+    image.colorspace_settings.name = "Non-Color"
+    image.pack()
+    material = bpy.data.materials.new(name)
+    nodes, links = material.node_tree.nodes, material.node_tree.links
+    texture, normal_map = nodes.new("ShaderNodeTexImage"), nodes.new("ShaderNodeNormalMap")
+    texture.image = image
+    links.new(texture.outputs["Color"], normal_map.inputs["Color"])
+    links.new(normal_map.outputs["Normal"], nodes["Principled BSDF"].inputs["Normal"])
+    return material
+
+
 def import_glb(path, name, matrix, baked, uv_name):
     """Adds the mesh of an optima result as object `name` with transform `matrix` and returns it.
 
-    optima writes world coordinates; they are moved back into the source's local space. Without `baked`, the
-    importer's copies of the materials are replaced by the source's own materials of the same name."""
+    optima writes world coordinates; they are moved back into the source's local space. `baked` False: the
+    importer's copies of the materials are replaced by the source's own materials of the same name. True: the
+    material optima baked is named after the object. A path: a new material gets the normal map there."""
     before = set(bpy.data.objects)
     bpy.ops.import_scene.gltf(filepath=path, merge_vertices=True, import_scene_as_collection=False)
     new = [o for o in bpy.data.objects if o not in before]
@@ -121,8 +138,12 @@ def import_glb(path, name, matrix, baked, uv_name):
             bpy.data.objects.remove(other)
     obj.name = obj.data.name = name
     obj.data.transform(matrix.inverted_safe())
+    if matrix.determinant() < 0:
+        obj.data.flip_normals()  # a mirroring transform turned the faces inside out
     obj.matrix_world = matrix
-    if baked:
+    if isinstance(baked, str):
+        obj.data.materials.append(normal_material(name, baked))
+    elif baked:
         for slot in obj.material_slots:
             slot.material.name = name
         for image in {node.image for slot in obj.material_slots for node in slot.material.node_tree.nodes
@@ -148,11 +169,12 @@ class Job:
         objects = [o for o in context.selected_objects if o.type == "MESH"]
         if not objects:
             raise OptimaError("Select one or more mesh objects")
+        context.evaluated_depsgraph_get()  # brings matrix_world up to date after changes made by a script
         s = context.scene.optima
         bake = s.bake if kind == "REDUCE" else s.remesh_bake if kind == "REMESH" else False
         self.work = tempfile.mkdtemp(prefix="optima_")
         self.commands = []  # (label, argv)
-        self.results = []   # (path, object name, matrix, baked, UV map name)
+        self.results = []   # (path, object name, matrix, baked as import_glb takes it, UV map name)
         self.proc = self.log = None
         self.done = 0
         try:
@@ -161,7 +183,10 @@ class Job:
                 high, low, uv, out = work("high.glb"), work("low.glb"), work("uv.glb"), work("out.glb")
                 export_glb(context, obj, high, images=bake)
                 uv_name = obj.data.uv_layers.active.name if obj.data.uv_layers.active else None
-                result = lambda path, name: self.results.append((path, name, obj.matrix_world.copy(), bake, uv_name))
+                # bake -o combines the source's materials; without any there is only the normal map.
+                combine = any(slot.material for slot in obj.material_slots)
+                baked = bake and (True if combine else work("normal.png"))
+                result = lambda path, name: self.results.append((path, name, obj.matrix_world.copy(), baked, uv_name))
                 if kind == "LODS":
                     ratios = [s.lod_step ** level for level in range(s.lod_levels)]
                     self.add(obj, "make LODs", exe, "lod", high, "--ratios", ",".join(f"{r:.6g}" for r in ratios),
@@ -176,9 +201,10 @@ class Job:
                     self.add(obj, "remesh", exe, "remesh", high, "-o", low, "--on-screen-size", s.screen_size)
                 if bake:
                     self.add(obj, "unwrap", exe, "atlas", low, "-o", uv, "--size", s.size)
-                    self.add(obj, "bake", exe, "bake", high, uv, "-o", out, "--size", s.size,
-                             "--normal", work("normal.png"))
-                result(out if bake else low, f"{obj.name}_{'reduced' if kind == 'REDUCE' else 'remeshed'}")
+                    self.add(obj, "bake", exe, "bake", high, uv, *(["-o", out] if combine else []),
+                             "--size", s.size, "--normal", work("normal.png"))
+                name = f"{obj.name}_{'reduced' if kind == 'REDUCE' else 'remeshed'}"
+                result((out if combine else uv) if bake else low, name)
         except BaseException:
             self.cleanup()
             raise

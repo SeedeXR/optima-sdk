@@ -97,7 +97,8 @@ def steps():
     window.event_simulate(type="ESC", value="PRESS")
     window.event_simulate(type="ESC", value="RELEASE")
     yield 0.5
-    check("Suzanne_reduced" not in bpy.data.objects and not leftovers(), "Esc: cancelled, nothing added, folder removed")
+    check("Suzanne_reduced" not in bpy.data.objects and not leftovers(),
+          "Esc: cancelled, nothing added, folder removed")
 
     # A run to the end. The window keeps drawing while optima works: this timer keeps being called.
     check(reduce() == {"RUNNING_MODAL"}, "reduce started again")
