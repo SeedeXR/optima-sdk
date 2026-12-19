@@ -55,11 +55,11 @@ Both versions ran on battery, with other programs open: differences of a few per
 | Repeated | Result |
 |---|---|
 | `scripts/verify.sh` on macOS arm64: native, package consumer, Lean-linked, ASan + UBSan, TSan | All passed, 0 warnings |
-| Proof build and axiom audit | 30 theorems, standard axioms only |
+| Proof build and axiom audit | 35 theorems, standard axioms only |
 | Reproducibility: 4 toolchains on arm64, and for the first time GCC and Clang on x86_64 (emulated) | 28 of 28 outputs identical on all six ([matrix 5](results/reproducibility/matrix_5_release.txt)) |
 | Fuzzing: 36,000 damaged OBJ, PLY, STL, GLB, glTF, PNG, TGA, BMP and JSON files under ASan and UBSan | No crash, no undefined behaviour, no exception |
 | Continuous integration (first runs on 2026-12-17): Linux x86_64 and arm64 with GCC 13, macOS 15 with Apple clang 17, Windows with MSVC 19.44 | All tests passed on all four, recorded output hashes included |
-| Proof build and axiom audit on Ubuntu 24.04 | 30 theorems, standard axioms only |
+| Proof build and axiom audit on Ubuntu 24.04 | 35 theorems, standard axioms only |
 | Blender 5.3, Unity 6000.4 and Unreal 5.9 imports, and the helpers in `examples/` | All passed |
 
 The sha256 values in section 3.1 and in `results/identity.txt` belong to the tree of 2026-12-16. The
@@ -70,7 +70,7 @@ current ones are in matrix 5, and the test `cli` compares recorded hashes on eve
 ## 1. Formal verification (Lean 4.36.0)
 
 - **Command**: `cd proofs && lake build Optima audit && lake exe audit`
-- **Result**: `optima axiom audit passed: 30 theorems verified (only standard axioms).`
+- **Result**: `optima axiom audit passed: 35 theorems verified (only standard axioms).`
 - **Axioms used**: Exclusively a subset of `{propext, Classical.choice, Quot.sound}`: zero
   `sorryAx`, zero custom axioms. The audit (`proofs/Audit.lean`) calls `Lean.collectAxioms`
   for every theorem listed below at compile time and fails the build if any theorem depends on
@@ -88,7 +88,7 @@ that is compiled to C and linked into the library and has **no Lean dependencies
 | `Optima.Heap.Proofs` (lazy-invalidation policy `Q`) | `popLive_some`, `popLive_none`, `Q.remove_ok`, `Q.remove_live`, `Q.push_ok_live`, `Q.pop_some`, `Q.pop_none` |
 | `Optima.Quadric.Proofs` (quadric algebra over $\mathbb{R}$) | `Quad.plane_error`, `Quad.add_error`, `Quad.error_nonneg`, `Quad.error_eq`, `Quad.quad_pos_of_gershgorin`, `Quad.error_ge`, `Quad.eq_of_error_eq` |
 | `Optima.Collapse.Proofs` (edge-collapse validity) | `collapseSet_eq`, `collapseMap_injOn_iff`, `collapseSet_card_eq_three_iff`, `collapse_duplicate`, `collapseSet_injOn_of_no_mirror` |
-| `Optima.Rounding.Proofs` (rounding in the quadric error, standard model of floating point) | `Approx.add`, `Approx.mul` (forward error tracking), `flError_close` (`Quadric::error` in `double`, in the engine's order of operations, is within $((1+u)^7-1)\,M$ of the exact error, $M$ the formula on absolute values), `gamma7_le` ($\le 8u = 2^{-50}$ for `double`), `flError_lt` (so two errors further apart than both bounds are ordered as exactly) |
+| `Optima.Rounding.Proofs` (rounding in the quadric error, standard model of floating point) | `Approx.add`, `Approx.mul` (forward error tracking), `flError_close` (`Quadric::error` in `double`, in the engine's order of operations, is within $((1+u)^7-1)\,M$ of the exact error, $M$ the formula on absolute values), `gamma7_le` ($\le 8u = 2^{-50}$ for `double`), `flError_lt` (two computed errors further apart than both bounds compare as the exact ones; this covers the simplifier comparing candidate positions for one quadric, up to ties where both clamp to 0, not its later arithmetic on costs) |
 
 ### Scope boundaries (trusted computing base)
 

@@ -107,8 +107,8 @@ wherever it runs. How this is achieved: [reproducibility report](docs/results/re
 The Lean proofs cover the compiled heap (order, root minimality, exact multiset preservation,
 at most $\lfloor \log_2(n+1) \rfloor$ swaps per push and $\lfloor \log_2(n-1) \rfloor$ per pop),
 the lazy-invalidation policy used by the simplifier's queue, the quadric error algebra over the
-reals, the rounding of the quadric error in `double` (within $2^{-50}$ of the formula on absolute
-values), and the mirror-triangle condition for edge collapses. They do **not** cover the Lean
+reals, the rounding of the quadric error in `double` (within $2^{-50}$ times the formula on
+absolute values), and the mirror-triangle condition for edge collapses. They do **not** cover the Lean
 compiler and runtime, the thin C++ FFI shim, other IEEE-754 rounding, or the geometric, packing,
 baking, and codec modules; those rest on tests, sanitizers, differential fuzzing, and
 brute-force oracles. The full list of theorems, the trusted computing base, the build and test

@@ -82,9 +82,9 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
   triangles takes 3.3 s on an Apple M4, 2.1 times its triangles in all levels; 48,000 separate boxes 1.8 s. No file
   format stores the hierarchy yet, so it is in the library only.
 - A proof that `Quadric::error` in `double` is within $((1+u)^7-1)\,M \le 2^{-50} M$ of the exact error, $M$ the formula
-  on absolute values, in the standard model of floating point and the engine's order of operations, and so orders two
-  positions as exact arithmetic would once their errors are further apart (`proofs/Optima/Rounding/Proofs.lean`, five
-  more audited theorems).
+  on absolute values, in the standard model of floating point and the engine's order of operations; two errors further
+  apart than both bounds compare as the exact ones, as when the simplifier chooses between positions for one quadric
+  (`proofs/Optima/Rounding/Proofs.lean`, five more audited theorems).
 - `SimplifySettings::noFolds` refuses folds that build up over several collapses, comparing each triangle with the way it
   faced at the start, and never joins three locked vertices in a new triangle, which along a jagged locked border stands
   up and may be made by the part beyond as well. Off by default.

@@ -23,7 +23,7 @@ mindmap
         PNG TGA BMP
     Verified
       core: Lean heap
-      proofs: 30 theorems
+      proofs: 35 theorems
       Audit.lean
     Interfaces
       CLI optima

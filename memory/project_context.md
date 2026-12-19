@@ -11,7 +11,7 @@ formally verified.
 | Objective | Measure | Status (2026-12-17) |
 |---|---|---|
 | Reduce, remesh, unwrap, bake, build LODs | CLI and library cover all five | Done |
-| Verified kernel | 30 audited theorems, standard axioms only | Done, checked on macOS |
+| Verified kernel | 35 audited theorems, standard axioms only | Done, checked on macOS |
 | Reproducible output | 28 of 28 files identical across 4 toolchains | Done for arm64 macOS and Linux |
 | Cross-platform | Tests pass on macOS, Linux and Windows | Done, checked on every change |
 | Usable in production tools | Import checked in Blender, Maya, Unity, Unreal | Done on macOS arm64 |

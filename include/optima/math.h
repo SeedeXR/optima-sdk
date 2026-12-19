@@ -3,9 +3,16 @@
 #pragma once
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cstdint>
 #include <limits>
+
+// Every float and double operation must round to its own type: reproducible output and the rounding proofs
+// (proofs/Optima/Rounding) assume it. x87 excess precision does not.
+#if defined(FLT_EVAL_METHOD) && FLT_EVAL_METHOD != 0
+#error "optima needs FLT_EVAL_METHOD 0: each floating-point operation rounded to its own type"
+#endif
 
 namespace optima {
 

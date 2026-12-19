@@ -12,14 +12,10 @@ The model is the standard one of floating-point analysis: every operation's exac
 rounded with a relative error of at most `u`. IEEE 754 round-to-nearest satisfies it with
 `u = 2⁻⁵³` for `double` as long as no result falls into the subnormals or overflows.
 
-* `Approx.add`, `Approx.mul` – forward error tracking: a value computed after `k` roundings in a
-  row is within `((1 + u)^k − 1) · m` of the exact one, where `m` is the same computation on
-  absolute values. A sum or product adds one rounding to the longer of its operands' chains.
-* `flError_close` – the computed error is within `((1 + u)^7 − 1) · M` of the exact one, where `M`
-  is the error formula on absolute values (`Quad.absError`): seven roundings in a row at most.
-* `gamma7_le` – for `double`, `(1 + u)^7 − 1 ≤ 8u = 2⁻⁵⁰`.
-* `flError_lt` – so the engine orders two positions as exact arithmetic would whenever their
-  errors differ by more than the two bounds together.
+A value computed after `k` roundings in a row is within `((1 + u)^k − 1) · m` of the exact one,
+`m` the same computation on absolute values; the error is seven roundings deep. The ordering
+corollary covers comparing errors themselves, as between candidate positions for one quadric; the
+simplifier's further arithmetic on them is not covered.
 -/
 import Mathlib
 import Optima.Quadric.Proofs
@@ -43,9 +39,10 @@ def Model.γ (k : ℕ) : ℝ := (1 + R.u) ^ k - 1
 
 theorem Model.one_le (R : Model) : 1 ≤ 1 + R.u := by linarith [R.u_nonneg]
 
-theorem Model.γ_nonneg (R : Model) (k : ℕ) : 0 ≤ R.γ k := by
-  unfold Model.γ
-  linarith [one_le_pow₀ (n := k) R.one_le]
+theorem Model.γ_nonneg (R : Model) (k : ℕ) : 0 ≤ R.γ k := sub_nonneg.2 (one_le_pow₀ R.one_le)
+
+/-- The model is not empty: exact arithmetic is one, as is round-to-nearest with unbounded exponents. -/
+example : Model := ⟨id, 0, le_rfl, by simp⟩
 
 theorem Model.γ_mono (R : Model) {k k' : ℕ} (h : k ≤ k') : R.γ k ≤ R.γ k' := by
   unfold Model.γ
@@ -111,7 +108,6 @@ theorem Approx.mul {ka kb : ℕ} {va a ma vb b mb : ℝ} (ha : Approx R ka va a 
   have heb := hb.err
   have hx : |a * b| ≤ ma * mb := by
     rw [abs_mul]; exact mul_le_mul ha.exact_le hb.exact_le (abs_nonneg _) hma
-  have hpow : (1 + R.u) ^ (ka + kb) = (1 + R.u) ^ ka * (1 + R.u) ^ kb := pow_add _ _ _
   have hs : |va * vb - a * b| ≤ R.γ (ka + kb) * (ma * mb) := by
     calc |va * vb - a * b| = |a * (vb - b) + b * (va - a) + (va - a) * (vb - b)| := by ring_nf
       _ ≤ |a * (vb - b)| + |b * (va - a)| + |(va - a) * (vb - b)| := abs_add_three _ _ _
@@ -120,7 +116,7 @@ theorem Approx.mul {ka kb : ℕ} {va a ma vb b mb : ℝ} (ha : Approx R ka va a 
           gcongr
           · exact ha.exact_le
           · exact hb.exact_le
-      _ = R.γ (ka + kb) * (ma * mb) := by unfold Model.γ; rw [hpow]; ring
+      _ = R.γ (ka + kb) * (ma * mb) := by unfold Model.γ; rw [pow_add]; ring
   refine ⟨hx, round_close hs ?_⟩
   calc |va * vb| = |a * b + (va * vb - a * b)| := by ring_nf
     _ ≤ |a * b| + |va * vb - a * b| := abs_add_le _ _
@@ -183,28 +179,17 @@ theorem flError_close (Q : Quad) (x y z : ℝ) :
 /-- For `double`, `u = 2⁻⁵³` and seven roundings give at most `8u = 2⁻⁵⁰`. -/
 theorem gamma7_le (h : R.u ≤ (2 : ℝ)⁻¹ ^ 53) : R.γ 7 ≤ 8 * R.u := by
   have hu := R.u_nonneg
-  have hs : R.u ≤ 1 / 1000 := by
-    refine le_trans h ?_
-    norm_num
+  have hs : R.u ≤ 1 / 1000 := h.trans (by norm_num)
   unfold Model.γ
-  have h2 : R.u ^ 2 ≤ R.u / 1000 := by nlinarith
-  have h3 : R.u ^ 3 ≤ R.u / 1000 := by nlinarith [pow_nonneg hu 2]
-  have h4 : R.u ^ 4 ≤ R.u / 1000 := by nlinarith [pow_nonneg hu 3]
-  have h5 : R.u ^ 5 ≤ R.u / 1000 := by nlinarith [pow_nonneg hu 4]
-  have h6 : R.u ^ 6 ≤ R.u / 1000 := by nlinarith [pow_nonneg hu 5]
-  have h7 : R.u ^ 7 ≤ R.u / 1000 := by nlinarith [pow_nonneg hu 6]
-  nlinarith
+  nlinarith [pow_le_pow_left₀ hu hs 2, mul_nonneg hu hu, pow_nonneg hu 3, pow_nonneg hu 4, pow_nonneg hu 5,
+    pow_nonneg hu 6]
 
-/-- The engine orders two positions as exact arithmetic would once their errors are further apart
-than the two rounding bounds together. -/
+/-- Two computed errors compare as the exact ones once those are further apart than the two
+rounding bounds together. -/
 theorem flError_lt (Q₁ Q₂ : Quad) (x₁ y₁ z₁ x₂ y₂ z₂ : ℝ)
     (h : Q₁.error x₁ y₁ z₁ + R.γ 7 * (Q₁.absError x₁ y₁ z₁ + Q₂.absError x₂ y₂ z₂) <
       Q₂.error x₂ y₂ z₂) :
     flError R Q₁ x₁ y₁ z₁ < flError R Q₂ x₂ y₂ z₂ := by
-  have h₁ := flError_close (R := R) Q₁ x₁ y₁ z₁
-  have h₂ := flError_close (R := R) Q₂ x₂ y₂ z₂
-  have := abs_le.mp h₁
-  have := abs_le.mp h₂
-  nlinarith
+  linarith [(abs_le.mp (flError_close (R := R) Q₁ x₁ y₁ z₁)).2, (abs_le.mp (flError_close (R := R) Q₂ x₂ y₂ z₂)).1]
 
 end Optima.Rounding

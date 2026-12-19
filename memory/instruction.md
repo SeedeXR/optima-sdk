@@ -53,7 +53,7 @@ build/optima_tests mesh.         # run the tests whose name starts with "mesh."
 4. Run `scripts/verify.sh`.
 
 Changing the heap: edit `core/Optima/Core/Heap.lean`, then the native twin in `src/verified.cpp`, then
-the proofs. `lake exe audit` must still report 30 theorems on the three standard axioms.
+the proofs. `lake exe audit` must still report 35 theorems on the three standard axioms.
 
 ## 5. Testing strategy
 
