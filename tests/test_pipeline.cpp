@@ -783,7 +783,7 @@ OPTIMA_TEST(pipeline, hidden_removal_keeps_small_parts_near_walls_seen_through_a
 // A cube far from anything seen through a slit, near a corner of a closed box: no nearby part lends it a view, but the
 // slit itself does, as the place where the lines of sight of other parts leave the box.
 OPTIMA_TEST(pipeline, hidden_removal_aims_through_the_openings_others_are_seen_through) {
-    for (int variant = 0; variant < 3; ++variant) {  // as it is; with a part beyond the wall of the slit; with a ball above
+    for (int variant = 0; variant < 4; ++variant) {  // as it is; with a part beyond the wall of the slit; a ball above; four
         const Real slit = Real(2) / 150;
         Mesh m;
         auto quad = [&](Vec3 a, Vec3 b, Vec3 c, Vec3 d) {
@@ -827,6 +827,13 @@ OPTIMA_TEST(pipeline, hidden_removal_aims_through_the_openings_others_are_seen_t
             Mesh ball = detailedSphere(48);
             for (Vec3& p : ball.positions) p = p * Real(0.5) + Vec3{0, 0, Real(2.5)};
             CHECK(m.append(ball));
+        }
+        if (variant == 3) {  // small balls around the box, whose lines of sight graze its edges
+            for (const Vec3 at : {Vec3{0, 0, Real(1.6)}, Vec3{Real(1.6), 0, 0}, Vec3{Real(-1.6), 0, 0}, Vec3{0, Real(1.6), 0}}) {
+                Mesh ball = detailedSphere(48);
+                for (Vec3& p : ball.positions) p = p * Real(0.2) + at;
+                CHECK(m.append(ball));
+            }
         }
         const Index sealedFrom = m.triangleCount();  // a closed box with a cube in it: hidden whatever the slit shows
         for (Real half : {Real(0.08), Real(0.02)}) {

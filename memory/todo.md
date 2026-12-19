@@ -79,7 +79,8 @@ None was requested; listed so that the distance to large commercial tools is kno
   - The slit box lost 6 seen triangles of one cube far from any part seen through the slit (renders from 2,000
     directions). Unseen triangles now also aim through the openings, where the lines of sight of parts seen from
     inside pass closest to the model, each part voting once: the slit box keeps all of it, as every point in an open
-    box sees out somewhere (2026-12-19). Only 16 openings are tried; many separate holes would need more
+    box sees out somewhere (2026-12-19). Only 16 openings are tried: many separate holes, or many outside parts whose
+    lines graze the model's edges, could crowd a hole out (not seen in tests with up to ten balls around a slit box)
   - Mostly hidden models: on a closed box of 150 x 150 quads per face with 20,000 hidden cubes, the search for nearby
     visible parts spends 4 to 7 s on 240,000 triangles and finds none. A quicker way to tell that a part has no donor
     seen from its side would save that

@@ -107,8 +107,10 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
   of 300 x 300 quads per face with 3,000 cubes of 8 mm near its walls, 1,149 of 679,000 rays through a 7 mm slit met
   something else, now none. Last they aim through the openings themselves: where the lines of sight of parts seen
   from inside pass closest to the model, the rim of the hole, if within 2% of the diagonal; each part votes once for a
-  place, so that a large outside surface cannot outvote a hole. A part far from any other part seen through an opening
-  is found too, also when something stands beyond the wall with the hole or a ball floats above.
+  place, and of places with as many votes those passed closest come first. A part far from any other part seen
+  through an opening is found too, also when something stands beyond the wall with the hole or small balls float
+  around. Triangles that can only be seen from behind stay, such as faces turned away from the only opening, so that
+  models with faces wound the wrong way never lose visible ones.
 - `repair --remove-hidden` removed a leaf that crosses a trunk with only its tip outside, as all the points it was tried
   from lay inside. The corners of what is still unseen are tried last, with up to 16 rays each way, and nothing spreads
   from them: a model of a million triangles comes out the same. Where most is hidden the sampling takes up to an eighth

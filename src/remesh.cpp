@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <map>
 #include <set>
+#include <tuple>
 #include <numeric>
 #include <queue>
 #include <unordered_map>
@@ -1022,17 +1023,16 @@ Index removeHiddenTriangles(Mesh& mesh, const VisibilitySettings& settings) {
         if (cells.empty()) break;
         std::sort(cells.begin(), cells.end(), [](const Shown& a, const Shown& b) { return a.key != b.key ? a.key < b.key : a.t < b.t; });
         // The openings: where the lines of sight of parts seen from inside pass closest to the model, which is the rim of
-        // the hole they are seen through, if they pass within 2% of the diagonal; lines from the outside surface graze
-        // nothing. The 16 cells that most of them pass through, from up to 4,096 lines.
+        // the hole they are seen through, if they pass within 2% of the diagonal. The 16 cells most of them pass through,
+        // of up to 4,096 lines.
         const Real graze = box.diagonal() * Real(0.02);
         std::vector<Index> inside;
         for (Index t = 0; t < count; ++t) {
             if (visible[t] && length(viewer[t] - seenFrom[t]) * exitOf(seenFrom[t], viewer[t]) >= graze) inside.push_back(t);
         }
-        const size_t stride = std::max<size_t>(1, inside.size() / 4096), lines = (inside.size() + stride - 1) / stride;
+        const size_t stride = std::max<size_t>(1, (inside.size() + 4095) / 4096), lines = (inside.size() + stride - 1) / stride;
         std::vector<Vec3> rim(lines);
         std::vector<Real> closest(lines, graze);
-        std::vector<uint8_t> grazes(lines, 0);
         pool.parallelFor(lines, 16, [&](uint64_t begin, uint64_t end) {
             for (uint64_t c = begin; c < end; ++c) {
                 const Index t = inside[c * stride];
@@ -1054,11 +1054,12 @@ Index removeHiddenTriangles(Mesh& mesh, const VisibilitySettings& settings) {
                 Real lo = start + (Real(1) - start) * Real(std::max(best - 1, 0)) / 48, hi = start + (Real(1) - start) * Real(std::min(best + 1, 48)) / 48;
                 for (int k = 0; k < 24; ++k) {  // to the closest point, as the distance falls to the rim and rises past it
                     const Real a = lo + (hi - lo) / 3, b = hi - (hi - lo) / 3;
-                    (away(a) <= away(b) ? hi : lo) = (away(a) <= away(b) ? b : a);
+                    const bool left = away(a) <= away(b);
+                    (left ? hi : lo) = left ? b : a;
                 }
-                rim[c] = q + (out - q) * ((lo + hi) / 2);
-                closest[c] = away((lo + hi) / 2);
-                grazes[c] = 1;
+                const Real f = away((lo + hi) / 2) <= nearest ? (lo + hi) / 2 : start + (Real(1) - start) * Real(best) / 48;
+                rim[c] = q + (out - q) * f;
+                closest[c] = std::min(nearest, away(f));
             }
         });
         // Each part votes once for a cell, so that one large part seen from outside cannot outvote a hole; of cells with
@@ -1070,7 +1071,7 @@ Index removeHiddenTriangles(Mesh& mesh, const VisibilitySettings& settings) {
         };
         std::map<int64_t, Opening> passing;
         for (size_t c = 0; c < lines; ++c) {
-            if (!grazes[c]) continue;
+            if (!(closest[c] < graze)) continue;
             Opening& o = passing.try_emplace(keyOf(cellOf(rim[c], 0), cellOf(rim[c], 1), cellOf(rim[c], 2)), Opening{{}, closest[c], rim[c]}).first->second;
             o.parts.insert(partOf[inside[c * stride]]);
             if (closest[c] < o.closest) o.closest = closest[c], o.at = rim[c];
