@@ -121,6 +121,15 @@ def test_lightmap():
     t.check("refused mesh untouched", editor.get_lod_count(mesh) == 1 and editor.get_nanite_settings(mesh).enabled
             and not unreal.EditorLoadingAndSavingUtils.is_package_dirty(mesh.get_package()))
 
+    def generated_from_2(mesh):  # the LODs would have no channel 2 to make them from
+        generated_into_2(mesh)
+        build = editor.get_lod_build_settings(mesh, 0)
+        build.src_lightmap_index, build.dst_lightmap_index = 2, 1
+        editor.set_lod_build_settings(mesh, 0, build)
+        mesh.set_editor_property(ou.LIGHTMAP, 1)
+    mesh = t.import_test_mesh("ball_lightmap_from_2", edit=generated_from_2)
+    raises("lightmap UVs made from channel 2 refused", lambda: ou.generate_lods(mesh), "from UV channel 2")
+
 
 def test_reduce():
     def extras(mesh):  # what a copy must keep
@@ -175,6 +184,32 @@ def test_failure_before_the_mesh_changes():
             and not unreal.EditorLoadingAndSavingUtils.is_package_dirty(mesh.get_package()))
 
 
+def test_hires_source():
+    # Nanite builds from a hi-res source, not from LOD 0: the copy leaves it out and Nanite builds from the reduction.
+    dense = os.path.join(t.WORK, "ball_dense.obj")
+    t.write_test_obj(dense, rings=96, segments=192)
+    mesh = t.import_test_mesh("ball_hires", edit=lambda m: editor.import_nanite_hi_res_mesh(m, dense, False))
+    source = mesh.get_num_nanite_triangles()
+    result, notes = ou.reduce_to_new_asset(mesh, ratio=0.25)
+    tris = result.get_num_nanite_triangles()
+    unreal.log(f"OPTIMA_TEST info hi-res source {source} triangles under Nanite, copy {tris}")
+    t.check("copy under Nanite renders the reduction", source == 36480 and abs(tris - 0.25 * 9024) <= 0.02 * 9024, tris)
+    t.check("copy has no hi-res source, and says so", editor.get_nanite_source_filename(result) == ""
+            and any("hi-res source" in n for n in notes), notes)
+    t.check("hi-res source of the original kept", mesh.get_num_nanite_triangles() == source
+            and editor.get_nanite_source_filename(mesh) != "")
+
+
+def test_several_meshes():
+    # A failure moves on to the next mesh; the dialog lists what was done, failed and not changed.
+    a, b, c = (unreal.load_asset(f"{t.FOLDER}/{n}") for n in ("ball_plain", "ball_failure", "ball_half"))
+    cube = unreal.load_asset("/Engine/BasicShapes/Cube")
+    with mock.patch.object(ou, "generate_lods", side_effect=[["a: done"], ou.OptimaError("boom"), ["c: done"]]):
+        text = menu("GenerateLODs", [a, cube, b, c])
+    t.check("several meshes: all reported", all(w in text for w in (
+        "a: done", "Not changed: /Engine/BasicShapes/Cube", "Failed: ball_failure: boom", "c: done")), text)
+
+
 def test_project_assets_only():
     cube = unreal.load_asset("/Engine/BasicShapes/Cube")
     raises("engine asset refused by Generate LODs", lambda: ou.generate_lods(cube), "/Engine/BasicShapes/Cube",
@@ -199,7 +234,8 @@ def test_cancel():
     mesh = unreal.load_asset(f"{t.FOLDER}/ball_plain")
     with mock.patch.object(ou, "generate_lods", side_effect=[["first: done"], ou.OptimaError("cancelled")]):
         text = menu("GenerateLODs", [mesh, mesh])
-    t.check("Cancel on the second mesh reports the first", "first: done" in text and "Cancelled" in text, text)
+    t.check("Cancel on the second mesh reports the first", "first: done" in text
+            and "Cancelled. Not changed: ball_plain" in text, text)
 
 
 def test_settings():
@@ -243,7 +279,8 @@ def test_missing_executable():
 
 
 for test in (test_installed, test_generate_lods, test_lod0_reduction, test_lightmap, test_reduce,
-             test_failure_before_the_mesh_changes, test_project_assets_only, test_cancel, test_settings, test_missing_executable):
+             test_failure_before_the_mesh_changes, test_hires_source, test_several_meshes,
+             test_project_assets_only, test_cancel, test_settings, test_missing_executable):
     try:
         test()
     except Exception:

@@ -215,6 +215,9 @@ def _check(mesh, editor):
     if lightmap >= 2 and not (build.generate_lightmap_u_vs and build.dst_lightmap_index == lightmap):
         raise OptimaError(f"{mesh.get_name()} has its lightmap UVs in UV channel {lightmap}, and optima keeps only "
                           "channels 0 and 1. Turn on Generate Lightmap UVs for LOD 0, or use channel 1.")
+    if build.generate_lightmap_u_vs and build.src_lightmap_index >= 2:
+        raise OptimaError(f"{mesh.get_name()} makes its lightmap UVs from UV channel {build.src_lightmap_index}, and "
+                          "optima keeps only channels 0 and 1. Make them from channel 0 or 1.")
     if editor.get_num_uv_channels(mesh, 0) > 2:
         return [f"{mesh.get_name()}: UV channels 2 and up are left out; optima keeps channels 0 and 1."]
     return []
@@ -248,15 +251,6 @@ def _put(editor, mesh, lod, level, slots, build):
     editor.set_lod_build_settings(mesh, lod, build)
     for section, slot in enumerate(slots):
         editor.set_lod_material_slot(mesh, slot, lod, section)
-
-
-def _stale(mesh, editor):
-    """Unreal's derived data cache can hand a mesh without Nanite the Nanite build of the same geometry, made by an
-    earlier editor session; then only its coarse fallback renders. Seen on a machine that ran an older plugin."""
-    if editor.get_nanite_settings(mesh).enabled or not mesh.has_valid_nanite_data():
-        return []
-    return [f"{mesh.get_name()} has Nanite off but got Nanite data from Unreal's derived data cache, so it renders "
-            f"only {mesh.get_num_triangles(0)} triangles. Clear the local derived data cache and run optima again."]
 
 
 def generate_lods(mesh, ratios=None, screen_sizes=None, optima=None):
@@ -294,7 +288,6 @@ def generate_lods(mesh, ratios=None, screen_sizes=None, optima=None):
         mesh.set_editor_property("static_materials", materials)  # drop the slots the levels brought
         mesh.set_editor_property(LIGHTMAP, lightmap)  # the engine lowers it to the fewest UV channels of any LOD
         editor.set_lod_screen_sizes(mesh, [1.0] + screen_sizes)
-    notes += _stale(mesh, editor)
     counts = ", ".join(str(mesh.get_num_triangles(i)) for i in range(editor.get_lod_count(mesh)))
     notes.insert(0, f"{mesh.get_name()}: {editor.get_lod_count(mesh)} LODs, triangles {counts}. "
                     "Save the asset to keep them.")
@@ -307,7 +300,8 @@ def reduce_to_new_asset(mesh, ratio=None, optima=None):
     """Makes `<name>_optima` next to `mesh`: a copy with an optima reduction of LOD 0 as its only LOD.
 
     The copy keeps the materials, collision, sockets, lightmap and Nanite settings; the original does not change.
-    Returns the new asset, unsaved, and the messages.
+    A Nanite hi-res source is left out, so Nanite builds from the reduced LOD 0. Returns the new asset, unsaved, and
+    the messages.
     """
     config = load_settings()
     ratio = ratio or config["reduce_ratio"]
@@ -331,10 +325,13 @@ def reduce_to_new_asset(mesh, ratio=None, optima=None):
             result.set_editor_property("static_materials", list(mesh.static_materials))
             result.set_editor_property(LIGHTMAP, mesh.get_editor_property(LIGHTMAP))
             result.set_editor_property("asset_import_data", None)  # it named the original's file; reimport would undo
+            if editor.get_nanite_source_filename(result):  # else Nanite would still build from the full hi-res mesh
+                editor.update_nanite_source_filename(result, "")  # an empty name removes it
+                notes.append(f"{mesh.get_name()} has a Nanite hi-res source. The copy leaves it out, so Nanite builds "
+                             "from the reduced LOD 0.")
         except Exception:
             unreal.EditorAssetLibrary.delete_asset(path)
             raise
-    notes += _stale(result, editor)
     nanite = editor.get_nanite_settings(result).enabled
     tris = result.get_num_nanite_triangles() if nanite else result.get_num_triangles(0)
     notes.insert(0, f"Made {path}: {tris} triangles{' under Nanite' if nanite else ''}. Save it to keep it.")
@@ -355,15 +352,31 @@ def _show(text, assets=()):
 
 
 def _menu(action, made=()):
-    """Runs `action` on each selected mesh until one fails or is cancelled; then one dialog with all messages."""
-    notes = []
+    """Runs `action` on each selected mesh: a failure moves on to the next, Cancel stops. One dialog at the end says
+    what was done, what failed and what was not changed."""
+    notes, meshes = [], []
     try:
+        find_optima(load_settings()["executable"])  # once, not once for each mesh
         for mesh in _selected_meshes():
+            try:
+                _check(mesh, _editor())
+                meshes.append(mesh)
+            except OptimaError as e:
+                unreal.log_warning(f"optima: {e}")
+                notes.append(f"Not changed: {e}")
+    except OptimaError as e:
+        unreal.log_error(f"optima: {e}")
+        notes, meshes = [f"Error: {e}"], []
+    for i, mesh in enumerate(meshes):
+        try:
             notes += action(mesh)
-    except Exception as e:  # every failure reaches the user, not only the log
-        cancelled = str(e) == "cancelled"
-        (unreal.log_warning if cancelled else unreal.log_error)(f"optima: {e}")
-        notes.append("Cancelled: that mesh was left as it was." if cancelled else f"Error: {e}")
+        except Exception as e:  # every failure reaches the user, not only the log
+            if str(e) == "cancelled":
+                unreal.log_warning("optima: cancelled")
+                notes.append("Cancelled. Not changed: " + ", ".join(m.get_name() for m in meshes[i:]))
+                break
+            unreal.log_error(f"optima: {mesh.get_name()}: {e}")
+            notes.append(f"Failed: {mesh.get_name()}: {e}")
     if notes:
         _show("\n\n".join(notes), made)
 
