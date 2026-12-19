@@ -7,6 +7,8 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <map>
+#include <set>
 #include <numeric>
 #include <queue>
 #include <unordered_map>
@@ -843,7 +845,7 @@ Index removeHiddenTriangles(Mesh& mesh, const VisibilitySettings& settings) {
     };
     // Where a viewer sees each visible triangle from: there, or near it, its neighbours may be seen too.
     std::vector<uint8_t> visible(count, 0);
-    std::vector<Vec3> viewer(count);
+    std::vector<Vec3> viewer(count), seenFrom(count);  // where each visible triangle is seen from, and the point seen
     // Whether one of `n` rays from `p` on triangle `t`, turned by `turn`, gets out on either side; where to, in viewer[t].
     auto getsOut = [&](Index t, Vec3 p, double turn, uint32_t n) {
         const Vec3 normal = normalize(triangleNormal(corner(t, 0), corner(t, 1), corner(t, 2))), side = normalize(corner(t, 1) - corner(t, 0)), other = cross(normal, side);
@@ -852,7 +854,7 @@ Index removeHiddenTriangles(Mesh& mesh, const VisibilitySettings& settings) {
             const Vec3 along = side * (out * fp::cos(angle)) + other * (out * fp::sin(angle));
             for (Real way : {Real(1), Real(-1)}) {
                 const Vec3 to = p + (along + normal * (way * up)) * (4 * radius);
-                if (reaches(p, normal * way, to)) return viewer[t] = to, true;
+                if (reaches(p, normal * way, to)) return viewer[t] = to, seenFrom[t] = p, true;
             }
         }
         return false;
@@ -885,7 +887,7 @@ Index removeHiddenTriangles(Mesh& mesh, const VisibilitySettings& settings) {
             for (int j = 0; j < 9; ++j) {
                 const Real tilt = j == 0 ? Real(0) : j < 5 ? Real(0.02) : Real(0.1), angle = Real(1.5707963267948966) * Real(j) + Real(6.28318530717958647692 * turn);
                 const Vec3 at = j == 0 ? to : p + (d + (x * fp::cos(angle) + y * fp::sin(angle)) * tilt) * (4 * radius);
-                if (reaches(p, n, at)) return viewer[t] = at, true;
+                if (reaches(p, n, at)) return viewer[t] = at, seenFrom[t] = p, true;
             }
         }
         return false;
@@ -952,6 +954,8 @@ Index removeHiddenTriangles(Mesh& mesh, const VisibilitySettings& settings) {
             Vec3 d;
             visible[met[i]] = 1;
             viewer[met[i]] = line(i, d);
+            SurfaceHit hit;  // the point the line met, again: kept for each line it would take too much memory
+            seenFrom[met[i]] = query.raycast(viewer[met[i]], d, hit, true) ? viewer[met[i]] + d * hit.t : (corner(met[i], 0) + corner(met[i], 1) + corner(met[i], 2)) * Real(1.0 / 3.0);
             found.push_back(met[i]);
         }
     }
@@ -997,7 +1001,7 @@ Index removeHiddenTriangles(Mesh& mesh, const VisibilitySettings& settings) {
             const Vec3 p = pointOf(t, i, turn);
             for (Real f : {Real(0), std::max(exit, Real(0)), Real(0.05), Real(0.1), Real(0.2), Real(0.35), Real(0.5)}) {
                 const Vec3 via = q + (to - q) * f, at = f == Real(0) ? to : p + normalize(via - p) * (4 * radius);
-                if (length(via - p) > Real(0) && reaches(p, n, at)) return viewer[t] = at, true;
+                if (length(via - p) > Real(0) && reaches(p, n, at)) return viewer[t] = at, seenFrom[t] = p, true;
             }
         }
         return false;
@@ -1017,21 +1021,65 @@ Index removeHiddenTriangles(Mesh& mesh, const VisibilitySettings& settings) {
         }
         if (cells.empty()) break;
         std::sort(cells.begin(), cells.end(), [](const Shown& a, const Shown& b) { return a.key != b.key ? a.key < b.key : a.t < b.t; });
-        // The openings: where the lines of sight of parts seen from inside leave the box, at least 2% of the diagonal
-        // away; the 16 cells of the box surface that most of them leave through.
-        std::map<int64_t, std::pair<int, Vec3>> leaving;
+        // The openings: where the lines of sight of parts seen from inside pass closest to the model, which is the rim of
+        // the hole they are seen through, if they pass within 2% of the diagonal; lines from the outside surface graze
+        // nothing. The 16 cells that most of them pass through, from up to 4,096 lines.
+        const Real graze = box.diagonal() * Real(0.02);
+        std::vector<Index> inside;
         for (Index t = 0; t < count; ++t) {
-            if (!visible[t]) continue;
-            const Vec3 q = middleOf(t), out = q + (viewer[t] - q) * exitOf(q, viewer[t]);
-            if (length(out - q) < box.diagonal() * Real(0.02)) continue;
-            auto [it, fresh] = leaving.try_emplace(keyOf(cellOf(out, 0), cellOf(out, 1), cellOf(out, 2)), std::make_pair(0, out));
-            ++it->second.first;
+            if (visible[t] && length(viewer[t] - seenFrom[t]) * exitOf(seenFrom[t], viewer[t]) >= graze) inside.push_back(t);
         }
-        std::vector<std::pair<int, int64_t>> busiest;
-        for (const auto& [key, entry] : leaving) busiest.push_back({-entry.first, key});
+        const size_t stride = std::max<size_t>(1, inside.size() / 4096), lines = (inside.size() + stride - 1) / stride;
+        std::vector<Vec3> rim(lines);
+        std::vector<Real> closest(lines, graze);
+        std::vector<uint8_t> grazes(lines, 0);
+        pool.parallelFor(lines, 16, [&](uint64_t begin, uint64_t end) {
+            for (uint64_t c = begin; c < end; ++c) {
+                const Index t = inside[c * stride];
+                const Vec3 q = seenFrom[t], out = q + (viewer[t] - q) * exitOf(q, viewer[t]);
+                auto away = [&](Real f) {  // how far the point at share f of the way lies from the model, at most `graze`
+                    Index tri = kInvalidIndex;
+                    Real u = 0, v = 0;
+                    const Real d = query.closestPoint(q + (out - q) * f, tri, u, v, graze);
+                    return tri == kInvalidIndex ? graze : std::min(d, graze);
+                };
+                const Real start = graze / std::max(length(out - q), graze);  // past the first stretch from its own surface
+                int best = -1;
+                Real nearest = graze;
+                for (int i = 0; i <= 48; ++i) {  // along the way inside the box
+                    const Real d = away(start + (Real(1) - start) * Real(i) / 48);
+                    if (d < nearest) nearest = d, best = i;
+                }
+                if (best < 0) continue;
+                Real lo = start + (Real(1) - start) * Real(std::max(best - 1, 0)) / 48, hi = start + (Real(1) - start) * Real(std::min(best + 1, 48)) / 48;
+                for (int k = 0; k < 24; ++k) {  // to the closest point, as the distance falls to the rim and rises past it
+                    const Real a = lo + (hi - lo) / 3, b = hi - (hi - lo) / 3;
+                    (away(a) <= away(b) ? hi : lo) = (away(a) <= away(b) ? b : a);
+                }
+                rim[c] = q + (out - q) * ((lo + hi) / 2);
+                closest[c] = away((lo + hi) / 2);
+                grazes[c] = 1;
+            }
+        });
+        // Each part votes once for a cell, so that one large part seen from outside cannot outvote a hole; of cells with
+        // as many votes, those passed closest first, as the rim of a hole is grazed narrowly.
+        struct Opening {
+            std::set<Index> parts;
+            Real closest;
+            Vec3 at;
+        };
+        std::map<int64_t, Opening> passing;
+        for (size_t c = 0; c < lines; ++c) {
+            if (!grazes[c]) continue;
+            Opening& o = passing.try_emplace(keyOf(cellOf(rim[c], 0), cellOf(rim[c], 1), cellOf(rim[c], 2)), Opening{{}, closest[c], rim[c]}).first->second;
+            o.parts.insert(partOf[inside[c * stride]]);
+            if (closest[c] < o.closest) o.closest = closest[c], o.at = rim[c];
+        }
+        std::vector<std::tuple<size_t, Real, int64_t>> busiest;  // fewer votes, then farther, then by cell: sorted last
+        for (const auto& [key, o] : passing) busiest.push_back({std::numeric_limits<size_t>::max() - o.parts.size(), o.closest, key});
         std::sort(busiest.begin(), busiest.end());
         std::vector<Vec3> openings;
-        for (size_t i = 0; i < busiest.size() && i < 16; ++i) openings.push_back(leaving[busiest[i].second].second);
+        for (size_t i = 0; i < busiest.size() && i < 16; ++i) openings.push_back(passing[std::get<2>(busiest[i])].at);
         std::vector<Index> tries, rank(place.size(), 0), unseen(place.size(), 0);
         for (Index t = 0; t < count; ++t) unseen[partOf[t]] += !visible[t];
         for (Index t = 0; t < count; ++t) {
@@ -1061,7 +1109,7 @@ Index removeHiddenTriangles(Mesh& mesh, const VisibilitySettings& settings) {
                     }
                 }
                 std::sort(near.begin(), near.end());
-                for (size_t k = 0; k < near.size() && k < 4 && !now[t]; ++k) now[t] = through(t, middleOf(near[k].second), viewer[near[k].second]);
+                for (size_t k = 0; k < near.size() && k < 4 && !now[t]; ++k) now[t] = through(t, seenFrom[near[k].second], viewer[near[k].second]);
                 const Vec3 n = normalize(triangleNormal(corner(t, 0), corner(t, 1), corner(t, 2)));
                 for (size_t k = 0; k < openings.size() && !now[t]; ++k) {  // then straight through the openings
                     for (uint32_t i = 0, points = std::min<uint32_t>(pointCount(t), 8); i < points && !now[t]; ++i) {
@@ -1069,7 +1117,7 @@ Index removeHiddenTriangles(Mesh& mesh, const VisibilitySettings& settings) {
                         const Vec3 p = pointOf(t, i, turn);
                         if (length(openings[k] - p) == Real(0)) continue;
                         const Vec3 at = p + normalize(openings[k] - p) * (4 * radius);
-                        if (reaches(p, n, at)) now[t] = 1, viewer[t] = at;
+                        if (reaches(p, n, at)) now[t] = 1, viewer[t] = at, seenFrom[t] = p;
                     }
                 }
             }

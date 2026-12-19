@@ -105,8 +105,10 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
   box of 2 million triangles with 20,000 small parts inside takes about 10% longer. After the nearby part's viewer itself
   they aim through where its line of sight leaves the bounding box, where an opening in a face of the box lies: in a box
   of 300 x 300 quads per face with 3,000 cubes of 8 mm near its walls, 1,149 of 679,000 rays through a 7 mm slit met
-  something else, now none. Last they aim through the openings themselves, where the lines of sight of parts seen
-  from inside leave the bounding box, so that a part far from any other part seen through an opening is found too.
+  something else, now none. Last they aim through the openings themselves: where the lines of sight of parts seen
+  from inside pass closest to the model, the rim of the hole, if within 2% of the diagonal; each part votes once for a
+  place, so that a large outside surface cannot outvote a hole. A part far from any other part seen through an opening
+  is found too, also when something stands beyond the wall with the hole or a ball floats above.
 - `repair --remove-hidden` removed a leaf that crosses a trunk with only its tip outside, as all the points it was tried
   from lay inside. The corners of what is still unseen are tried last, with up to 16 rays each way, and nothing spreads
   from them: a model of a million triangles comes out the same. Where most is hidden the sampling takes up to an eighth
