@@ -14,7 +14,7 @@ import time
 
 import addon_utils
 import bpy
-from mathutils import Vector, kdtree
+from mathutils import Euler, Matrix, Vector, kdtree
 
 MODULE = "bl_ext.user_default.optima"
 OPTIMA, SCRATCH = sys.argv[sys.argv.index("--") + 1:][:2]
@@ -521,6 +521,72 @@ def test_parents():
         check(matrix < 1e-4 and distance < 1e-4 and median < 1,
               f"{label}: in place (matrix {matrix:.2g}, vertices {distance:.2g} of the size, normals {median:.2f} deg)")
 
+    # Constraints are not copied: the result must still sit where the constrained source does.
+    new_scene()
+    bpy.ops.object.empty_add(location=(1, 2, 3))
+    parent = bpy.context.active_object
+    bpy.ops.object.empty_add(location=(-3, 0, 1))
+    target = bpy.context.active_object
+    bpy.ops.mesh.primitive_monkey_add()
+    source = bpy.context.active_object
+    source.parent = parent
+    source.constraints.new("COPY_LOCATION").target = target
+    bpy.context.scene.optima.ratio = 1.0
+    select(source)
+    result, created = run(bpy.ops.object.optima_reduce)
+    if created:
+        matrix, distance = world_error(created[0], source)
+        check(matrix < 1e-4 and distance < 1e-4, f"parent and constraint: in place (matrix {matrix:.2g}, "
+                                                 f"vertices {distance:.2g} of the size)")
+
+    # A sheared parent deleted during the run: the result still sits where the source was.
+    module = sys.modules[MODULE]
+    new_scene()
+    bpy.ops.object.empty_add(location=(1, 2, 3), rotation=(0.5, 0.2, 0.1))
+    parent = bpy.context.active_object
+    parent.scale = (2, 1, 0.5)
+    bpy.ops.mesh.primitive_monkey_add()
+    source = bpy.context.active_object
+    source.parent = parent
+    source.location, source.rotation_euler = (0.3, 0.1, 0), (0, 0.4, 0)
+    bpy.context.scene.optima.ratio = 1.0
+    select(source)
+    bpy.context.view_layer.update()
+    world = source.matrix_world.copy()
+    points = [world @ v.co for v in source.data.vertices]
+    job = module.Job(bpy.context, "REDUCE")
+    while not job.poll():
+        time.sleep(0.05)
+    bpy.data.objects.remove(parent)
+    obj = job.finish(bpy.context)[0]
+    bpy.context.view_layer.update()
+    tree = kdtree.KDTree(len(points))
+    for i, point in enumerate(points):
+        tree.insert(point, i)
+    tree.balance()
+    distance = max(tree.find(obj.matrix_world @ v.co)[2] for v in obj.data.vertices)
+    check(obj.parent is None and distance < 1e-4, f"parent deleted during the run: in place ({distance:.2g})")
+
+    # An Armature parent deforms its child: the result has the posed shape already and gets a plain parent.
+    new_scene()
+    bpy.ops.object.armature_add()
+    armature = bpy.context.active_object
+    bpy.ops.mesh.primitive_monkey_add(location=(0, 0, 0.5), size=0.6)
+    source = bpy.context.active_object
+    source.parent, source.parent_type = armature, "ARMATURE"
+    source.data.shade_smooth()
+    bone = armature.pose.bones["Bone"]
+    bone.rotation_mode, bone.rotation_euler = "XYZ", (0.8, 0, 0)
+    bpy.context.scene.optima.ratio = 1.0
+    select(source)
+    result, created = run(bpy.ops.object.optima_reduce)
+    if created:
+        matrix, distance = world_error(created[0], source)
+        median = normal_error(created[0], source)[0]
+        check(created[0].parent is armature and created[0].parent_type == "OBJECT" and distance < 1e-4 and median < 1,
+              f"Armature parent: a plain parent, the posed shape ({created[0].parent_type}, vertices {distance:.2g}, "
+              f"normals {median:.2f} deg)")
+
     new_scene()
     bpy.ops.object.armature_add()
     armature = bpy.context.active_object
@@ -614,6 +680,43 @@ def test_duplicate_slots():
               f"duplicate slots: kept {names}, faces on their material ({right}/{total})")
 
 
+def test_queue():
+    """Runs go one after another: a script that calls an operator for many objects starts one optima at a time."""
+    module = sys.modules[MODULE]
+    new_scene()
+    sources = [monkey(f"Queued{i}", levels=3, location=(3 * i, 0, 0)) for i in range(3)]
+    bpy.context.scene.optima.ratio = 0.1
+    queue = []
+    for source in sources:
+        select(source)
+        queue.append(module.Job(bpy.context, "REDUCE"))
+    peak, finished = 0, []
+    try:
+        while len(finished) < len(queue):
+            for job in queue:
+                if job not in finished and job.poll():
+                    finished.append(job)
+            peak = max(peak, sum(job.proc is not None and job.proc.poll() is None for job in queue))
+            time.sleep(0.02)
+        created = [job.finish(bpy.context)[0].name for job in queue]
+    finally:
+        for job in queue:
+            job.cancel()
+    check(peak == 1 and created == ["Queued0_reduced", "Queued1_reduced", "Queued2_reduced"],
+          f"three jobs: at most {peak} optima at once, results {created}")
+
+
+def test_shear_detection():
+    """Only a real shear makes the export write a world-space copy: a large scale, a rotation and a place far
+    from the origin give rounding of about 1e-5, not a shear."""
+    module = sys.modules[MODULE]
+    plain = Matrix.LocRotScale(Vector((1000, 2000, 3000)), Euler((-math.pi / 2, 0, 0)), Vector((100, 100, 100)))
+    rounded = Matrix.LocRotScale(*plain.decompose())
+    sheared = Matrix(((1, 0.3, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)))
+    check(not module.differs(rounded, plain), "scale 100, rotated, far away: no shear")
+    check(module.differs(Matrix.LocRotScale(*sheared.decompose()), sheared), "a shear is found")
+
+
 def test_normals_speed():
     """The step that carries the normals into local space must not freeze the window on a big mesh: 3M face
     corners in under 2.5 s on the test machine (passing the normals as an array took 4 s for that call
@@ -672,7 +775,8 @@ addon_utils.enable(MODULE, default_set=True)
 check(MODULE in bpy.context.preferences.addons, f"extension {MODULE} enabled")
 for test in (test_registration, test_executable, test_reduce, test_reduce_bake, test_lods, test_remesh, test_mirrored,
              test_normals, test_slots, test_uvs_and_colours, test_faceless, test_scene_place, test_parents,
-             test_linked, test_duplicate_slots, test_normals_speed, test_cancel, test_unregister):
+             test_linked, test_duplicate_slots, test_queue, test_shear_detection, test_normals_speed, test_cancel,
+             test_unregister):
     print(f"-- {test.__name__}")
     try:
         test()

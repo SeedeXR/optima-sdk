@@ -222,6 +222,22 @@ def steps():
     while "A_reduced.001" not in bpy.data.objects and time.time() - start < TIMEOUT:
         yield 0.1
     check("A_reduced.001" in bpy.data.objects and not leftovers(), "script then Edit Mode: the result arrives")
+    # Disabling, or disabling and enabling, the extension between a script call and its start in the background
+    # cancels the run cleanly: no folder left, no error, and the call does not come back to life.
+    for reload in (False, True):
+        with bpy.context.temp_override(window=window, area=area, region=region):
+            select(spheres[1])
+            bpy.ops.object.optima_reduce()
+        addon_utils.disable(MODULE, default_set=True)
+        if reload:
+            addon_utils.enable(MODULE, default_set=True)
+            bpy.context.preferences.addons[MODULE].preferences.executable = OPTIMA
+        yield 2.0
+        check(not leftovers() and "B_reduced.001" not in bpy.data.objects,
+              f"{'reloaded' if reload else 'disabled'} before the run started: cancelled, no folder left")
+        if not reload:
+            addon_utils.enable(MODULE, default_set=True)
+            bpy.context.preferences.addons[MODULE].preferences.executable = OPTIMA
     for name in ("A", "B", "A_reduced", "B_reduced", "A_reduced.001"):
         if name in bpy.data.objects:
             bpy.data.objects.remove(bpy.data.objects[name])
@@ -235,6 +251,14 @@ def steps():
     share = shows(os.path.join(SCRATCH, "optima_window.png"), result)
     check(share > 0.5, f"the result shows in the screenshot ({share:.0%} of the pixels at its middle coloured)")
     check(not panel_errors, f"panel drew without errors {panel_errors}")
+
+    # A file loaded between a script call and its start in the background: the run is cancelled, nothing left.
+    select(source)
+    with bpy.context.temp_override(window=window, area=area, region=region):
+        bpy.ops.object.optima_reduce()
+        bpy.ops.wm.read_homefile()
+    yield 1.0
+    check(not leftovers(), "file loaded before the run started: cancelled, no folder left")
 
 
 def select(*objects):

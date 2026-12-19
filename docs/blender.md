@@ -40,9 +40,12 @@ optima** and **Remesh with optima**. They use the settings of the sidebar tab.
 
 Each command works on every selected mesh. It uses the mesh with its modifiers, as you see it. Meshes
 without faces are skipped, and the message names them. A command never changes the selected objects. It
-adds new ones in the same place: the same parent, parent type and bone, and the same transform under it,
-so a result follows its parent as the source does. It goes into the source's collections, or into the
-scene's collection if those are linked from a library.
+adds new ones where the sources are now, with the same parent, parent bone and transform. It goes into the
+source's collections, or into the scene's collection if those are linked from a library.
+
+A result has no constraints or modifiers, so it does not follow what a constraint does to its source
+later. An Armature parent becomes a plain parent: the result already has the posed shape, which the
+armature must not deform again.
 
 | Command | Adds |
 |---|---|
@@ -69,7 +72,9 @@ during the run. The output of optima goes to the system console.
 **Repeat Last** (**Shift R**) and scripts in Blender's window also run in the background. The call exports
 the selected meshes with the settings of that moment, then returns `{'CANCELLED'}` at once; the results
 arrive later, each under its own undo step. Errors such as a missing executable are reported by the call
-itself. In `blender --background` the commands wait for the result:
+itself. Runs go one after another: a script that calls Reduce for many objects queues one run per call,
+and the status bar shows how many runs wait. Disabling the extension or opening a file cancels the runs
+that have not finished. In `blender --background` the commands wait for the result:
 
 ```python
 bpy.context.scene.optima.ratio = 0.1
@@ -104,17 +109,20 @@ The script builds and validates the package and installs it into a temporary Ble
 choose the executables.
 
 The headless test runs every command on generated meshes, one with a modifier and two materials. It checks
-triangle counts, names, transforms, parents (a sheared one and a bone), collections (a linked one too),
+triangle counts, names, transforms, parents (a sheared one, a bone, an Armature parent, a constrained
+child, a parent deleted during the run), collections (a linked one too),
 material slots (a linked and a local material of the same name too), UV maps, colours and the untouched
 sources. It compares the normals of each result with the source's, also under a non-uniform and a mirroring
-scale, and times the normals step on 3 million face corners. It also checks a cancelled run, a run stopped
+scale, and times the normals step on 3 million face corners. It checks that queued runs start one optima at
+a time, and that rounding is not taken for a shear. It also checks a cancelled run, a run stopped
 by disabling the extension, a mesh without faces, a missing executable, a failing command, and that
 disabling the extension removes it.
 
 The window test checks that the panel draws without errors and starts Reduce as its button would. It
 cancels one run with Esc, finishes another, repeats it with Repeat Last, and checks that a result waits
 while another object is in Edit Mode. It calls Reduce from a script twice, with a different selection and
-ratio each time, and once before switching to Edit Mode. It saves screenshots to `build-plugin/tests/` and checks that the
+ratio each time, and once before switching to Edit Mode. It disables, reloads the extension, or opens a
+file between a script call and the start of its run. It saves screenshots to `build-plugin/tests/` and checks that the
 result shows in one. Any Python error in either log fails the script.
 
 ## Without the extension

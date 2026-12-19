@@ -27,7 +27,10 @@ from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, Po
 INSTALL_LOCATIONS = ("/usr/local/bin/optima", "/opt/homebrew/bin/optima", "~/.local/bin/optima",
                      r"C:\optima\bin\optima.exe")
 SIZES = [(s, s, f"{s} x {s} pixels") for s in ("512", "1024", "2048", "4096")]
-jobs = set()  # running jobs, cancelled by unregister(): Blender frees modal operators without cancelling them
+# Live jobs in the order they were made. They run one after another, so that a script calling an operator for many
+# objects does not start as many processes at once; unregister() cancels them, as Blender frees modal operators
+# without cancelling them.
+jobs = []
 handover = []  # a job made by execute() in the UI, for the invoke() that runs it in the background
 
 
@@ -88,9 +91,10 @@ def export_glb(context, obj, path, images):
     attribute (optima keeps one). Restores the selection.
 
     A glTF node holds location, rotation and scale but no shear, which a rotated parent with a non-uniform
-    scale gives. Then a copy of the mesh, already in world space, is written instead."""
+    scale gives, and the exporter leaves out the deformation of an Armature parent. In these cases a copy of the
+    evaluated mesh, already in world space, is written instead."""
     matrix = obj.matrix_world
-    if all(abs(a - b) < 1e-6 for ra, rb in zip(Matrix.LocRotScale(*matrix.decompose()), matrix) for a, b in zip(ra, rb)):
+    if obj.parent_type != "ARMATURE" and not differs(Matrix.LocRotScale(*matrix.decompose()), matrix):
         return export_selected(context, obj, path, images)
     depsgraph = context.evaluated_depsgraph_get()
     mesh = bpy.data.meshes.new_from_object(obj.evaluated_get(depsgraph), preserve_all_data_layers=True,
@@ -105,6 +109,12 @@ def export_glb(context, obj, path, images):
     finally:
         bpy.data.objects.remove(copy)
         bpy.data.meshes.remove(mesh)
+
+
+def differs(a, b):
+    """True if two 4x4 matrices differ by more than float rounding, relative to their largest element."""
+    scale = max(1.0, *(abs(x) for row in b for x in row))
+    return any(abs(x - y) > 1e-6 * scale for ra, rb in zip(a, b) for x, y in zip(ra, rb))
 
 
 def export_selected(context, obj, path, images):
@@ -221,19 +231,30 @@ def place(context, obj, name, source, baked, path):
         collection.objects.unlink(obj)
     for collection in collections or [context.scene.collection]:
         collection.objects.link(obj)
-    # The same parent and parent inverse as the source: a world matrix alone cannot hold the shear that a
-    # non-uniformly scaled, rotated parent gives, and a bone parent moves with its bone.
+    # The same parent setup as the source: a world matrix alone cannot hold the shear that a non-uniformly scaled,
+    # rotated parent gives, and a bone parent moves with its bone. An Armature parent becomes a plain one: the
+    # mesh already has the posed shape and must not be deformed again.
+    matrix = source["matrix"]
     parent = bpy.data.objects.get(source["parent"]) if source["parent"] else None
     if parent:
         obj.parent = parent
-        obj.parent_type = source["parent_type"]
+        obj.parent_type = "OBJECT" if source["parent_type"] == "ARMATURE" else source["parent_type"]
         obj.parent_bone = source["parent_bone"]
         if source["parent_type"] in ("VERTEX", "VERTEX_3"):
             obj.parent_vertices = source["parent_vertices"]
         obj.matrix_parent_inverse = source["parent_inverse"]
         obj.matrix_basis = source["basis"]
     else:
-        obj.matrix_world = source["matrix"]
+        obj.matrix_world = matrix
+    # Constraints are not copied, and a parent may have been deleted during the run: put the result where the
+    # source was, by the parent inverse (a full matrix, so a shear stays) or else by moving the mesh.
+    context.view_layer.update()
+    if parent and differs(obj.matrix_world, matrix):
+        basis, inverse = source["basis"], source["parent_inverse"]
+        obj.matrix_parent_inverse = inverse @ basis @ obj.matrix_world.inverted_safe() @ matrix @ basis.inverted_safe()
+        context.view_layer.update()
+    if differs(obj.matrix_world, matrix):
+        to_local(mesh, matrix.inverted_safe() @ obj.matrix_world)
 
     if isinstance(baked, str):
         mesh.materials.append(normal_material(name, baked))
@@ -313,7 +334,7 @@ class Job:
         self.results = []   # (path, object name, describe() of the source, baked as import_glb takes it)
         self.proc = self.log = self.timer = self.workspace = None
         self.done = 0
-        jobs.add(self)
+        jobs.append(self)
         try:
             for i, obj in enumerate(objects):
                 work = lambda name: os.path.join(self.work, f"{i}_{name}")
@@ -351,7 +372,13 @@ class Job:
 
     @property
     def status(self):
+        if self.proc is None and self.earlier():
+            return f"optima: waiting for {self.earlier()} earlier run(s). Esc to cancel"
         return f"optima: {self.commands[self.done][0]} (step {self.done + 1} of {len(self.commands)}). Esc to cancel"
+
+    def earlier(self):
+        """Earlier jobs whose commands are not all finished: this one waits for them."""
+        return sum(job.done < len(job.commands) for job in jobs[:jobs.index(self)]) if self in jobs else 0
 
     def poll(self):
         """Advances the run without waiting. True when every command has finished; OptimaError if one failed."""
@@ -370,6 +397,8 @@ class Job:
             self.done += 1
         if self.done == len(self.commands):
             return True
+        if self.earlier():
+            return False
         argv = self.commands[self.done][1]
         self.log = open(os.path.join(self.work, "log.txt"), "w")
         try:
@@ -406,7 +435,8 @@ class Job:
 
     def cleanup(self):
         """Removes the temporary folder and, for a run in the background, its timer and status text."""
-        jobs.discard(self)
+        if self in jobs:
+            jobs.remove(self)
         if self.log:
             self.log.close()
         shutil.rmtree(self.work, ignore_errors=True)
@@ -450,6 +480,8 @@ class OptimaOperator:
             override = dict(window=context.window, area=context.area, region=context.region)
             group, name = self.bl_rna.identifier.split("_OT_")  # OBJECT_OT_optima_reduce
             def invoke_later():
+                if job not in jobs:  # cancelled meanwhile: the extension was disabled or a file was loaded
+                    return
                 handover.append(job)
                 try:
                     with bpy.context.temp_override(**override):
@@ -597,7 +629,16 @@ def object_menu(self, context):
 classes = (OptimaPreferences, OptimaSettings, *OPERATORS, VIEW3D_PT_optima)
 
 
+@bpy.app.handlers.persistent
+def cancel_unattached(*_):
+    """Before a file loads: a job made by execute() whose invoke() has not come yet would be lost with its timer."""
+    for job in list(jobs):
+        if job.timer is None:
+            job.cancel()
+
+
 def register():
+    bpy.app.handlers.load_pre.append(cancel_unattached)
     for cls in classes:
         bpy.utils.register_class(cls)
     bpy.types.Scene.optima = PointerProperty(type=OptimaSettings)
@@ -605,6 +646,7 @@ def register():
 
 
 def unregister():
+    bpy.app.handlers.load_pre.remove(cancel_unattached)
     for job in list(jobs):
         job.cancel()
     bpy.types.VIEW3D_MT_object.remove(object_menu)
