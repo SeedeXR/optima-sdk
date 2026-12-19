@@ -1021,7 +1021,9 @@ bool bakeBillboardCloud(const Mesh& source, const GltfAppearance& look, const Bi
         }
         return true;
     };
-    if (!place(0, false)) gutter = std::min(gutter, Real(0.25) / std::ceil(std::sqrt(Real(quads.size()))));
+    if (!place(Real(1) / (Real(size) * sizeOf(order[0]).y), false)) {  // the tallest picture gets at least a texel
+        gutter = std::min(gutter, Real(0.25) / std::ceil(std::sqrt(Real(quads.size()))));
+    }
     Real lo = 0, hi = 1;
     while (place(hi, false)) hi *= 2;
     for (int i = 0; i < 40; ++i) (place((lo + hi) / 2, false) ? lo : hi) = (lo + hi) / 2;
