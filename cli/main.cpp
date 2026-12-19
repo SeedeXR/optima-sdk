@@ -70,7 +70,7 @@ void printHelp() {
         << "  merge    <in> <in> ... -o <out>     Join several files into one, each with its materials\n"
         << "  billboard <in> -o <out.glb>         Quads that show the model from far away, cut out\n"
         << "             --planes <n>             Vertical planes at even angles, a quad for each side (default 3)\n"
-        << "             --no-top                 Leave out the quad across that shows it from above\n"
+        << "             --no-top                 Leave out the quad across that shows it from above and below\n"
         << "             --size <n>               Image size (default 1024)\n"
         << "             --cloud <n>              A billboard cloud instead: up to n planes (48 is good, 64 at most)\n"
         << "             --tolerance <f>          Cloud: how far a triangle may lie from its plane, share of the size (0.02, 0.001 at least)\n"

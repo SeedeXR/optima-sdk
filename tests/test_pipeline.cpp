@@ -3480,11 +3480,11 @@ OPTIMA_TEST(pipeline, billboards_show_the_model_and_see_through_cut_outs) {
     BillboardSettings settings;
     settings.size = 256;
     CHECK_MSG(bakeBillboards(ball, lookFrom(R"({"materials": [{"pbrMetallicRoughness": {"baseColorFactor": [1, 0, 0, 1]}}]})", {}), settings, billboard, result, error), error);
-    CHECK_EQ(billboard.triangleCount(), 14u);  // three planes, two sides, and one across for views from above
+    CHECK_EQ(billboard.triangleCount(), 16u);  // three planes, two sides, and one across with a side up and a side down
     const Json& material = result.appearance->materials.items[0];
     CHECK(material.getString("alphaMode", "") == "MASK" && !material.getBool("doubleSided", false));
     const Image colour = combinedImage(result, material.find("pbrMetallicRoughness")->find("baseColorTexture"));
-    for (Index quad = 0; quad < 7; ++quad) {
+    for (Index quad = 0; quad < 8; ++quad) {
         const std::array<Real, 4> r = rectOf(billboard, quad);
         const std::array<Real, 4> middle = texel(colour, (r[0] + r[2]) / 2, (r[1] + r[3]) / 2), corner = texel(colour, r[0] + Real(0.01), r[1] + Real(0.01));
         CHECK(middle[0] > Real(0.3) && middle[1] < Real(0.05) && middle[2] < Real(0.05) && middle[3] > Real(0.99));  // red, in the shade of its steep bumps
@@ -3499,6 +3499,7 @@ OPTIMA_TEST(pipeline, billboards_show_the_model_and_see_through_cut_outs) {
         CHECK_NEAR(covered / all, 3.14159 / 4, 0.04);  // a disc in its square
     }
     CHECK(triangleNormal(billboard.positions[billboard.indices[36]], billboard.positions[billboard.indices[37]], billboard.positions[billboard.indices[38]]).y > 0);  // the quad across faces up
+    CHECK(triangleNormal(billboard.positions[billboard.indices[42]], billboard.positions[billboard.indices[43]], billboard.positions[billboard.indices[44]]).y < 0);  // and down
     // A leaf, transparent on its left, in front of a blue box: the box shows through the left, the leaf on the right.
     Mesh leaf = texturedSquare(1, Real(0.6), true), box = boxMesh(Real(0.25), true);
     for (Vec3& p : leaf.positions) p = Vec3{p.x * 2 - 1, p.y * 2 - 1, p.z};

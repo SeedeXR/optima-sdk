@@ -90,9 +90,8 @@ None was requested; listed so that the distance to large commercial tools is kno
   depth, JSON layout; `examples/impostor/view.py` is the reference runtime, blending the three frames nearest by angle
   (2026-12-18; an independent check: worst view of a solid model 0.55 to 0.83). Open: a shader for an engine (three.js
   or glTF viewers first)
-- [ ] The quad across billboards faces up only, so views from below lose it: drawn one-sided, a solid model seen from
-  below overlaps 30% instead of 55%. A second quad facing down would cost one quad; needs the owner's word, as it
-  changes the default output again
+- [x] The quad across billboards has a side down too (2026-12-19; the owner left it to the sessions): the finned body
+  seen from all round, one-sided, 61% to 73% on average and 12% to 55% at worst
 - [ ] Clouds of solid models: a tolerance of 0.005 lifts a solid model from 86% to 95%, above the impostor in all 64
   views, but costs foliage coverage. Not by the share of closed parts: that model is mostly open shells. Untested
   proposal from the research session: compare how far a plane's slab triangles lie from it with the model's thickness

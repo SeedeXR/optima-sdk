@@ -120,7 +120,7 @@ bool bakeMaterials(const Mesh& source, const GltfAppearance& look, const MeshQue
 
 struct BillboardSettings {
     uint32_t planes = 3;      ///< vertical quads through the middle, at even angles around the up axis (+Y), one per side
-    bool top = true;          ///< and one across, for views from above: three vertical planes show little from there
+    bool top = true;          ///< and one across, a side up and a side down: vertical planes show little from above or below
     uint32_t size = 1024;     ///< of the images
     /// A billboard cloud instead, of up to this many planes (64 at most; 48 is good): planes that the triangles fit
     /// (Decoret et al. 2003), found by their votes, each showing only its own triangles and all of a closed part it holds

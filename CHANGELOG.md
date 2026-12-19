@@ -41,16 +41,18 @@ Format: Added, Changed, Fixed. Changes of output bytes are marked **bytes**.
   is a quad of its own, so a back shows the back and is lit the right way. Rays pass through what materials cut out, so
   leaves keep their holes. The colour is darkened by how little sky each point sees, as a crown is within from the
   shadows of its leaves. A tree of 600 leaf cards seen from 25 m in Blender: the silhouettes overlap by 70 to 84% from
-  five directions, and the colours differ by 6 to 9% (7 to 10% without the darkening). A quad across the middle shows
-  the model from above, where vertical planes show almost nothing (`--no-top` leaves it out): over 64 directions from
-  above the horizon the tree's silhouette overlaps by 67% on average and 57% at worst, against 62% and 14% without it.
+  five directions, and the colours differ by 6 to 9% (7 to 10% without the darkening). A quad across the middle, a side
+  up and a side down, shows the model from above and below, where vertical planes show almost nothing (`--no-top`
+  leaves it out): over 64 directions from above the horizon the tree's silhouette overlaps by 67% on average and 57% at
+  worst, against 62% and 14% without it; a long body with thin fins seen from all round, drawn one-sided, 73% and 55%,
+  against 61% and 12% with the side up alone.
 - `billboard --cloud <n>` makes a billboard cloud (Decoret et al. 2003) instead: up to n planes that the triangles fit
   within a tolerance (`--tolerance`, 2% of the diagonal), found by their votes, each showing only its own triangles and
   all of a closed part it holds a tenth of, or half the largest share if that is less, on a quad for
   each side that can show something (`BillboardSettings::cloud`). With images of 1536 pixels, over 64 directions in
   masks of 128 pixels, drawn one-sided as engines draw them: a tree of 600 leaf cards overlaps its silhouette by 80% on
   average and 74% at worst with 48 planes (192 triangles), against 67% and 57% for crossed planes with the quad across
-  and 82% for an impostor; a tree of 8,000 leaf cards 95%; a long body with thin fins 84% against 61%; a cube 99%, a
+  and 82% for an impostor; a tree of 8,000 leaf cards 95%; a long body with thin fins 84% against 73%; a cube 99%, a
   ball 91%, a single upright cylinder 89%. It needs no shader; the tree takes two and a half times as long to bake as
   crossed planes, and a terrain of 2 million triangles 7.5 s with images of 64 pixels.
 - `impostor <in> -o <out.glb>` makes an octahedral impostor: the model from 12 x 12 directions over the upper half of the
